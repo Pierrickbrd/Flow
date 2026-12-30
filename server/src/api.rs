@@ -5,6 +5,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr},
     path::Path,
     sync::Arc,
+    time::Duration,
 };
 
 use axum::{
@@ -32,6 +33,8 @@ pub struct App {
 /// go on at once, the others wait.
 const WALKS_AT_ONCE: usize = 2;
 static WALKS: Semaphore = Semaphore::const_new(WALKS_AT_ONCE);
+/// For a free place and the reading together: a dead disk holds both for ever.
+const WAIT: Duration = Duration::from_secs(30);
 
 pub fn router(app: App) -> Router {
     Router::new()
@@ -90,7 +93,7 @@ async fn health() -> impl IntoResponse {
 }
 
 async fn videos(State(app): State<App>) -> Response {
-    match blocking(&WALKS, app.log, move || app.library.videos()).await {
+    match blocking(&WALKS, WAIT, app.log, move || app.library.videos()).await {
         Ok(listing) => Json(listing).into_response(),
         Err(answer) => answer,
     }
@@ -101,7 +104,7 @@ async fn file(
     extract::Path(id): extract::Path<String>,
     request: Request,
 ) -> Response {
-    match blocking(&WALKS, app.log, move || app.library.find(&id)).await {
+    match blocking(&WALKS, WAIT, app.log, move || app.library.find(&id)).await {
         Ok(Some(video)) => send(app.log, &video.path, request).await,
         Ok(None) => no_such_video(),
         Err(answer) => answer,
@@ -133,29 +136,40 @@ fn no_such_video() -> Response {
 }
 
 /// Runs a reading of the disk off the asynchronous threads. The error is the answer to give:
-/// 503 when the disk cannot be read, 500 when the reading itself broke down.
+/// 503 when the disk cannot be read or does not answer within `wait`, 500 when the reading
+/// itself broke down.
 async fn blocking<T: Send + 'static>(
     places: &'static Semaphore,
+    wait: Duration,
     log: fn(&str),
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T, Response> {
-    let place = places.acquire().await.expect("never closed");
-    // The place goes with the reading: a caller that leaves does not stop it.
-    let reading = tokio::task::spawn_blocking(move || {
-        let _place = place;
-        work()
-    });
-    let (status, sentence, cause) = match reading.await {
-        Ok(Ok(value)) => return Ok(value),
-        Ok(Err(error)) => (
+    let reading = async {
+        let place = places.acquire().await.expect("never closed");
+        // The place goes with the reading: neither a caller that leaves nor the end of the
+        // wait stops it.
+        tokio::task::spawn_blocking(move || {
+            let _place = place;
+            work()
+        })
+        .await
+    };
+    let (status, sentence, cause) = match tokio::time::timeout(wait, reading).await {
+        Ok(Ok(Ok(value))) => return Ok(value),
+        Ok(Ok(Err(error))) => (
             StatusCode::SERVICE_UNAVAILABLE,
             unreadable(error.kind()),
             error.to_string(),
         ),
-        Err(error) => (
+        Ok(Err(error)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "the server failed while reading",
             error.to_string(),
+        ),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the media folder does not answer",
+            format!("the media folder did not answer within {wait:?}"),
         ),
     };
     log(&cause);
@@ -185,7 +199,6 @@ mod tests {
             mpsc,
         },
         thread,
-        time::Duration,
     };
 
     use axum::body::{Body, to_bytes};
@@ -195,11 +208,13 @@ mod tests {
 
     fn unheard(_: &str) {}
 
+    const LONG: Duration = Duration::from_secs(60);
+
     // Here and not in tests/: no request can make the library panic, nor be sure of being
     // denied, as root reads everything.
     #[tokio::test]
     async fn a_reading_that_panics_answers_500() {
-        let answer = blocking(&WALKS, unheard, || -> io::Result<()> {
+        let answer = blocking(&WALKS, LONG, unheard, || -> io::Result<()> {
             panic!("on purpose")
         })
         .await
@@ -230,7 +245,7 @@ mod tests {
         };
 
         let readings: Vec<_> = (0..6)
-            .map(|_| tokio::spawn(blocking(&TWO, unheard, read)))
+            .map(|_| tokio::spawn(blocking(&TWO, LONG, unheard, read)))
             .collect();
         for reading in readings {
             reading.await.unwrap().unwrap();
@@ -244,7 +259,7 @@ mod tests {
         static ONE: Semaphore = Semaphore::const_new(1);
         let (started, has_started) = oneshot::channel();
         let (end, ended) = mpsc::channel::<()>();
-        let caller = tokio::spawn(blocking(&ONE, unheard, move || {
+        let caller = tokio::spawn(blocking(&ONE, LONG, unheard, move || {
             started.send(()).unwrap();
             ended.recv().unwrap();
             Ok(())
@@ -255,6 +270,39 @@ mod tests {
         assert!(caller.await.unwrap_err().is_cancelled());
 
         assert_eq!(ONE.available_permits(), 0);
+        end.send(()).unwrap();
+        let _free_again = ONE.acquire().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_does_not_answer_is_a_503_for_those_reading_and_those_waiting() {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let (end, ended) = mpsc::channel::<()>();
+        let stuck = move || {
+            ended.recv().unwrap();
+            Ok(())
+        };
+        let short = Duration::from_millis(50);
+        let log = |line: &str| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned()));
+        let reading = tokio::time::timeout(LONG / 6, blocking(&ONE, short, log, stuck));
+        let reading = reading.await.expect("the wait is bounded").unwrap_err();
+        // The place stays with the stuck reading: the next one waits for it, not for ever.
+        assert_eq!(ONE.available_permits(), 0);
+        let waiting = tokio::time::timeout(LONG / 6, blocking(&ONE, short, log, || Ok(())));
+        let waiting = waiting.await.expect("the wait is bounded").unwrap_err();
+
+        for answer in [reading, waiting] {
+            assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let body = to_bytes(answer.into_body(), 1024).await.unwrap();
+            assert_eq!(
+                body,
+                r#"{"error":"the media folder does not answer"}"#.as_bytes()
+            );
+        }
+        assert_eq!(
+            LOGGED.take(),
+            ["the media folder did not answer within 50ms"; 2]
+        );
         end.send(()).unwrap();
         let _free_again = ONE.acquire().await.unwrap();
     }
