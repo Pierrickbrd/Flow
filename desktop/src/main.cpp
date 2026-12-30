@@ -1,5 +1,6 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QQuickWindow>
 #include <QTextStream>
 
 using namespace Qt::StringLiterals;
@@ -14,17 +15,23 @@ int main(int argc, char **argv)
         }
     }
 
+    // mpv draws with OpenGL: the scene it is drawn into has to be OpenGL too.
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(u"Flow"_s);
     QGuiApplication::setApplicationVersion(QStringLiteral(FLOW_VERSION));
     QGuiApplication::setDesktopFileName(u"flow"_s);
 
+    QStringList paths = QGuiApplication::arguments().mid(1);
+    paths.removeIf([](const QString &argument) { return argument.startsWith(u"--"_s); });
+
     QQmlApplicationEngine engine;
+    engine.setInitialProperties({{u"paths"_s, paths}});
     engine.load(QUrl(u"qrc:/qt/qml/Flow/Main.qml"_s));
     if (engine.rootObjects().isEmpty())
-        return 1;
+        return 1; // GCOVR_EXCL_LINE: the QML is built in
 
     if (QGuiApplication::arguments().contains(u"--check-startup"_s))
         return 0;
-    return QGuiApplication::exec();
+    return QGuiApplication::exec(); // GCOVR_EXCL_LINE: held by opens.sh
 }
