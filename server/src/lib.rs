@@ -1,0 +1,6 @@
+//! The Flow server. What `main` decides lives here, where a test can reach it.
+
+pub mod api;
+pub mod config;
+
+pub const VERSION: &str = env!("FLOW_VERSION");
