@@ -38,7 +38,7 @@ Commands:
 
 Options:
   --host ADDRESS   address the server binds (default: 127.0.0.1)
-  --port PORT      server port (default: 8482)
+  --port PORT      server port, 1024 to 65535 (default: 8482)
   --media DIR      folder of videos the server serves, as an absolute path
   --packages DIR   install the flow-server and flow-desktop packages in DIR
                    instead of downloading or building them
@@ -67,6 +67,14 @@ need_value() {
     [[ -n ${2:-} ]] || fail "$1 attend une valeur."
 }
 
+# The service runs as its own account, which cannot open a port below 1024. The port, then
+# where it comes from, to start the message with.
+check_port() {
+    # Quoted: a value kept in a file may hold anything, and would reach the terminal.
+    [[ $1 =~ ^[1-9][0-9]{3,4}$ ]] && (( $1 >= 1024 && $1 <= 65535 )) \
+        || fail "$2 : port non valide, il faut 1024 à 65535 : ${1@Q}"
+}
+
 parse_arguments() {
     while (($#)); do
         case $1 in
@@ -88,7 +96,7 @@ parse_arguments() {
         shift
     done
     [[ -n "$component" ]] || { usage >&2; exit 2; }
-    [[ -z "$port" || "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( ${port:-1} <= 65535 )) || fail "port non valide : $port"
+    [[ -z "$port" ]] || check_port "$port" --port
     [[ -z "$host" || "$host" =~ ^[0-9A-Fa-f.:]+$ ]] || fail "--host attend une adresse IP : $host"
     [[ -z "$media" || $component != client ]] || fail "--media ne concerne que le serveur."
 }
@@ -194,6 +202,13 @@ choose_media() {
     fi
 }
 
+# A port kept from an earlier installation is judged like a given one.
+choose_port() {
+    [[ -z $port ]] || return 0
+    port=$(existing_value FLOW_PORT)
+    [[ -z $port ]] || check_port "$port" "FLOW_PORT ($FLOW_ENV)"
+}
+
 render_server_env() {
     printf '# Flow server settings, written by install.sh.\nFLOW_HOST=%s\nFLOW_PORT=%s\n' "$1" "$2"
     [[ -z ${3:-} ]] || printf 'FLOW_MEDIA=%s\n' "$3"
@@ -292,7 +307,6 @@ Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou
 
 install_server() {
     host=${host:-$(existing_value FLOW_HOST)}
-    port=${port:-$(existing_value FLOW_PORT)}
     host=${host:-127.0.0.1}
     port=${port:-8482}
     install_package flow-server
@@ -318,8 +332,11 @@ main() {
     FLOW_VERSION=$(tr -d '[:space:]' < "$FLOW_ROOT/VERSION" 2>/dev/null || true)
     parse_arguments "$@"
     command -v apt-get >/dev/null || fail "cette version s’installe avec apt (Debian, Ubuntu)."
-    # Before a long build: a folder refused stops everything with nothing changed.
-    [[ $component == client ]] || choose_media
+    # Before a long build: a port or a folder refused stops everything with nothing changed.
+    if [[ $component != client ]]; then
+        choose_port
+        choose_media
+    fi
     FLOW_TMP=$(mktemp -d /tmp/flow-install.XXXXXX)
     trap 'rm -rf -- "$FLOW_TMP"' EXIT
     obtain_packages

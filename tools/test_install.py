@@ -36,6 +36,43 @@ class Install(unittest.TestCase):
             done = bash(f"parse_arguments {arguments}")
             self.assertNotEqual(done.returncode, 0, arguments)
 
+    def test_a_port_the_service_cannot_open_is_refused(self):
+        # Below 1024 the flow account may not open it, and only /health would say so.
+        for port in ("1", "80", "1023", "65536"):
+            done = bash(f"parse_arguments server --port {port}")
+            self.assertNotEqual(done.returncode, 0, port)
+            self.assertIn("--port : ", done.stderr, port)
+        for port in ("1024", "65535"):
+            done = bash(f'parse_arguments server --port {port}; echo "$port"')
+            self.assertEqual(done.stdout, f"{port}\n", done.stderr)
+
+    def test_a_port_kept_from_an_earlier_installation_is_judged_again(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            settings = pathlib.Path(scratch) / "server.env"
+            ask = 'FLOW_ENV=$1; port=$2; choose_port; printf "%s" "$port"'
+            settings.write_text("FLOW_PORT=9000\n", encoding="utf-8")
+            self.assertEqual(bash(ask, settings, "").stdout, "9000")
+            # What is typed replaces what is kept, however wrong that was.
+            settings.write_text("FLOW_PORT=80\n", encoding="utf-8")
+            self.assertEqual(bash(ask, settings, "9001").stdout, "9001")
+            for kept in ("80", "eighty", "9000\r", "70000"):
+                settings.write_text(f"FLOW_PORT={kept}\n", encoding="utf-8")
+                done = bash(ask, settings, "")
+                self.assertNotEqual(done.returncode, 0, repr(kept))
+                self.assertIn(f"FLOW_PORT ({settings}) : ", done.stderr, repr(kept))
+                self.assertNotIn("\r", done.stderr)
+
+    @unittest.skipUnless(shutil.which("apt-get"), "install.sh stops before without apt")
+    def test_a_kept_port_refused_stops_the_installer_before_any_package(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            settings = pathlib.Path(scratch) / "server.env"
+            settings.write_text("FLOW_PORT=80\n", encoding="utf-8")
+            done = bash("FLOW_ENV=$1; obtain_packages() { echo obtained; }\nmain server",
+                        settings)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("FLOW_PORT", done.stderr)
+        self.assertNotIn("obtained", done.stdout)
+
     def test_the_settings_say_the_address_the_server_reads(self):
         done = bash("render_server_env 127.0.0.1 8482")
         self.assertIn("FLOW_HOST=127.0.0.1\nFLOW_PORT=8482\n", done.stdout)
