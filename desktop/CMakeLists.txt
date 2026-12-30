@@ -35,3 +35,9 @@ add_test(NAME reports-version COMMAND flow-desktop --version)
 set_tests_properties(reports-version PROPERTIES PASS_REGULAR_EXPRESSION "^flow-desktop ${PROJECT_VERSION}")
 add_test(NAME checks-startup COMMAND flow-desktop --check-startup)
 set_tests_properties(checks-startup PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+# The guards run here too: a check that only ever runs on a server is a check nobody notices
+# going quiet.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+foreach(guard nothing_talks_to_the_console bytes_stay_utf8)
+    add_test(NAME ${guard} COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/${guard}.py)
+endforeach()
