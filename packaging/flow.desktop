@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Flow
+Comment=Films, séries et animés de son serveur
+Exec=flow-desktop
+Icon=flow
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=flow

@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.21)
+
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" FLOW_VERSION LIMIT_COUNT 1)
+project(flow-desktop VERSION ${FLOW_VERSION} LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+# Warnings are errors: a codebase that learns to ignore its warnings never unlearns it.
+add_compile_options(-Wall -Wextra -Wpedantic -Werror)
+
+# 6.4 is Ubuntu 24.04's, the oldest the release supports.
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Quick)
+
+qt_add_executable(flow-desktop src/main.cpp)
+# The prefix is said, and the file aliased: the default moved between Qt 6.4 and 6.5.
+set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+qt_add_qml_module(flow-desktop
+    URI Flow
+    VERSION 1.0
+    RESOURCE_PREFIX /qt/qml
+    QML_FILES qml/Main.qml)
+target_compile_definitions(flow-desktop PRIVATE FLOW_VERSION="${PROJECT_VERSION}")
+target_link_libraries(flow-desktop PRIVATE Qt6::Core Qt6::Gui Qt6::Quick)
+
+include(GNUInstallDirs)
+install(TARGETS flow-desktop RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ../packaging/flow.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES ../assets/logos/flow-mark-dark.svg RENAME flow.svg
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+
+enable_testing()
+add_test(NAME reports-version COMMAND flow-desktop --version)
+set_tests_properties(reports-version PROPERTIES PASS_REGULAR_EXPRESSION "^flow-desktop ${PROJECT_VERSION}")
+add_test(NAME checks-startup COMMAND flow-desktop --check-startup)
+set_tests_properties(checks-startup PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)

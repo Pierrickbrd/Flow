@@ -1,0 +1,11 @@
+# What building the client needs on Ubuntu 24.04 or later, one package per line.
+# Read by install.sh (from the sources) and by CI.
+build-essential
+cmake
+ninja-build
+python3
+qt6-base-dev
+qt6-declarative-dev
+qml6-module-qtquick
+qml6-module-qtquick-window
+qml6-module-qtqml-workerscript
