@@ -5,10 +5,12 @@
 
 Every path of the contract that takes a GET without a parameter is asked, and its answer
 validated against the schema given for 200. It says how many it drove, and refuses to drive
-none: a check that reads nothing would pass everything.
+none: a check that reads nothing would pass everything. Likewise, told by FLOW_MEDIA that the
+server has videos, it refuses an empty list: no item of it would be checked.
 """
 
 import json
+import os
 import pathlib
 import sys
 import urllib.request
@@ -36,7 +38,10 @@ def main(argv):
     driven = 0
     for path, schema in checks(contract):
         with urllib.request.urlopen(argv[1].rstrip("/") + path, timeout=10) as response:
-            jsonschema.validate(json.load(response), schema)
+            answer = json.load(response)
+        jsonschema.validate(answer, schema)
+        if path == "/videos" and os.environ.get("FLOW_MEDIA") and not answer["videos"]:
+            raise SystemExit("GET /videos lists nothing, while FLOW_MEDIA names a folder of videos")
         print(f"✓ GET {path}")
         driven += 1
     if not driven:

@@ -2,8 +2,11 @@
 
 A video server and its application for films, series and anime kept on your own disks.
 
-Flow is at its very beginning: the server only says that it is up, and the application plays
-the files it is given, with no library yet. Nothing is released yet.
+Flow is at its very beginning: the server lists the videos of one folder and sends them, and the
+application plays the files it is given, without asking the server yet. Nothing is released yet.
+
+The server is told its folder at installation, `./install.sh server --media /path/to/videos`;
+an update keeps it. Its account, `flow`, must be able to read the folder.
 
 ```
 contract/   the API, as an OpenAPI file, the only coupling between the two

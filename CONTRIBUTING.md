@@ -25,6 +25,7 @@ cd server
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings   # warnings are errors
 cargo test --all-targets
+FLOW_MEDIA=/path/to/videos cargo run -- serve   # an absolute path; without it, the list is empty
 
 # the application — the packages are listed once, in packaging/ubuntu/client-build.txt
 sudo apt-get install $(grep -Ev '^(#|$)' packaging/ubuntu/client-build.txt)
@@ -36,6 +37,7 @@ tests/opens.sh build/flow-desktop           # linking is not opening
 # the tools, from the repository root
 python3 -m unittest discover -s tools -p 'test_*.py'
 python3 tools/conformance.py http://127.0.0.1:8482   # every answer against the contract (needs pyyaml, jsonschema)
+# give it the same FLOW_MEDIA as the server: it then refuses an empty list
 tools/play_report.py <folder of videos>              # what libmpv makes of each, without showing or playing
 ```
 
