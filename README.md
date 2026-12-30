@@ -2,8 +2,8 @@
 
 A video server and its application for films, series and anime kept on your own disks.
 
-Flow is at its very beginning: the server only says that it is up, and the application opens
-an empty window. Nothing is released yet.
+Flow is at its very beginning: the server only says that it is up, and the application plays
+the files it is given, with no library yet. Nothing is released yet.
 
 ```
 contract/   the API, as an OpenAPI file, the only coupling between the two
