@@ -1,0 +1,256 @@
+name: ci
+
+# One workflow, one run of every test: each runs once, under coverage where coverage is
+# wanted, and `sonar` only analyses what the others wrote down.
+on:
+  push:
+    # main only: a working branch runs everything through `pull_request`.
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # `release` runs every test and builds every server binary through this file, then publishes
+  # what it built.
+  workflow_call:
+    inputs:
+      release:
+        description: Called by `release`, which checks the analysis rather than making one.
+        type: boolean
+        default: false
+
+# A push to a pull request replaces the one before it; a run of `main` is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: the tools hold their own tests, and what they reach is written down
+        run: |
+          python3 -m pip install --quiet --break-system-packages coverage
+          python3 -m coverage run --source=tools -m unittest discover -s tools -p 'test_*.py'
+          python3 -m coverage xml -o coverage.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-python
+          path: coverage.xml
+          if-no-files-found: error
+
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: server
+      - run: cargo fmt --check
+      # The same run is written down for the analyser; the exit status is still clippy's.
+      - run: cargo clippy --locked --all-targets --message-format=json -- -D warnings > ../clippy.json
+      - uses: taiki-e/install-action@742a3317eac7bd62f91cd888b4eead5e784ba833 # v2.87.1
+        with:
+          tool: cargo-llvm-cov
+      - run: cargo llvm-cov --locked --all-targets --lcov --output-path ../lcov.info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-rust
+          path: |
+            lcov.info
+            clippy.json
+          if-no-files-found: error
+
+  server-msrv:
+    # The oldest Rust the manifest says builds the server, read from the manifest.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: |
+          msrv=$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' Cargo.toml)
+          [ -n "$msrv" ] || { echo "::error::no rust-version in Cargo.toml"; exit 1; }
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --locked --all-targets
+
+  server-static:
+    # The server as it ships: musl, linked statically, one binary per architecture, built and
+    # tested natively, then run on distributions it was not built on.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            images: ubuntu:22.04 ubuntu:24.04 debian:12 debian:13 fedora:latest opensuse/tumbleweed archlinux:latest alpine:latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            images: ubuntu:22.04 ubuntu:24.04 debian:12 debian:13 fedora:latest opensuse/tumbleweed alpine:latest
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ env.TARGET }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: server
+          key: ${{ env.TARGET }}
+      - run: sudo apt-get install -y --no-install-recommends musl-tools
+      - name: the tests, against musl
+        working-directory: server
+        run: cargo test --locked --target "$TARGET"
+      - name: the static binary
+        working-directory: server
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          ../tools/is_static.sh "target/$TARGET/release/flow-server"
+      - name: it runs on distributions it was not built on
+        run: tools/runs_anywhere.sh "server/target/$TARGET/release/flow-server" ${{ matrix.images }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-server-${{ matrix.arch }}
+          path: server/target/${{ env.TARGET }}/release/flow-server
+          if-no-files-found: error
+
+  packages:
+    # The server's Debian package, made from the binary `server-static` tested, and installed
+    # where people will install it: a package that builds is not yet one that installs.
+    needs: server-static
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # cargo reads the dependency graph the licences are gathered from.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: flow-server-${{ matrix.arch }}
+          path: binary
+      - name: the package
+        run: |
+          chmod +x binary/flow-server
+          FLOW_SERVER_BINARY="$PWD/binary/flow-server" tools/build_debs.sh out server
+      - name: it installs on Debian and Ubuntu
+        run: |
+          for image in debian:12 debian:13 ubuntu:22.04 ubuntu:24.04; do
+            docker run --rm -v "$PWD/out:/out:ro" "$image" sh -ec \
+              'apt-get install -y -qq /out/flow-server_*.deb >/dev/null; flow-server --version'
+          done
+      - name: install.sh installs it, and its service answers
+        run: |
+          bash install.sh server --packages "$PWD/out"
+          curl -fsS http://127.0.0.1:8482/health
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-packages-${{ matrix.arch }}
+          path: out/*.deb
+          if-no-files-found: error
+
+  contract:
+    needs: server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: server
+      - run: pip install pyyaml jsonschema
+      - run: cargo build --locked --release
+        working-directory: server
+      - name: serve and check every answer against the contract
+        run: |
+          server/target/release/flow-server serve &
+          for _ in $(seq 60); do curl -sf http://127.0.0.1:8482/health && break; sleep 1; done
+          python3 tools/conformance.py http://127.0.0.1:8482
+
+  desktop:
+    # What ships: the client built into its package on the oldest Ubuntu supported, installed
+    # as a person's apt installs it, then opened. A package whose Depends forgot a QML module
+    # installs perfectly and opens nothing.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: bash -n install.sh
+      - name: install Qt 6 and the QML modules
+        uses: ./.github/actions/qt
+      - run: tools/build_debs.sh dist client
+      - name: the package installs and the application opens
+        run: |
+          sudo apt-get install -y --no-install-recommends ./dist/flow-desktop_*.deb
+          desktop/tests/opens.sh /usr/bin/flow-desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flow-desktop-deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  desktop-coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: install Qt 6 and the QML modules
+        uses: ./.github/actions/qt
+      - run: python3 -m pip install --quiet --break-system-packages gcovr==8.6
+      - name: the client's tests, on an instrumented build
+        run: |
+          cmake -S desktop -B desktop/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="--coverage -O0" -DCMAKE_EXE_LINKER_FLAGS="--coverage"
+          cmake --build desktop/coverage
+          xvfb-run -a ctest --test-dir desktop/coverage --output-on-failure
+      - name: coverage, C++, written down
+        working-directory: desktop/coverage
+        run: |
+          python3 -m gcovr --root "$GITHUB_WORKSPACE" \
+                --filter "$GITHUB_WORKSPACE/desktop/src/" \
+                --gcov-ignore-errors=no_working_dir_found \
+                --exclude-throw-branches --exclude-noncode-lines \
+                --decisions --sonarqube-metric decision \
+                --sonarqube "$GITHUB_WORKSPACE/coverage-cpp.xml" \
+                --print-summary .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-cpp
+          path: coverage-cpp.xml
+          if-no-files-found: error
+
+  sonar:
+    # Analyses; runs nothing. Skipped until the project exists on SonarCloud (CONTRIBUTING.md).
+    needs: [tools, server, desktop-coverage]
+    if: ${{ !inputs.release && vars.SONAR_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - uses: SonarSource/sonarqube-scan-action@22918119ff8e1ca75a623e15c8296b6ea4fbe28f # v8.2.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
