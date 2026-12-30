@@ -10,6 +10,7 @@ the server, the application and the API share one version.
 - A server that answers `/health`, its Debian package and its systemd service.
 - The server lists the videos of one folder and sends them, whole or in part. `install.sh server --media <folder>`
   names it; in a home folder, the service is shown that folder and nothing else there.
+- The server closes a connection that says nothing for ten seconds, and serves 256 at once: the others wait.
 - An application that opens, and its Debian package.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full
   screen, N and P change file, A and S change audio and subtitle track, L lists the files, I says what mpv is doing.
