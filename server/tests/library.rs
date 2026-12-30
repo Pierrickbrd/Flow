@@ -6,47 +6,22 @@ use std::{
         ffi::OsStrExt,
         fs::{PermissionsExt, symlink},
     },
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
-    sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod common;
+
+use common::Folder;
 use flow_server::library::{Library, Listing};
 
-/// A folder of its own, gone when the test is over.
-struct Folder(PathBuf);
-
 impl Folder {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "flow-library-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn file(&self, relative: impl AsRef<Path>) -> PathBuf {
-        let path = self.0.join(relative);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "film").unwrap();
-        path
-    }
-
     fn library(&self) -> Library {
         Library::new(Some(self.0.clone()))
     }
 
     fn listing(&self) -> Listing {
         self.library().videos().unwrap()
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

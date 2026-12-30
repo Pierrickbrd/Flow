@@ -5,12 +5,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::Serialize;
+
 /// What the player opens: `desktop/src/player.cpp`.
 const EXTENSIONS: [&str; 10] = [
     "avi", "hevc", "m2ts", "m4v", "mkv", "mov", "mp4", "ts", "webm", "wmv",
 ];
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Video {
     /// Made from the relative path, so it survives a restart.
     pub id: String,
@@ -18,10 +20,12 @@ pub struct Video {
     /// Relative to the root, empty at the root.
     pub folder: String,
     pub size: u64,
+    /// Never sent: the application has no business with the disk.
+    #[serde(skip)]
     pub path: PathBuf,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
 pub struct Listing {
     /// Sorted by folder then name.
     pub videos: Vec<Video>,

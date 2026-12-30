@@ -17,6 +17,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+  /videos:
+    get:
+      summary: The videos of the media folder, read from the disk at each request
+      operationId: videos
+      responses:
+        "200":
+          description: The videos, none when the server was given no media folder
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Videos"
+        "500":
+          description: The server failed while reading
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The media folder cannot be read, or is empty as an unmounted disk is
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   schemas:
     Health:
@@ -27,4 +50,42 @@ components:
           type: string
           const: ok
         version:
+          type: string
+    Videos:
+      type: object
+      required: [videos, skipped]
+      properties:
+        videos:
+          description: Sorted by folder then name
+          type: array
+          items:
+            $ref: "#/components/schemas/Video"
+        skipped:
+          description: The subfolders that could not be read, relative to the media folder
+          type: array
+          items:
+            type: string
+    Video:
+      type: object
+      required: [id, name, folder, size]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        name:
+          description: The file name without its extension
+          type: string
+        folder:
+          description: Relative to the media folder, empty at its root
+          type: string
+        size:
+          description: In bytes
+          type: integer
+          minimum: 0
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
           type: string

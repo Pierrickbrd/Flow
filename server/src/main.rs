@@ -1,6 +1,6 @@
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::Arc};
 
-use flow_server::{VERSION, api, config};
+use flow_server::{VERSION, api, config, library::Library};
 use tokio::signal::unix::{SignalKind, signal};
 
 const USAGE: &str = "usage: flow-server serve | --version";
@@ -28,13 +28,21 @@ async fn main() -> ExitCode {
 }
 
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
-    let address = config::address(|name| std::env::var(name).ok())?;
+    // Lossy rather than `var`, which would take a value that is not UTF-8 for no value at all:
+    // here it is refused. A folder's name, though, is taken as bytes.
+    let told =
+        |name: &str| std::env::var_os(name).map(|value| value.to_string_lossy().into_owned());
+    let address = config::address(told)?;
+    let app = api::App {
+        library: Arc::new(Library::new(config::media(|name| std::env::var_os(name))?)),
+        log: |line| eprintln!("flow-server: {line}"),
+    };
     // Listened for before the socket is open, so that a stop can never arrive unheard.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("flow-server {VERSION} listens on http://{address}");
-    axum::serve(listener, api::router())
+    axum::serve(listener, api::router(app))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = terminate.recv() => {}
