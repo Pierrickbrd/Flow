@@ -17,7 +17,12 @@ fn router() -> axum::Router {
 #[tokio::test]
 async fn health_says_the_server_is_up_and_which_version() {
     let answer = router()
-        .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get("/health")
+                .header(header::HOST, "localhost")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -33,7 +38,12 @@ async fn health_says_the_server_is_up_and_which_version() {
 #[tokio::test]
 async fn a_route_the_contract_does_not_have_is_a_404() {
     let answer = router()
-        .oneshot(Request::get("/nothing").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get("/nothing")
+                .header(header::HOST, "localhost")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
 

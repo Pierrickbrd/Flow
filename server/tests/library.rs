@@ -153,9 +153,9 @@ fn a_subfolder_that_cannot_be_read_is_skipped() {
     folder.file("kept.mkv");
     folder.file("locked/inner/a.mkv");
     // Listed but not entered: the names are read, what they are is not.
-    folder.file("shut/b.mkv");
+    folder.file("shut\nforged/b.mkv");
     let locked = folder.0.join("locked/inner");
-    let shut = folder.0.join("shut");
+    let shut = folder.0.join("shut\nforged");
     let mode = |path: &Path, mode| fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
     mode(&locked, 0o000);
     mode(&shut, 0o444);
@@ -163,6 +163,12 @@ fn a_subfolder_that_cannot_be_read_is_skipped() {
     let root = fs::read_dir(&locked).is_ok();
 
     let listing = folder.library().videos();
+    // What was read is found all the same; what was not may be in what could not be.
+    let unknown = folder.library().find("0").map(|_| ());
+    let found = listing
+        .as_ref()
+        .ok()
+        .and_then(|listing| folder.library().find(&listing.videos[0].id).ok()?);
     mode(&locked, 0o755);
     mode(&shut, 0o755);
 
@@ -171,7 +177,12 @@ fn a_subfolder_that_cannot_be_read_is_skipped() {
     }
     let listing = listing.unwrap();
     assert_eq!(names(&listing), [("", "kept")]);
-    assert_eq!(listing.skipped, ["locked/inner", "shut"]);
+    assert_eq!(listing.skipped, ["locked/inner", "shut\nforged"]);
+    assert_eq!(found.unwrap().name, "kept");
+    assert_eq!(
+        unknown.unwrap_err().to_string(),
+        r#"could not be looked into: ["locked/inner", "shut\nforged"]"#
+    );
 }
 
 #[test]

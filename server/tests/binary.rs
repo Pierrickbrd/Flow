@@ -1,11 +1,16 @@
 use std::{
     ffi::OsStr,
+    fs::File,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     os::unix::ffi::OsStrExt,
     path::Path,
     process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
+
+use flow_server::library::Library;
 
 mod common;
 use common::Folder;
@@ -66,7 +71,7 @@ fn get(port: u16, path: &str) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: flow\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
     let mut answer = String::new();
@@ -75,12 +80,20 @@ fn get(port: u16, path: &str) -> String {
 }
 
 /// Asks the server to stop, and gives what it wrote on the error output.
-fn stop(child: Child) -> String {
+fn stop(mut child: Child) -> String {
     let asked = Command::new("kill")
         .arg(child.id().to_string())
         .status()
         .unwrap();
     assert!(asked.success());
+    let since = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if since.elapsed() > Duration::from_secs(20) {
+            child.kill().unwrap();
+            panic!("the server did not stop");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     String::from_utf8(output.stderr).unwrap()
@@ -118,4 +131,34 @@ fn why_the_folder_cannot_be_read_is_written_by_the_server() {
     let written = stop(child);
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     assert_eq!(written, "flow-server: empty folder, or disk not mounted\n");
+}
+
+#[test]
+fn it_stops_while_a_file_is_still_being_sent() {
+    let folder = Folder::new();
+    // Far more than the sockets hold, and no room taken on the disk.
+    let film = folder.file("a.mkv");
+    File::create(film).unwrap().set_len(1 << 30).unwrap();
+    let id = Library::new(Some(folder.0.clone()))
+        .videos()
+        .unwrap()
+        .videos
+        .remove(0)
+        .id;
+    let (child, port) = serving(Some(folder.0.as_os_str()));
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "GET /videos/{id}/file HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    )
+    .unwrap();
+    let mut start = [0; 12];
+    stream.read_exact(&mut start).unwrap();
+
+    let asked = Instant::now();
+    stop(child);
+
+    let taken = asked.elapsed();
+    assert!(taken < Duration::from_secs(10), "{taken:?}");
+    assert_eq!(&start, b"HTTP/1.1 200");
 }

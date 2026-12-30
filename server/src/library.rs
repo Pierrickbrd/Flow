@@ -66,13 +66,18 @@ impl Library {
     }
 
     /// An identifier is only ever compared with those listed: it never becomes a path.
-    /// `None` is not proof the file is gone: its folder may be unreadable for a moment.
+    /// `None` only when every folder was read: otherwise the video may be in one that could not
+    /// be, and that is an error, not an absence.
     pub fn find(&self, id: &str) -> io::Result<Option<Video>> {
-        Ok(self
-            .videos()?
-            .videos
-            .into_iter()
-            .find(|video| video.id == id))
+        let listing = self.videos()?;
+        match listing.videos.into_iter().find(|video| video.id == id) {
+            // Quoted: this is logged, and a name may hold a newline.
+            None if !listing.skipped.is_empty() => Err(io::Error::other(format!(
+                "could not be looked into: {:?}",
+                listing.skipped
+            ))),
+            found => Ok(found),
+        }
     }
 }
 

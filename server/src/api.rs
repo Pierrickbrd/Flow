@@ -1,16 +1,23 @@
 //! The routes of `contract/openapi.yaml`.
 
-use std::{io, sync::Arc};
+use std::{
+    io,
+    net::{Ipv4Addr, Ipv6Addr},
+    path::Path,
+    sync::Arc,
+};
 
 use axum::{
     Json, Router,
-    extract::State,
-    http::StatusCode,
+    extract::{self, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::json;
 use tokio::sync::Semaphore;
+use tower_http::services::ServeFile;
 
 use crate::library::Library;
 
@@ -30,7 +37,52 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/videos", get(videos))
+        .route("/videos/{id}/file", get(file))
+        // Last, so that it stands before every route and the 404 of those there are not.
+        .layer(middleware::from_fn(guard))
         .with_state(app)
+}
+
+/// The server has no access control yet. What keeps a stranger's web page from reading it: a
+/// browser says which name it used to get here and, over loopback or https only, where the
+/// request comes from. Over plain http on the network a tag of that page (`<video>`, `<img>`)
+/// sends neither: the header put on every answer is what makes the browser withhold it.
+async fn guard(request: Request, next: Next) -> Response {
+    let mut answer = if from_the_application_or_the_address_bar(request.headers()) {
+        next.run(request).await
+    } else {
+        failure(StatusCode::FORBIDDEN, "this request is refused")
+    };
+    answer.headers_mut().insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    answer
+}
+
+fn from_the_application_or_the_address_bar(headers: &HeaderMap) -> bool {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok());
+    let site = headers.get("sec-fetch-site").map(|site| site.as_bytes());
+    host.is_some_and(names_an_address)
+        && !headers.contains_key(header::ORIGIN)
+        && matches!(site, None | Some(b"none" | b"same-origin"))
+}
+
+/// `localhost` or an IP address, with or without a port. Any other name may be one a stranger
+/// has pointed at this machine.
+fn names_an_address(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.parse::<u16>().is_ok() => name,
+        _ => host,
+    };
+    name.eq_ignore_ascii_case("localhost")
+        || name.parse::<Ipv4Addr>().is_ok()
+        || name
+            .strip_prefix('[')
+            .and_then(|name| name.strip_suffix(']'))
+            .is_some_and(|name| name.parse::<Ipv6Addr>().is_ok())
 }
 
 async fn health() -> impl IntoResponse {
@@ -42,6 +94,42 @@ async fn videos(State(app): State<App>) -> Response {
         Ok(listing) => Json(listing).into_response(),
         Err(answer) => answer,
     }
+}
+
+async fn file(
+    State(app): State<App>,
+    extract::Path(id): extract::Path<String>,
+    request: Request,
+) -> Response {
+    match blocking(&WALKS, app.log, move || app.library.find(&id)).await {
+        Ok(Some(video)) => send(app.log, &video.path, request).await,
+        Ok(None) => no_such_video(),
+        Err(answer) => answer,
+    }
+}
+
+/// The file, whole or the part asked for. Its length is that of the file opened here, not of
+/// the one listed.
+async fn send(log: fn(&str), path: &Path, request: Request) -> Response {
+    // shortcut: a file or a folder swapped for a link between the listing and this opening is
+    // followed; it takes write access to the media folder. To close before that folder is
+    // shared with anyone less trusted than the server, by opening beneath it (`openat2`).
+    match ServeFile::new(path).try_call(request).await {
+        Ok(answer) => answer.into_response(),
+        Err(error) => match error.kind() {
+            // Removed or renamed since it was listed.
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => no_such_video(),
+            _ => {
+                // Quoted: a name may hold a newline, and would write a line of its own.
+                log(&format!("{path:?}: {error}"));
+                failure(StatusCode::SERVICE_UNAVAILABLE, "the video cannot be read")
+            }
+        },
+    }
+}
+
+fn no_such_video() -> Response {
+    failure(StatusCode::NOT_FOUND, "no such video")
 }
 
 /// Runs a reading of the disk off the asynchronous threads. The error is the answer to give:
@@ -90,6 +178,7 @@ fn failure(status: StatusCode, error: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use std::{
+        cell::RefCell,
         sync::{
             atomic::{AtomicUsize, Ordering},
             mpsc,
@@ -98,7 +187,7 @@ mod tests {
         time::Duration,
     };
 
-    use axum::body::to_bytes;
+    use axum::body::{Body, to_bytes};
     use tokio::sync::oneshot;
 
     use super::*;
@@ -167,6 +256,55 @@ mod tests {
         assert_eq!(ONE.available_permits(), 0);
         end.send(()).unwrap();
         let _free_again = ONE.acquire().await.unwrap();
+    }
+
+    thread_local! {
+        static LOGGED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    // Here and not in tests/: only from inside can a file change between the list and its
+    // opening.
+    async fn sent(path: &str) -> (StatusCode, String) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        let log = |line: &str| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned()));
+        let answer = send(log, &path, Request::new(Body::empty())).await;
+        let status = answer.status();
+        let body = to_bytes(answer.into_body(), 1024).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_file_removed_between_the_list_and_the_opening_is_a_404() {
+        for path in ["gone.mkv", "Cargo.toml/gone.mkv"] {
+            assert_eq!(
+                sent(path).await,
+                (StatusCode::NOT_FOUND, r#"{"error":"no such video"}"#.into())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_opened_answers_503_without_the_systems_words() {
+        // Longer than any file system allows: an error that is not an absence, even to root.
+        let (status, body) = sent(&"a".repeat(300)).await;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, r#"{"error":"the video cannot be read"}"#);
+        let logged = LOGGED.take();
+        assert!(logged[0].contains(&"a".repeat(300)), "{logged:?}");
+        assert!(
+            logged[0].starts_with(&format!("\"{}", env!("CARGO_MANIFEST_DIR"))),
+            "{logged:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_cannot_write_a_line_of_its_own_in_the_log() {
+        sent(&format!("x\nflow-server: forged{}", "a".repeat(300))).await;
+
+        let logged = LOGGED.take();
+        assert!(logged[0].contains(r"x\nflow-server: forged"), "{logged:?}");
+        assert!(!logged[0].contains('\n'), "{logged:?}");
     }
 
     #[test]

@@ -1,7 +1,10 @@
-use std::{process::ExitCode, sync::Arc};
+use std::{process::ExitCode, sync::Arc, thread, time::Duration};
 
 use flow_server::{VERSION, api, config, library::Library};
 use tokio::signal::unix::{SignalKind, signal};
+
+/// How long the answers under way are given once the server is asked to stop.
+const GRACE: Duration = Duration::from_secs(3);
 
 const USAGE: &str = "usage: flow-server serve | --version";
 
@@ -48,6 +51,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
                 _ = terminate.recv() => {}
                 _ = interrupt.recv() => {}
             }
+            // A player keeps its connection for the whole film. A thread of its own rather
+            // than a timeout on the server: it also outlasts a read stuck on a dead disk.
+            thread::spawn(|| {
+                thread::sleep(GRACE);
+                std::process::exit(0);
+            });
         })
         .await?;
     Ok(())
