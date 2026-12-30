@@ -36,6 +36,7 @@ tests/opens.sh build/flow-desktop           # linking is not opening
 # the tools, from the repository root
 python3 -m unittest discover -s tools -p 'test_*.py'
 python3 tools/conformance.py http://127.0.0.1:8482   # every answer against the contract (needs pyyaml, jsonschema)
+tools/play_report.py <folder of videos>              # what libmpv makes of each, without showing or playing
 ```
 
 ## Conventions

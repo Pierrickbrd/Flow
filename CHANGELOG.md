@@ -11,3 +11,4 @@ the server, the application and the API share one version.
 - An application that opens, and its Debian package.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full
   screen, N and P change file, A and S change audio and subtitle track, L lists the files, I says what mpv is doing.
+- `tools/play_report.py`, which says for each file whether libmpv opens it, jumps in it, and what decodes it.
