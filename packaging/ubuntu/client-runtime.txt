@@ -1,0 +1,9 @@
+# What the application needs to run beyond the libraries it links (dpkg-shlibdeps finds
+# those): the platform plugins and the QML modules Qt loads at run time, which no linker
+# sees. A package without them installs perfectly and opens nothing.
+qt6-qpa-plugins
+qt6-wayland
+qt6-svg-plugins | libqt6svg6 (<< 6.5)
+qml6-module-qtquick
+qml6-module-qtquick-window
+qml6-module-qtqml-workerscript
