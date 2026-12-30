@@ -1,0 +1,74 @@
+name: release
+
+# A tag `vMAJOR.MINOR.PATCH` runs every test and builds every package through `ci`, then puts
+# them in a draft release, so that the person who tagged reads the page before anyone can
+# download from it. Run by hand, it builds the same files and publishes nothing.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # Refused while it costs a minute and not an hour.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: the tag, VERSION and the changelog agree
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          python3 tools/release_notes.py ${TAG:+"$TAG"} > notes.md
+          cat notes.md
+      - name: SonarCloud passed the commit
+        if: github.ref_type == 'tag' && vars.SONAR_ENABLED == 'true'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: python3 tools/sonar_gate.py "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+    secrets: inherit
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+      - name: draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          mkdir release
+          cp artifacts/flow-packages-*/*.deb artifacts/flow-desktop-deb/*.deb release/
+          for arch in x86_64 aarch64; do
+            cp "artifacts/flow-server-$arch/flow-server" "release/flow-server-$version-linux-$arch"
+          done
+          # The installer goes out beside the packages it downloads.
+          cp install.sh release/
+          (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Flow $version" --notes-file artifacts/notes/notes.md
