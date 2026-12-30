@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 4267 4267"
+     width="1024"
+     height="1024"
+     role="img"
+     aria-labelledby="title description">
+  <title id="title">Flow — icône d’application claire — Écume 17</title>
+  <desc id="description">Une grande vague bleu eau derrière une vague basse qui remonte vers la droite, sur un carré blanc bleuté.</desc>
+
+  <defs>
+    <linearGradient id="background" gradientUnits="userSpaceOnUse"
+                    x1="466.667" y1="350" x2="3816.667" y2="3900">
+      <stop offset="0" stop-color="#EEF3F4"/>
+      <stop offset="0.52" stop-color="#E5EDEE"/>
+      <stop offset="1" stop-color="#D8E4E6"/>
+    </linearGradient>
+
+    <radialGradient id="aura" gradientUnits="userSpaceOnUse"
+                    cx="2216.67" cy="2083.33" r="1900">
+      <stop offset="0" stop-color="#066B77" stop-opacity="0.25"/>
+      <stop offset="0.42" stop-color="#066B77" stop-opacity="0.15"/>
+      <stop offset="0.72" stop-color="#066B77" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#066B77" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="wave-fill" gradientUnits="userSpaceOnUse"
+                    x1="1150" y1="3291.67" x2="3212.5" y2="812.5">
+      <stop offset="0" stop-color="#066B77" stop-opacity="0.22"/>
+      <stop offset="0.52" stop-color="#066B77" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#066B77" stop-opacity="0.1"/>
+    </linearGradient>
+
+    <linearGradient id="wave-ink" gradientUnits="userSpaceOnUse"
+                    x1="1133.33" y1="3283.33" x2="3212.5" y2="812.5">
+      <stop offset="0" stop-color="#055863"/>
+      <stop offset="0.58" stop-color="#066B77"/>
+      <stop offset="1" stop-color="#0B8590"/>
+    </linearGradient>
+  </defs>
+
+  <path d="M4266.67 933.333
+           v2400
+           c0 515.121 -418.213 933.334 -933.334 933.334
+           h-2400
+           C418.216 4266.667 0 3848.454 0 3333.333
+           v-2400
+           C0 418.213 418.213 0 933.333 0
+           h2400
+           C3848.454 0 4266.67 418.213 4266.67 933.333Z"
+        fill="url(#background)"/>
+
+  <circle cx="2216.67" cy="2083.33" r="1900" fill="url(#aura)"/>
+
+  <!-- La silhouette « wave » définit aussi le fond et le contour de la vague. -->
+  <g id="rim" fill="#161D1F" stroke="#161D1F" opacity="0.085"
+     stroke-width="115" stroke-miterlimit="7">
+    <path d="M 3250 1831
+             C 3479 1513 3201 1028 2720 1037
+             C 2497 914 2164 1013 2016 1224
+             C 1837 1233 1635 1414 1613 1629
+             C 1331 1867 1412 2317 991 2662
+             C 1577 2581 1795 3297 2548 3169
+             C 2980 3096 3328 2713 3441 2389
+             C 3144 2543 3029 2114 2671 2334
+             C 2446 2074 2710 1638 2956 1798
+             C 3009 1833 3032 1877 3036 1940
+             C 3117 1874 3137 1716 3074 1629
+             C 3151 1658 3223 1747 3250 1831 Z"
+          id="wave"/>
+  </g>
+
+  <use id="base" xlink:href="#wave" fill="#E5EDEE" fill-opacity="0.18"/>
+  <use xlink:href="#wave" fill="url(#wave-fill)"/>
+
+  <!-- Reflets sur la crête et la vague de premier plan. -->
+  <path id="crest-tint"
+        d="M 3250 1831
+           C 3479 1513 3201 1028 2720 1037
+           C 2497 914 2164 1013 2016 1224
+           C 1837 1233 1635 1414 1613 1629
+           C 1544 1687 1498 1758 1460 1849
+           C 1518 1753 1587 1708 1668 1680
+           C 2095 1673 2254 1187 2718 1343
+           C 2815 1376 2881 1430 2907 1507
+           C 3017 1580 3127 1665 3250 1831 Z"
+        fill="#066B77" fill-opacity="0.115"/>
+
+  <path id="foreground-tint"
+        d="M 991 2662
+           C 1577 2581 1795 3297 2548 3169
+           C 2980 3096 3328 2713 3441 2389
+           C 3144 2543 3029 2114 2671 2334
+           C 1982 2806 1668 2382 1326 2499
+           C 1202 2541 1104 2621 991 2662 Z"
+        fill="#066B77" fill-opacity="0.115"/>
+
+  <!-- Contour et filets d’eau. -->
+  <g id="ink" fill="url(#wave-ink)">
+    <use xlink:href="#wave" fill="none" stroke="url(#wave-ink)"
+         stroke-width="57" stroke-miterlimit="7"/>
+
+    <!-- Retombée de la crête. -->
+    <g id="crest">
+      <path d="M 1668 1680
+               C 2095 1673 2254 1187 2718 1343
+               C 2815 1376 2881 1430 2907 1507
+               C 2824 1439 2746 1390 2620 1393
+               C 2271 1402 2085 1770 1668 1680 Z"/>
+      <path d="M 2183 1315
+               C 2327 1157 2535 1108 2705 1197
+               C 2522 1174 2361 1224 2183 1315 Z"/>
+    </g>
+
+    <!-- Montée de l’eau. -->
+    <g id="swell">
+      <path d="M 2695 1578
+               C 2295 1749 2341 2146 2516 2301
+               C 2250 2151 2257 1713 2695 1578 Z"/>
+      <path d="M 2386 1542
+               C 2060 1804 2123 2138 2309 2362
+               C 2059 2188 1964 1771 2386 1542 Z"/>
+      <path d="M 2045 1744
+               C 1820 1888 1855 2188 2061 2391
+               C 1792 2226 1718 1875 2045 1744 Z"/>
+      <path d="M 1737 1820
+               C 1522 2099 1699 2310 1817 2383
+               C 1616 2314 1450 2068 1737 1820 Z"/>
+    </g>
+
+    <!-- Vague au premier plan. -->
+    <g id="foreground">
+      <path d="M 1326 2499
+               C 1668 2382 1942 2778 2656 2310
+               L 2686 2358
+               C 2013 2847 1646 2441 1326 2499 Z"/>
+      <path d="M 1672 2727
+               C 2243 3085 2541 2324 3179 2512
+               C 2585 2453 2247 3230 1672 2727 Z"/>
+      <path d="M 2049 3014
+               C 2469 3051 2734 2607 3077 2656
+               C 2778 2689 2467 3143 2049 3014 Z"/>
+    </g>
+  </g>
+</svg>

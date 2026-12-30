@@ -1,0 +1,21 @@
+# Build output: cargo, CMake, and the client's instrumented build for coverage.
+target/
+build/
+cmake-build-*/
+desktop/coverage/
+compile_commands.json
+
+# Release bundles assembled locally.
+dist/
+
+# Keys never belong in a repository.
+.env
+
+# Python bytecode and the tools' coverage data.
+__pycache__/
+*.pyc
+.coverage
+coverage.xml
+coverage-cpp.xml
+lcov.info
+clippy.json
