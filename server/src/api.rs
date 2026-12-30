@@ -180,6 +180,7 @@ mod tests {
     use std::{
         cell::RefCell,
         sync::{
+            Barrier,
             atomic::{AtomicUsize, Ordering},
             mpsc,
         },
@@ -192,15 +193,15 @@ mod tests {
 
     use super::*;
 
+    fn unheard(_: &str) {}
+
     // Here and not in tests/: no request can make the library panic, nor be sure of being
     // denied, as root reads everything.
     #[tokio::test]
     async fn a_reading_that_panics_answers_500() {
-        let answer = blocking(
-            &WALKS,
-            |_| {},
-            || -> io::Result<()> { panic!("on purpose") },
-        )
+        let answer = blocking(&WALKS, unheard, || -> io::Result<()> {
+            panic!("on purpose")
+        })
         .await
         .unwrap_err();
 
@@ -217,15 +218,19 @@ mod tests {
         static TWO: Semaphore = Semaphore::const_new(WALKS_AT_ONCE);
         static NOW: AtomicUsize = AtomicUsize::new(0);
         static MOST: AtomicUsize = AtomicUsize::new(0);
+        // Each reading waits for a second one: two are under way however slow the machine.
+        static PAIR: Barrier = Barrier::new(WALKS_AT_ONCE);
         let read = || {
             MOST.fetch_max(NOW.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            PAIR.wait();
+            // Time for a third to come in, were it let.
             thread::sleep(Duration::from_millis(50));
             NOW.fetch_sub(1, Ordering::SeqCst);
             Ok(())
         };
 
         let readings: Vec<_> = (0..6)
-            .map(|_| tokio::spawn(blocking(&TWO, |_| {}, read)))
+            .map(|_| tokio::spawn(blocking(&TWO, unheard, read)))
             .collect();
         for reading in readings {
             reading.await.unwrap().unwrap();
@@ -239,15 +244,11 @@ mod tests {
         static ONE: Semaphore = Semaphore::const_new(1);
         let (started, has_started) = oneshot::channel();
         let (end, ended) = mpsc::channel::<()>();
-        let caller = tokio::spawn(blocking(
-            &ONE,
-            |_| {},
-            move || {
-                started.send(()).unwrap();
-                ended.recv().unwrap();
-                Ok(())
-            },
-        ));
+        let caller = tokio::spawn(blocking(&ONE, unheard, move || {
+            started.send(()).unwrap();
+            ended.recv().unwrap();
+            Ok(())
+        }));
         has_started.await.unwrap();
 
         caller.abort();

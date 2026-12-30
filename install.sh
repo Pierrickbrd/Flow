@@ -186,6 +186,7 @@ choose_media() {
     case $media in
         /tmp|/tmp/*|/var/tmp|/var/tmp/*|/dev|/dev/*)
             fail "$from : le service a ses propres /tmp, /var/tmp et /dev (PrivateTmp, PrivateDevices) : $media" ;;
+        *) ;;
     esac
     # A whole home too, which holds keys and passwords; a folder inside one is fine.
     if [[ $media =~ ^(/|/home|/root|/run/user|/(home|run/user)/[^/]+)$ ]]; then
@@ -205,6 +206,7 @@ render_server_unit() {
     # Those are hidden from the service: it is shown the media folder there, and nothing else.
     case $folder in
         /home/*|/root/*|/run/user/*) home=$'ProtectHome=tmpfs\n'"BindReadOnlyPaths=\"$folder\"" ;;
+        *) ;;
     esac
     cat <<EOF
 [Unit]
@@ -259,7 +261,7 @@ server_url() {
         ::) asked=::1 ;;
     esac
     [[ "$asked" != *:* ]] || asked="[$asked]"
-    printf 'http://%s:%s' "$asked" "$2"
+    printf 'http://%s:%s' "$asked" "$2" # NOSONAR: the server has no TLS, and this asks this very machine
 }
 
 check_health() {
