@@ -14,3 +14,7 @@ updates:
     directory: /server
     schedule:
       interval: weekly
+  - package-ecosystem: pip
+    directory: /tools
+    schedule:
+      interval: weekly

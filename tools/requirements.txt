@@ -1,0 +1,10 @@
+# What the tools and their tests need in CI: gcovr is pinned where the client is measured.
+coverage==7.18.1
+jsonschema==4.19.2
+pyyaml==6.0.3
+# What jsonschema needs.
+attrs==25.4.0
+jsonschema-specifications==2023.12.1
+referencing==0.36.2
+rpds-py==0.27.1
+typing-extensions==4.15.0

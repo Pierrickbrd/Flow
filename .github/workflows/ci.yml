@@ -36,9 +36,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The report tool is tested against the real libmpv as well as a stand-in.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libmpv2
+      # Preinstalled on the runner.
+      - name: every shell script, read by shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: the tools hold their own tests, and what they reach is written down
         run: |
-          python3 -m pip install --quiet --break-system-packages coverage pyyaml jsonschema
+          python3 -m pip install --quiet --break-system-packages -r tools/requirements.txt
           python3 -m coverage run --source=tools -m unittest discover -s tools -p 'test_*.py'
           python3 -m coverage xml -o coverage.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -190,7 +193,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: server
-      - run: pip install pyyaml jsonschema
+      - run: python3 -m pip install --quiet --break-system-packages -r tools/requirements.txt
       - run: cargo build --locked --release
         working-directory: server
       - name: serve and check every answer against the contract
