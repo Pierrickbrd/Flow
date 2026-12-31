@@ -71,10 +71,12 @@ need_value() {
 # The service runs as its own account, which cannot open a port below 1024. The port, then
 # where it comes from, to start the message with.
 check_port() {
-    local value=$1 from=$2
+    # In the C locale: in most others, [0-9] and [A-F] hold signs of other scripts too.
+    local value=$1 from=$2 LC_ALL=C
     # Quoted: a value kept in a file may hold anything, and would reach the terminal.
-    [[ $value =~ ^[1-9][0-9]{3,4}$ ]] && (( value >= 1024 && value <= 65535 )) \
-        || fail "$from : port non valide, il faut 1024 à 65535 : ${value@Q}"
+    if [[ ! $value =~ ^[1-9][0-9]{3,4}$ ]] || (( value < 1024 || value > 65535 )); then
+        fail "$from : port non valide, il faut 1024 à 65535 : ${value@Q}"
+    fi
 }
 
 need_curl() {
@@ -104,7 +106,8 @@ is_ipv6() {
 
 # An address the server reads, then where it comes from.
 check_host() {
-    local value=$1 from=$2
+    # The C locale, as for the port.
+    local value=$1 from=$2 LC_ALL=C
     is_ipv4 "$value" || is_ipv6 "$value" || fail "$from : il faut une adresse IP : ${value@Q}"
 }
 
@@ -139,7 +142,7 @@ parse_arguments() {
 # The latest release's packages for this machine, each checked against the sums published
 # with them. GitHub answers /releases/latest with a redirect to the release's tag.
 download_release() {
-    local into=$1 debian tag version name
+    local into=$1 debian tag version name LC_ALL=C
     local -a names=()
     case $(uname -m) in
         x86_64) debian=amd64 ;;
@@ -219,7 +222,8 @@ check_media_name() {
 # closed to all three wherever they are.
 as_in_home() {
     local folder=$1 home real
-    for home in /home /root /run/user; do
+    # /home last: another one may be a link into it.
+    for home in /root /run/user /home; do
         real=$(realpath -m -- "$home")
         if [[ $folder/ == "$real"/* ]]; then
             folder=$home${folder#"$real"}
@@ -227,6 +231,17 @@ as_in_home() {
         fi
     done
     printf '%s' "$folder"
+}
+
+# Whether it is the whole home of an account, /home/<name> being a link to it.
+is_a_linked_home() {
+    local folder=$1 home
+    while IFS=: read -r _ _ _ _ _ home _; do
+        if [[ $home == /home/* && $(realpath -m -- "$home") == "$folder" ]]; then
+            return 0
+        fi
+    done < <(getent passwd)
+    return 1
 }
 
 # The folder to serve, given or kept from an earlier installation, as its real path: a link
@@ -249,7 +264,8 @@ choose_media() {
         *) ;;
     esac
     # A whole home too, which holds keys and passwords; a folder inside one is fine.
-    if [[ $(as_in_home "$media") =~ ^(/|/home|/root|/run/user|/(home|run/user)/[^/]+)$ ]]; then
+    if [[ $(as_in_home "$media") =~ ^(/|/home|/root|/run/user|/(home|run/user)/[^/]+)$ ]] \
+        || is_a_linked_home "$media"; then
         fail "$from : $media est trop large ; donnez le dossier des vidéos avec --media."
     fi
 }

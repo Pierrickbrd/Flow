@@ -25,6 +25,20 @@ FLOW_ENV=/nonexistent
 """
 
 
+# Not ASCII, and yet in [0-9] or [A-F] for bash in most languages.
+LOOKALIKES = ("\u00e9", "\u0661", "\uff11", "\uff41", "\u00bd")
+
+
+def locale_that_mistakes_them():
+    installed = subprocess.run(["locale", "-a"], capture_output=True, text=True, check=False)
+    for name in installed.stdout.split():
+        done = subprocess.run(["bash", "-c", 'LC_ALL=$1; [[ $2 =~ ^[0-9A-Fa-f]$ ]]', "bash", name,
+                               LOOKALIKES[0]], capture_output=True, check=False)
+        if done.returncode == 0:
+            return name
+    return None
+
+
 class Install(unittest.TestCase):
     def test_a_component_and_its_options_are_read(self):
         done = bash('parse_arguments server --host ::1 --port 9000; echo "$component $host $port"')
@@ -86,6 +100,17 @@ class Install(unittest.TestCase):
                      "1:2:3:4:5:6:1.2.3.4", "::2:3:4:5:6:1.2.3.4"):
             done = bash('parse_arguments server --host "$1"; echo "$host"', host)
             self.assertEqual(done.stdout, f"{host}\n", done.stderr)
+
+    def test_a_digit_of_another_script_is_refused(self):
+        name = locale_that_mistakes_them()
+        if name is None:
+            self.skipTest("no locale here takes them for digits")
+        for sign in LOOKALIKES:
+            for ask, given in (("check_host", f"::{sign}"), ("check_host", f"{sign}.2.3.4"),
+                               ("check_port", f"1{sign}00")):
+                done = bash(f'LC_ALL={name}; {ask} "$1" given', given)
+                self.assertNotEqual(done.returncode, 0, given)
+                self.assertIn("given : ", done.stderr, given)
 
     def test_an_address_kept_from_an_earlier_installation_is_judged_again(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -215,21 +240,39 @@ class Media(unittest.TestCase):
             self.assertEqual(done.stdout, real, done.stderr)
 
     def test_a_home_that_is_a_link_is_still_a_home(self):
-        # Made up: a machine that keeps its homes elsewhere, and says so when asked.
-        linked = ('elsewhere=$2; realpath() { if [[ ${!#} == /home ]]; then echo "$elsewhere"; '
-                  'else command realpath "$@"; fi; }\n')
+        # Made up: a machine that keeps one of them elsewhere, and says so when asked.
+        linked = ('elsewhere=$2 link=$3; realpath() { if [[ ${!#} == "$link" ]]; then '
+                  'echo "$elsewhere"; else command realpath "$@"; fi; }\n')
         ask = linked + 'FLOW_ENV=/nonexistent; media=$1; choose_media; printf "%s" "$media"'
         homes = self.folder("homes")
         films = homes / "someone" / "films"
         films.mkdir(parents=True)
-        for given in (homes, homes / "someone"):
-            done = bash(ask, given, homes)
-            self.assert_refused(done, given)
-            self.assertIn("trop large", done.stderr, given)
-        self.assertEqual(bash(ask, films, homes).stdout, str(films))
-        for media, seen in (("/data/homes/a/films", True), ("/data/homes2/films", False)):
-            unit = bash(linked + 'render_server_unit "$1"', media, "/data/homes").stdout
-            self.assertEqual(f'\nProtectHome=tmpfs\nBindReadOnlyPaths="{media}"\n' in unit, seen, unit)
+        for link, whole in (("/home", (homes, homes / "someone")), ("/root", (homes,)),
+                            ("/run/user", (homes, homes / "someone"))):
+            for given in whole:
+                done = bash(ask, given, homes, link)
+                self.assert_refused(done, (link, given))
+                self.assertIn("trop large", done.stderr, link)
+            self.assertEqual(bash(ask, films, homes, link).stdout, str(films), link)
+            for media, seen in (("/data/homes/a/films", True), ("/data/homes2/films", False)):
+                unit = bash(linked + 'render_server_unit "$1"', media, "/data/homes", link).stdout
+                hidden = f'\nProtectHome=tmpfs\nBindReadOnlyPaths="{media}"\n'
+                self.assertEqual(hidden in unit, seen, (link, unit))
+
+    def test_the_home_of_one_account_kept_elsewhere_is_refused_whole(self):
+        # /home/alice is a link, which the accounts name and realpath follows.
+        home = self.folder("alice")
+        films = home / "films"
+        films.mkdir()
+        ask = ('elsewhere=$2; realpath() { if [[ ${!#} == /home/alice ]]; then echo "$elsewhere"; '
+               'else command realpath "$@"; fi; }\n'
+               'getent() { printf "%s\\n" "web:x:33:33::/srv/films:/bin/sh" '
+               '"alice:x:1000:1000:Alice:/home/alice:/bin/bash"; }\n'
+               'FLOW_ENV=/nonexistent; media=$1; choose_media; printf "%s" "$media"')
+        done = bash(ask, home, home)
+        self.assert_refused(done, home)
+        self.assertIn("trop large", done.stderr)
+        self.assertEqual(bash(ask, films, home).stdout, str(films))
 
     def test_a_name_that_is_not_utf8_is_refused_without_being_repeated(self):
         # The second is a code point above U+10FFFF, which glibc lets through to UTF-8.
