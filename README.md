@@ -3,7 +3,10 @@
 A video server and its application for films, series and anime kept on your own disks.
 
 Flow is at its very beginning: the server lists the videos of one folder and sends them, and the
-application plays the files it is given, without asking the server yet. Nothing is released yet.
+application shows that list and plays the one chosen, or the files it is given. Nothing is released yet.
+
+The application asks the server on this computer, `http://127.0.0.1:8482`; `FLOW_SERVER` names
+another address.
 
 The server is told its folder at installation, `./install.sh server --media /path/to/videos`;
 an update keeps it. Its account, `flow`, must be able to read the folder.
