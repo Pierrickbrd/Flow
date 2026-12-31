@@ -207,7 +207,8 @@ jobs:
     # as a person's apt installs it, then opened. A package whose Depends forgot a QML module
     # installs perfectly and opens nothing.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # It took 48 minutes once: Qt's packages from a slow mirror, with nothing in the cache.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: bash -n install.sh
@@ -226,7 +227,8 @@ jobs:
 
   desktop-coverage:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # As above.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: install Qt 6 and the QML modules
