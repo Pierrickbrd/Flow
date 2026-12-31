@@ -64,7 +64,8 @@ as_root() {
 }
 
 need_value() {
-    [[ -n ${2:-} ]] || fail "$1 attend une valeur."
+    local option=$1 value=${2:-}
+    [[ -n $value ]] || fail "$option attend une valeur."
 }
 
 # The service runs as its own account, which cannot open a port below 1024. The port, then
@@ -77,22 +78,25 @@ check_port() {
 }
 
 need_curl() {
-    command -v curl >/dev/null || fail "curl est nécessaire pour $1."
+    local purpose=$1
+    command -v curl >/dev/null || fail "curl est nécessaire pour $purpose."
 }
 
 # An address the server reads; an odd IPv6 is left for it to refuse. Then where it comes from.
 check_host() {
     local value=$1 from=$2 byte='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
-    [[ $value =~ ^($byte\.){3}$byte$ || $value =~ ^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f.]*$ ]] \
+    [[ $value =~ ^($byte\.){3}$byte$ || $value =~ ^([0-9A-Fa-f]{0,4}:){2,8}[0-9A-Fa-f.]*$ ]] \
         || fail "$from : il faut une adresse IP : ${value@Q}"
 }
 
 parse_arguments() {
+    local argument
     while (($#)); do
-        case $1 in
+        argument=$1
+        case $argument in
             server|client|all)
                 [[ -z "$component" ]] || fail "un seul composant à la fois."
-                component=$1 ;;
+                component=$argument ;;
             update) updating=1 ;;
             --host) need_value "$@"; host=$2; shift ;;
             --port) need_value "$@"; port=$2; shift ;;
@@ -103,7 +107,7 @@ parse_arguments() {
                 printf 'Flow %s\n' "${FLOW_VERSION:-inconnue}"
                 exit 0 ;;
             -h|--help) usage; exit 0 ;;
-            *) usage >&2; fail "argument inconnu : $1" ;;
+            *) usage >&2; fail "argument inconnu : $argument" ;;
         esac
         shift
     done
@@ -165,15 +169,17 @@ obtain_packages() {
 }
 
 install_package() {
-    local -a found=("$packages_dir/$1"_*.deb)
-    [[ ${#found[@]} -eq 1 && -f ${found[0]} ]] || fail "il faut un seul paquet $1 dans $packages_dir."
+    local package=$1
+    local -a found=("$packages_dir/$package"_*.deb)
+    [[ ${#found[@]} -eq 1 && -f ${found[0]} ]] || fail "il faut un seul paquet $package dans $packages_dir."
     as_root apt-get install -y "$(realpath -- "${found[0]}")"
 }
 
 # What an earlier installation chose, so that an update keeps it.
 existing_value() {
+    local name=$1
     [[ -r $FLOW_ENV ]] || return 0
-    sed -n "s/^$1=//p" "$FLOW_ENV" | tail -n1
+    sed -n "s/^$name=//p" "$FLOW_ENV" | tail -n1
 }
 
 # The media folder is written into two files systemd reads, and they are written as root.
@@ -294,6 +300,7 @@ server_url() {
     case "$asked" in
         0.0.0.0) asked=127.0.0.1 ;;
         ::) asked=::1 ;;
+        *) ;;
     esac
     [[ "$asked" != *:* ]] || asked="[$asked]"
     printf 'http://%s:%s' "$asked" "$2" # NOSONAR: the server has no TLS, and this asks this very machine
@@ -341,7 +348,6 @@ Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou
 }
 
 install_server() {
-    host=${host:-127.0.0.1}
     port=${port:-8482}
     install_package flow-server
     id -u "$FLOW_USER" >/dev/null 2>&1 \
@@ -356,7 +362,7 @@ install_server() {
         as_root systemctl restart flow-server.service
         check_health "$host" "$port"
         [[ -z $media ]] || check_videos "$host" "$port"
-        printf 'Flow : serveur démarré sur http://%s:%s\n' "$host" "$port"
+        printf 'Flow : serveur démarré sur %s\n' "$(server_url "$host" "$port")"
     else
         printf 'Flow : pas de systemd ici ; lancez « flow-server serve » vous-même.\n'
     fi

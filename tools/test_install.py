@@ -78,7 +78,8 @@ class Install(unittest.TestCase):
             done = bash('parse_arguments server --host "$1"', host)
             self.assertNotEqual(done.returncode, 0, host)
             self.assertIn("--host : ", done.stderr, host)
-        for host in ("0.0.0.0", "192.168.1.255", "::", "::1", "fe80::1", "::ffff:10.0.0.1"):
+        for host in ("0.0.0.0", "192.168.1.255", "::", "::1", "fe80::1", "::ffff:10.0.0.1",
+                     "1:2:3:4:5:6:7::", "::2:3:4:5:6:7:8"):
             done = bash('parse_arguments server --host "$1"; echo "$host"', host)
             self.assertEqual(done.stdout, f"{host}\n", done.stderr)
 
@@ -270,10 +271,11 @@ class Media(unittest.TestCase):
     def test_the_installer_asks_for_the_videos_only_when_there_is_a_folder(self):
         for media, asked in (("/srv/films", ["/health", "/videos"]), ("", ["/health"])):
             (self.scratch / "asked").unlink(missing_ok=True)
-            done = bash(STUBBED + "media=$2; install_server", self.scratch, media)
+            done = bash(STUBBED + "host=0.0.0.0 media=$2; install_server", self.scratch, media)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual((self.scratch / "asked").read_text(encoding="utf-8").split(),
                              [f"http://127.0.0.1:8482{path}" for path in asked])
+            self.assertIn("serveur démarré sur http://127.0.0.1:8482\n", done.stdout)
 
     def checked(self, curl):
         return bash(f"curl() {{ {curl}; }}\nmedia=/srv/films; check_videos 0.0.0.0 8482")
