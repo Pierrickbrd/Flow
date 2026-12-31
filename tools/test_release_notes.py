@@ -25,25 +25,29 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual(release_notes.main(["x", "v1.0.0"], root), "- it plays\n")
 
     def test_a_tag_that_disagrees_with_version_is_refused(self):
+        root = repository(self, "1.0.0", self.DATED)
         with self.assertRaisesRegex(SystemExit, "does not match"):
-            release_notes.main(["x", "v1.0.1"], repository(self, "1.0.0", self.DATED))
+            release_notes.main(["x", "v1.0.1"], root)
 
     def test_a_section_missing_empty_or_unreleased_is_refused(self):
         for changelog in ("", "## 1.0.0 — 2027-01-01\n", "## 1.0.0 — unreleased\n- x\n"):
+            root = repository(self, "1.0.0", changelog)
             with self.assertRaisesRegex(SystemExit, "CHANGELOG"):
-                release_notes.main(["x"], repository(self, "1.0.0", changelog))
+                release_notes.main(["x"], root)
 
     def test_a_contract_of_another_version_is_refused(self):
         for contract in ("0.1.0", ""):
+            root = repository(self, "1.0.0", self.DATED, contract)
             with self.assertRaisesRegex(SystemExit, "openapi.yaml"):
-                release_notes.main(["x"], repository(self, "1.0.0", self.DATED, contract))
+                release_notes.main(["x"], root)
 
     def test_the_contract_as_it_is_says_the_version(self):
         self.assertEqual(release_notes.contract_version(), release_notes.version())
 
     def test_a_version_that_is_not_semver_is_refused(self):
+        root = repository(self, "1.0", self.DATED)
         with self.assertRaisesRegex(SystemExit, "MAJOR.MINOR.PATCH"):
-            release_notes.main(["x"], repository(self, "1.0", self.DATED))
+            release_notes.main(["x"], root)
 
 
 if __name__ == "__main__":

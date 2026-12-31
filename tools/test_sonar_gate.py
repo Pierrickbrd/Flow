@@ -26,14 +26,15 @@ class PassesOnlyWhatMainPassed(unittest.TestCase):
 
     def test_another_branch_at_the_commit_does_not_count(self):
         # A release is a tag on main.
+        analysed = [branch("main", "0" * 40), branch("other", RELEASED, main=False)]
         with self.assertRaises(SystemExit) as refused:
-            sonar_gate.verdict([branch("main", "0" * 40), branch("other", RELEASED, main=False)],
-                               RELEASED)
+            sonar_gate.verdict(analysed, RELEASED)
         self.assertIn("last analysed main at 00000000, not eee1378d", str(refused.exception))
 
     def test_a_gate_that_failed_is_refused(self):
+        analysed = [branch("main", RELEASED, "ERROR")]
         with self.assertRaises(SystemExit) as refused:
-            sonar_gate.verdict([branch("main", RELEASED, "ERROR")], RELEASED)
+            sonar_gate.verdict(analysed, RELEASED)
         self.assertIn("is ERROR", str(refused.exception))
 
     def test_a_gate_not_computed_is_refused(self):
@@ -48,8 +49,9 @@ class PassesOnlyWhatMainPassed(unittest.TestCase):
         self.assertIn("at nothing", str(refused.exception))
 
     def test_a_project_without_a_main_branch_is_refused(self):
+        analysed = [branch("other", RELEASED, main=False)]
         with self.assertRaises(SystemExit):
-            sonar_gate.verdict([branch("other", RELEASED, main=False)], RELEASED)
+            sonar_gate.verdict(analysed, RELEASED)
 
 
 class ReadsTheProject(unittest.TestCase):
@@ -62,8 +64,9 @@ class ReadsTheProject(unittest.TestCase):
     def test_properties_without_a_key_are_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             pathlib.Path(folder, "sonar-project.properties").write_text("sonar.organization=o\n")
+            root = pathlib.Path(folder)
             with self.assertRaises(SystemExit):
-                sonar_gate.project_key(pathlib.Path(folder))
+                sonar_gate.project_key(root)
 
     def test_the_repository_names_its_project(self):
         self.assertEqual(sonar_gate.project_key(), "Pierrickbrd_Flow")
