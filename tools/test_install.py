@@ -73,6 +73,48 @@ class Install(unittest.TestCase):
         self.assertIn("FLOW_PORT", done.stderr)
         self.assertNotIn("obtained", done.stdout)
 
+    def test_an_address_the_server_cannot_read_is_refused(self):
+        for host in ("1.2.3", "999.1.1.1", "01.2.3.4", "1.2.3.4.5", "abc", "...", "1:2", "[::1]"):
+            done = bash('parse_arguments server --host "$1"', host)
+            self.assertNotEqual(done.returncode, 0, host)
+            self.assertIn("--host : ", done.stderr, host)
+        for host in ("0.0.0.0", "192.168.1.255", "::", "::1", "fe80::1", "::ffff:10.0.0.1"):
+            done = bash('parse_arguments server --host "$1"; echo "$host"', host)
+            self.assertEqual(done.stdout, f"{host}\n", done.stderr)
+
+    def test_an_address_kept_from_an_earlier_installation_is_judged_again(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            settings = pathlib.Path(scratch) / "server.env"
+            ask = 'FLOW_ENV=$1; host=$2; choose_host; printf "%s" "$host"'
+            self.assertEqual(bash(ask, settings, "").stdout, "127.0.0.1")
+            settings.write_text("FLOW_HOST=::1\n", encoding="utf-8")
+            self.assertEqual(bash(ask, settings, "").stdout, "::1")
+            settings.write_text('FLOW_HOST="0.0.0.0"\n', encoding="utf-8")
+            self.assertEqual(bash(ask, settings, "::").stdout, "::")
+            done = bash(ask, settings, "")
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn(f"FLOW_HOST ({settings}) : ", done.stderr)
+
+    @unittest.skipUnless(shutil.which("apt-get") and os.path.isdir("/run/systemd/system"),
+                         "the service is asked only where there is systemd")
+    def test_without_curl_nothing_is_built_or_installed(self):
+        # Every step that would change something is replaced: a missing check installs nothing.
+        done = bash("""FLOW_ENV=/nonexistent
+            obtain_packages() { echo obtained; }
+            install_server() { :; }
+            as_root() { :; }
+            command() { [[ $2 != curl ]]; }
+            main server""")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("curl", done.stderr)
+        self.assertNotIn("obtained", done.stdout)
+
+    def test_the_service_is_asked_directly_and_not_for_ever(self):
+        done = bash("""curl() { [[ " $* " == *" --noproxy * "* && " $* " == *" --max-time "* ]]; }
+            sleep() { :; }
+            check_health 127.0.0.1 8482""")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_the_settings_say_the_address_the_server_reads(self):
         done = bash("render_server_env 127.0.0.1 8482")
         self.assertIn("FLOW_HOST=127.0.0.1\nFLOW_PORT=8482\n", done.stdout)
@@ -241,6 +283,22 @@ class Media(unittest.TestCase):
         self.assert_refused(done, "check_videos")
         for said in ("the server says why", "installé", "/srv/films", "droits", "accès", "--media"):
             self.assertIn(said, done.stderr)
+
+    def test_a_folder_slow_to_answer_is_asked_again_but_not_for_ever(self):
+        for unanswered, code, times in ((2, 0, 3), (99, 1, 4)):
+            asked = self.scratch / "asked"
+            asked.write_text("", encoding="utf-8")
+            done = bash("""asked=$1 unanswered=$2 media=/srv/films
+                curl() {
+                    echo x >> "$asked"
+                    (( $(wc -l < "$asked") <= unanswered )) || return 0
+                    echo '{"error":"the media folder does not answer"}'
+                    return 22
+                }
+                check_videos 127.0.0.1 8482""", asked, unanswered)
+            self.assertEqual(done.returncode, code, done.stderr)
+            self.assertEqual(asked.read_text(encoding="utf-8").count("x"), times)
+        self.assertIn("does not answer", done.stderr)
 
     def test_subfolders_the_service_cannot_read_are_named_without_failing(self):
         done = self.checked("""echo '{"videos":[],"skipped":["films","series"]}'""")

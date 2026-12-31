@@ -76,6 +76,17 @@ check_port() {
         || fail "$from : port non valide, il faut 1024 à 65535 : ${value@Q}"
 }
 
+need_curl() {
+    command -v curl >/dev/null || fail "curl est nécessaire pour $1."
+}
+
+# An address the server reads; an odd IPv6 is left for it to refuse. Then where it comes from.
+check_host() {
+    local value=$1 from=$2 byte='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    [[ $value =~ ^($byte\.){3}$byte$ || $value =~ ^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f.]*$ ]] \
+        || fail "$from : il faut une adresse IP : ${value@Q}"
+}
+
 parse_arguments() {
     while (($#)); do
         case $1 in
@@ -98,7 +109,7 @@ parse_arguments() {
     done
     [[ -n "$component" ]] || { usage >&2; exit 2; }
     [[ -z "$port" ]] || check_port "$port" --port
-    [[ -z "$host" || "$host" =~ ^[0-9A-Fa-f.:]+$ ]] || fail "--host attend une adresse IP : $host"
+    [[ -z "$host" ]] || check_host "$host" --host
     [[ -z "$media" || $component != client ]] || fail "--media ne concerne que le serveur."
 }
 
@@ -112,7 +123,7 @@ download_release() {
         aarch64) debian=arm64 ;;
         *) fail "aucune version publiée pour $(uname -m)." ;;
     esac
-    command -v curl >/dev/null || fail "curl est nécessaire pour télécharger Flow."
+    need_curl "télécharger Flow"
     tag=$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "$FLOW_RELEASES/latest")
     tag=${tag##*/}
     [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "aucune version publiée."
@@ -210,6 +221,14 @@ choose_port() {
     [[ -z $port ]] || check_port "$port" "FLOW_PORT ($FLOW_ENV)"
 }
 
+# So is an address.
+choose_host() {
+    [[ -z $host ]] || return 0
+    host=$(existing_value FLOW_HOST)
+    [[ -z $host ]] || check_host "$host" "FLOW_HOST ($FLOW_ENV)"
+    host=${host:-127.0.0.1}
+}
+
 render_server_env() {
     printf '# Flow server settings, written by install.sh.\nFLOW_HOST=%s\nFLOW_PORT=%s\n' "$1" "$2"
     [[ -z ${3:-} ]] || printf 'FLOW_MEDIA=%s\n' "$3"
@@ -280,11 +299,17 @@ server_url() {
     printf 'http://%s:%s' "$asked" "$2" # NOSONAR: the server has no TLS, and this asks this very machine
 }
 
+# Asks this machine, never through a proxy, for so many seconds at most.
+ask() {
+    local seconds=$1 url=$2
+    curl --noproxy '*' -sS --fail-with-body --max-time "$seconds" "$url"
+}
+
 check_health() {
     local url
     url=$(server_url "$1" "$2")
     for _ in $(seq 1 40); do
-        curl -fsS "$url/health" >/dev/null 2>&1 && return 0
+        ask 2 "$url/health" >/dev/null 2>&1 && return 0
         sleep 0.25
     done
     fail "le service est installé mais /health ne répond pas ; consultez journalctl -u flow-server."
@@ -292,10 +317,19 @@ check_health() {
 
 # The only proof that the service, in its sandbox and as its own account, reads the folder.
 check_videos() {
-    local url answer
+    local url answer="" read=0
     url=$(server_url "$1" "$2")
-    # A dead network mount would otherwise hold the installer for ever.
-    answer=$(curl -sS --fail-with-body --max-time 120 "$url/videos" 2>&1) \
+    # The server gives up after 30 seconds, which the first reading of a large folder on a slow
+    # disk may pass: what it read stays in memory, and the next one is faster. A dead network
+    # mount must not hold the installer for ever either.
+    for _ in 1 2 3 4; do
+        if answer=$(ask 40 "$url/videos" 2>&1); then
+            read=1
+            break
+        fi
+        [[ $answer == *"does not answer"* ]] || break
+    done
+    (( read )) \
         || fail "le service est installé avec le dossier $media, mais ne le lit pas : $answer
 Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou relancez avec --media."
     # Not a failure: one subfolder closed to this account must not refuse a good installation.
@@ -307,7 +341,6 @@ Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou
 }
 
 install_server() {
-    host=${host:-$(existing_value FLOW_HOST)}
     host=${host:-127.0.0.1}
     port=${port:-8482}
     install_package flow-server
@@ -333,8 +366,10 @@ main() {
     FLOW_VERSION=$(tr -d '[:space:]' < "$FLOW_ROOT/VERSION" 2>/dev/null || true)
     parse_arguments "$@"
     command -v apt-get >/dev/null || fail "cette version s’installe avec apt (Debian, Ubuntu)."
-    # Before a long build: a port or a folder refused stops everything with nothing changed.
+    # Before a long build: what is refused stops everything with nothing changed.
     if [[ $component != client ]]; then
+        [[ ! -d /run/systemd/system ]] || need_curl "vérifier que le serveur répond"
+        choose_host
         choose_port
         choose_media
     fi
