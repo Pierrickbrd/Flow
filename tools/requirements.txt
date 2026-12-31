@@ -1,4 +1,4 @@
-# What the tools and their tests need in CI: gcovr is pinned where the client is measured.
+# What the tools and their tests need in CI.
 coverage==7.18.1
 jsonschema==4.19.2
 pyyaml==6.0.3

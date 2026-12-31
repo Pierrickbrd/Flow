@@ -236,7 +236,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: install Qt 6 and the QML modules
         uses: ./.github/actions/qt
-      - run: python3 -m pip install --quiet --break-system-packages gcovr==8.6
+      - run: python3 -m pip install --quiet --break-system-packages -r tools/requirements-gcovr.txt
       - name: the client's tests, on an instrumented build
         run: |
           cmake -S desktop -B desktop/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug \
