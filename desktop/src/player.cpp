@@ -17,6 +17,11 @@ namespace {
 // Marks the observations kept in Player::m_facts.
 constexpr uint64_t fact = 1;
 
+// A served video that ends this many seconds before its duration was cut, as tracks do not all end
+// together: one whose tracks all end earlier still reads as lost, and a cut closer to the end, or
+// in a video of no known duration, reads as the end.
+constexpr double cutMargin = 10;
+
 QStringList videosIn(const QString &folder)
 {
     static const QStringList names = {u"*.avi"_s, u"*.hevc"_s, u"*.m2ts"_s, u"*.m4v"_s,
@@ -40,7 +45,7 @@ Player::Player(QObject *parent) : QObject(parent)
     mpv_handle *mpv = mpv_create();
     // GCOVR_EXCL_START: only without memory, the locale having just been set
     if (!mpv) {
-        setError(u"mpv cannot start"_s);
+        setError(u"mpv ne peut pas démarrer"_s);
         return;
     }
     // GCOVR_EXCL_STOP
@@ -54,6 +59,19 @@ Player::Player(QObject *parent) : QObject(parent)
     mpv_set_option_string(mpv, "load-scripts", "no");
     mpv_set_option_string(mpv, "ytdl", "no");
     mpv_set_option_string(mpv, "access-references", "no");
+    // That option leaves out some of FFmpeg's own formats, lists of files (ffconcat) and of network
+    // addresses (SDP) among them, whatever the name of the file: they get no network. Files stay,
+    // for the .sub that goes with an .idx; a list on the disk may so open those beside it.
+    mpv_set_option_string(mpv, "demuxer-lavf-o", "protocol_whitelist=file");
+    // The server is on this network: the proxy of the environment would only see what is played.
+    // Empty and not absent: FFmpeg then does not look for one.
+    // shortcut: FFmpeg knows max_redirects from 8.1 on, an older one ignores it and follows a
+    // redirection; settled once the oldest FFmpeg supported is 8.1.
+    mpv_set_option_string(mpv, "stream-lavf-o", "http_proxy=,max_redirects=0");
+    // mpv accepts any certificate by default.
+    mpv_set_option_string(mpv, "tls-verify", "yes");
+    // The server may take 60 seconds to open a file on a disk that wakes up.
+    mpv_set_option_string(mpv, "network-timeout", "65");
     mpv_set_option_string(mpv, "vo", "libmpv");
     mpv_set_option_string(mpv, "hwdec", "auto-safe");
     // Off by default, and interlaced discs then show combs. "auto" is mpv 0.38's; an older one
@@ -77,10 +95,7 @@ Player::Player(QObject *parent) : QObject(parent)
     kept.removeAll("vc1");
     mpv_set_property_string(mpv, "hwdec-codecs", kept.join(',').constData());
 
-    mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_DOUBLE);
-    mpv_observe_property(mpv, 0, "duration", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, 0, "pause", MPV_FORMAT_FLAG);
-    mpv_observe_property(mpv, 0, "eof-reached", MPV_FORMAT_FLAG);
     // Announced by mpv, never asked for: its render API warns against waiting for mpv on a thread
     // that draws, which this one is under Qt's basic render loop.
     for (const char *name : {"video-format", "width", "height", "video-params/primaries",
@@ -109,23 +124,50 @@ Player::~Player()
 
 void Player::open(const QStringList &paths)
 {
-    m_paths.clear();
+    stop();
     for (const QString &path : paths) {
         if (QFileInfo(path).isDir())
             m_paths += videosIn(path);
         else
             m_paths.append(path);
     }
-    m_files.clear();
     for (const QString &path : std::as_const(m_paths))
         m_files.append(QFileInfo(path).fileName());
-    m_current = -1;
     emit filesChanged();
-    emit currentChanged();
     if (m_paths.isEmpty())
-        setError(tr("No video there"));
+        setError(tr("Aucune vidéo à cet endroit"));
     else
         play(0);
+}
+
+void Player::stream(const QUrl &url, const QString &title, double startAt)
+{
+    stop();
+    // mpv opens much more than http: files, devices, pictures it makes up.
+    if ((url.scheme() != u"http"_s && url.scheme() != u"https"_s) || url.host().isEmpty()) {
+        setError(tr("%1 : ce n’est pas l’adresse d’une vidéo").arg(title));
+        return;
+    }
+    m_paths.append(url.toString(QUrl::FullyEncoded));
+    m_files.append(title);
+    m_served = true;
+    m_startAt = startAt;
+    emit filesChanged();
+    play(0);
+}
+
+void Player::stop()
+{
+    m_paths.clear();
+    m_files.clear();
+    m_current = -1;
+    m_served = false;
+    m_startAt = 0;
+    emit filesChanged();
+    emit currentChanged();
+    setError({});
+    forget();
+    command({u"stop"_s});
 }
 
 void Player::play(int index)
@@ -135,9 +177,20 @@ void Player::play(int index)
     m_current = index;
     emit currentChanged();
     setError({});
-    setTimes(0, 0);
-    command({u"loadfile"_s, m_paths.at(index)});
+    forget();
+    // Not an option of loadfile: where it takes them changed in mpv 0.38.
+    command({u"set"_s, u"start"_s, m_startAt > 0 ? QString::number(m_startAt, 'f', 3) : u"none"_s});
+    command({u"loadfile"_s, m_paths.at(index)}, m_request);
     command({u"set"_s, u"pause"_s, u"no"_s});
+}
+
+void Player::replay()
+{
+    // After an error the pause is mpv's, at the end of what had arrived: nobody asked for it.
+    const bool paused = m_paused && m_error.isEmpty();
+    play(m_current);
+    if (paused)
+        togglePause();
 }
 
 void Player::step(int by)
@@ -162,17 +215,17 @@ QString Player::info() const
         return text.isEmpty() ? u"-"_s : text;
     };
     return QStringList{
-        tr("Video: %1 %2x%3, %4 / %5")
+        tr("Vidéo : %1 %2x%3, %4 / %5")
             .arg(get("video-format"), get("width"), get("height"),
                  get("video-params/primaries"), get("video-params/gamma")),
-        tr("Decoder: %1").arg(get("hwdec-current")),
-        tr("Deinterlaced: %1").arg(get("deinterlace-active")),
-        tr("Audio: %1, %2 channels, track %3")
+        tr("Décodeur : %1").arg(get("hwdec-current")),
+        tr("Désentrelacé : %1").arg(get("deinterlace-active")),
+        tr("Audio : %1, %2 canaux, piste %3")
             .arg(get("audio-codec-name"), get("audio-params/channel-count"),
                  get("aid")),
-        tr("Subtitles: track %1").arg(get("sid")),
-        tr("Dropped frames: %1").arg(get("frame-drop-count")),
-        tr("Player: %1").arg(get("mpv-version")),
+        tr("Sous-titres : piste %1").arg(get("sid")),
+        tr("Images perdues : %1").arg(get("frame-drop-count")),
+        tr("Lecteur : %1").arg(get("mpv-version")),
     }
         .join(u'\n');
 }
@@ -192,7 +245,7 @@ void Player::skip(double seconds)
     command({u"seek"_s, QString::number(seconds), u"relative"_s});
 }
 
-void Player::command(const QStringList &words)
+void Player::command(const QStringList &words, uint64_t reply)
 {
     if (!m_mpv)
         return; // GCOVR_EXCL_LINE: a player that could not start
@@ -203,7 +256,50 @@ void Player::command(const QStringList &words)
     for (const QByteArray &word : std::as_const(bytes))
         arguments.append(word.constData());
     arguments.append(nullptr);
-    mpv_command_async(m_mpv.get(), 0, arguments.data());
+    mpv_command_async(m_mpv.get(), reply, arguments.data());
+}
+
+// What mpv still has to say is about the file before. An observation that is undone says nothing
+// more, not even what it had ready.
+void Player::forget()
+{
+    // GCOVR_EXCL_START: a player that could not start
+    if (!m_mpv)
+        return;
+    // GCOVR_EXCL_STOP
+    mpv_unobserve_property(m_mpv.get(), m_request);
+    ++m_request;
+    setStage(Stage::None);
+    setWaiting(false, false);
+    setTimes(0, 0);
+}
+
+// mpv gives the value of a property anew to each observation, and only its changes afterwards:
+// one per file leaves nothing of the file before, and misses no duration that is the same.
+void Player::observeTimes()
+{
+    mpv_observe_property(m_mpv.get(), m_request, "duration", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m_mpv.get(), m_request, "time-pos", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m_mpv.get(), m_request, "eof-reached", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_mpv.get(), m_request, "paused-for-cache", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_mpv.get(), m_request, "seeking", MPV_FORMAT_FLAG);
+}
+
+void Player::setStage(Stage stage)
+{
+    const bool before = settled();
+    m_stage = stage;
+    if (settled() != before)
+        emit settledChanged();
+}
+
+void Player::setWaiting(bool stalled, bool seeking)
+{
+    const bool before = waiting();
+    m_stalled = stalled;
+    m_seeking = seeking;
+    if (waiting() != before)
+        emit waitingChanged();
 }
 
 void Player::setTimes(double position, double duration)
@@ -228,40 +324,77 @@ void Player::readEvents()
         const mpv_event *event = mpv_wait_event(m_mpv.get(), 0);
         if (event->event_id == MPV_EVENT_NONE)
             return;
-        if (event->event_id == MPV_EVENT_END_FILE) {
-            const auto *end = static_cast<mpv_event_end_file *>(event->data);
-            if (end->reason == MPV_END_FILE_REASON_ERROR)
-                setError(u"%1: %2"_s.arg(m_files.value(m_current),
-                                         QString::fromUtf8(mpv_error_string(end->error))));
-            continue;
-        }
-        if (event->event_id != MPV_EVENT_PROPERTY_CHANGE)
-            continue;
-        // No data means mpv has no value: a file without a duration must not keep the last one's.
-        const auto *property = static_cast<mpv_event_property *>(event->data);
-        if (event->reply_userdata == fact) {
-            m_facts[property->name] = property->data
-                ? QString::fromUtf8(*static_cast<char **>(property->data))
-                : QString();
-            continue;
-        }
-        const auto number = [property] {
-            return property->data ? *static_cast<double *>(property->data) : 0.0;
-        };
-        const bool set = property->data && property->format == MPV_FORMAT_FLAG
-            && *static_cast<int *>(property->data) != 0;
-        if (qstrcmp(property->name, "time-pos") == 0) {
-            m_position = number();
-            emit positionChanged();
-        } else if (qstrcmp(property->name, "duration") == 0) {
-            m_duration = number();
-            emit durationChanged();
-        } else if (qstrcmp(property->name, "pause") == 0) {
-            m_paused = set;
-            emit pausedChanged();
-        } else if (qstrcmp(property->name, "eof-reached") == 0 && set) {
-            // The end of a file leads to the next; the last one stays on its last picture.
-            step(1);
-        }
+        if (event->event_id == MPV_EVENT_PROPERTY_CHANGE)
+            readProperty(*event);
+        else
+            readFileEvent(*event);
+    }
+}
+
+void Player::readFileEvent(const mpv_event &event)
+{
+    using enum Stage;
+    if (event.event_id == MPV_EVENT_COMMAND_REPLY && event.reply_userdata == m_request) {
+        m_stage = Answered;
+    } else if (event.event_id == MPV_EVENT_START_FILE && m_stage == Answered) {
+        m_stage = Started;
+    } else if (event.event_id == MPV_EVENT_PLAYBACK_RESTART && m_stage == Started) {
+        m_stage = Playing;
+        observeTimes();
+    } else if (event.event_id == MPV_EVENT_END_FILE && m_stage >= Started) {
+        const auto *end = static_cast<mpv_event_end_file *>(event.data);
+        forget();
+        if (end->reason != MPV_END_FILE_REASON_ERROR)
+            return;
+        // mpv's "loading failed" says nothing to anyone.
+        const QString why = m_served && end->error == MPV_ERROR_LOADING_FAILED
+            ? tr("le serveur ne l’envoie pas : il est arrêté, ou le fichier n’est plus là")
+            : tr("lecture impossible (%1)").arg(QString::fromUtf8(mpv_error_string(end->error)));
+        setError(u"%1 : %2"_s.arg(m_files.value(m_current), why));
+    }
+}
+
+void Player::readProperty(const mpv_event &event)
+{
+    // No data means mpv has no value: a file without a duration must not keep the last one's.
+    const auto *property = static_cast<mpv_event_property *>(event.data);
+    if (event.reply_userdata == fact) {
+        m_facts[property->name] = property->data
+            ? QString::fromUtf8(*static_cast<char **>(property->data))
+            : QString();
+        return;
+    }
+    const auto number = [property] {
+        return property->data ? *static_cast<double *>(property->data) : 0.0;
+    };
+    const bool set = property->data && property->format == MPV_FORMAT_FLAG
+        && *static_cast<int *>(property->data) != 0;
+    if (qstrcmp(property->name, "pause") == 0) {
+        m_paused = set;
+        emit pausedChanged();
+    } else if (qstrcmp(property->name, "duration") == 0) {
+        m_duration = number();
+        emit durationChanged();
+    } else if (qstrcmp(property->name, "time-pos") == 0) {
+        m_position = number();
+        // For replay(): a video without sound ends with its renderer, and its position with it.
+        if (m_served && property->data)
+            m_startAt = m_position;
+        // Said once the position is there to read.
+        setStage(Stage::Settled);
+        emit positionChanged();
+    } else if (qstrcmp(property->name, "paused-for-cache") == 0) {
+        setWaiting(set, m_seeking);
+    } else if (qstrcmp(property->name, "seeking") == 0) {
+        setWaiting(m_stalled, set);
+    } else if (!set) {
+        // Playing again, from what had arrived before the cut.
+        setError({});
+    } else if (m_served && m_position < m_duration - cutMargin) {
+        // mpv takes a connection that drops for the end of the file.
+        setError(tr("%1 : la connexion au serveur est perdue").arg(m_files.value(m_current)));
+    } else {
+        // The end of a file leads to the next; the last one stays on its last picture.
+        step(1);
     }
 }

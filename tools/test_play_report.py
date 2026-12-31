@@ -1,7 +1,11 @@
 import contextlib
 import io
+import itertools
 import re
+import socket
+import struct
 import tempfile
+import threading
 import unittest
 import wave
 from pathlib import Path
@@ -131,6 +135,34 @@ class RealMpv(unittest.TestCase):
             dressed = Path(folder) / "list.mkv"
             dressed.write_text(f"#EXTM3U\n{sound}\n")
             row = play_report.probe(dressed, self.player, patience=2)
+        self.assertEqual("does not play", row["problem"])
+
+    def test_a_network_description_dressed_as_a_film_is_not_listened_to(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1] & ~1  # RTP takes an even port
+        over = threading.Event()
+
+        def send():
+            # 20 ms of silence at a time, as a telephone does.
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as out:
+                for sequence in itertools.count():
+                    header = struct.pack("!BBHII", 0x80, 0, sequence & 0xFFFF, sequence * 160, 1)
+                    out.sendto(header + b"\xff" * 160, ("127.0.0.1", port))
+                    if over.wait(0.02):
+                        return
+
+        with tempfile.TemporaryDirectory() as folder:
+            dressed = Path(folder) / "call.mkv"
+            dressed.write_text("v=0\no=- 0 0 IN IP4 127.0.0.1\ns=x\nc=IN IP4 127.0.0.1\n"
+                               f"t=0 0\nm=audio {port} RTP/AVP 0\n")
+            sender = threading.Thread(target=send)
+            sender.start()
+            try:
+                row = play_report.probe(dressed, self.player, patience=3)
+            finally:
+                over.set()
+                sender.join()
         self.assertEqual("does not play", row["problem"])
 
 

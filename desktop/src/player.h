@@ -4,14 +4,17 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
 #include <memory>
 
+struct mpv_event;
 struct mpv_handle;
 
 // One libmpv instance: what is playing, where it stands, and the few orders the screen gives.
-class Player : public QObject
+// One object for QML: each property needs its getter and its signal, more methods than the rule allows.
+class Player : public QObject // NOSONAR
 {
     Q_OBJECT
     QML_ELEMENT
@@ -21,6 +24,9 @@ class Player : public QObject
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QStringList files READ files NOTIFY filesChanged)
     Q_PROPERTY(int current READ current NOTIFY currentChanged)
+    Q_PROPERTY(bool settled READ settled NOTIFY settledChanged)
+    Q_PROPERTY(bool waiting READ waiting NOTIFY waitingChanged)
+    Q_PROPERTY(bool served READ served NOTIFY filesChanged)
 
 public:
     explicit Player(QObject *parent = nullptr);
@@ -34,13 +40,29 @@ public:
     QStringList files() const { return m_files; }
     int current() const { return m_current; }
 
+    // Whether the position and the duration are those of what was last asked for: false from the
+    // asking until it plays.
+    bool settled() const { return m_stage == Stage::Settled; }
+
+    // Whether playback stands still until more of the video arrives.
+    bool waiting() const { return m_stalled || m_seeking; }
+    // Whether what plays comes from a server.
+    bool served() const { return m_served; }
+
     // Shared with the renderer: whichever of the two is destroyed last ends mpv.
     std::shared_ptr<mpv_handle> handle() const { return m_mpv; }
 
     // Files and folders; a folder gives its videos, its subfolders' included, sorted by path.
     // Flow keeps the list and hands mpv one file at a time.
     Q_INVOKABLE void open(const QStringList &paths);
+    // One video of a server, under the title to show, from `startAt` seconds.
+    Q_INVOKABLE void stream(const QUrl &url, const QString &title, double startAt = 0);
+    // Nothing plays any more, and nothing is left to play.
+    Q_INVOKABLE void stop();
     Q_INVOKABLE void play(int index);
+    // For a renderer built anew, which has no picture of what plays: loads it again, a served video
+    // from where it stands.
+    Q_INVOKABLE void replay();
     Q_INVOKABLE void step(int by);
     Q_INVOKABLE void nextAudio();
     Q_INVOKABLE void nextSubtitles();
@@ -57,10 +79,21 @@ signals:
     void errorChanged();
     void filesChanged();
     void currentChanged();
+    void settledChanged();
+    void waitingChanged();
 
 private:
+    // How far the file last asked for has come. What mpv says before Started is about another.
+    enum class Stage { None, Answered, Started, Playing, Settled };
+
     void readEvents();
-    void command(const QStringList &words);
+    void readFileEvent(const mpv_event &event);
+    void readProperty(const mpv_event &event);
+    void command(const QStringList &words, uint64_t reply = 0);
+    void forget();
+    void observeTimes();
+    void setStage(Stage stage);
+    void setWaiting(bool stalled, bool seeking);
     void setTimes(double position, double duration);
     void setError(const QString &error);
 
@@ -68,10 +101,19 @@ private:
     double m_position = 0;
     double m_duration = 0;
     bool m_paused = false;
+    // Short of data, and on the way to where a jump goes: mpv says one or the other.
+    bool m_stalled = false;
+    bool m_seeking = false;
     QString m_error;
     // What info() says, as mpv last announced it.
     QHash<QByteArray, QString> m_facts;
     QStringList m_paths;
     QStringList m_files;
     int m_current = -1;
+    bool m_served = false;
+    // Where a served video starts, then where it was last seen.
+    double m_startAt = 0;
+    Stage m_stage = Stage::None;
+    // Numbers each loading, and the observation of its times. 0 and 1 are for what belongs to none.
+    uint64_t m_request = 2;
 };
