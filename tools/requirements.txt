@@ -1,6 +1,6 @@
 # What the tools and their tests need in CI.
 coverage==7.18.1
-jsonschema==4.19.2
+jsonschema==4.26.0
 pyyaml==6.0.3
 # What jsonschema needs.
 attrs==25.4.0
