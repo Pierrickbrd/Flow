@@ -40,9 +40,11 @@ fn it_reports_its_version() {
 
 #[test]
 fn a_command_it_cannot_read_is_refused() {
-    let output = server().arg("sreve").output().unwrap();
+    for argument in [OsStr::new("sreve"), OsStr::from_bytes(b"\xff")] {
+        let output = server().arg(argument).output().unwrap();
 
-    assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.status.code(), Some(2), "{argument:?}");
+    }
 }
 
 /// `serve` over this media folder, once it says it listens.
@@ -131,6 +133,18 @@ fn why_the_folder_cannot_be_read_is_written_by_the_server() {
     let written = stop(child);
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     assert_eq!(written, "flow-server: empty folder, or disk not mounted\n");
+}
+
+#[test]
+fn a_caller_is_answered_even_when_nothing_can_be_written() {
+    let folder = Folder::new();
+    let (mut child, port) = serving(Some(folder.0.as_os_str()));
+    drop(child.stderr.take());
+
+    let answer = get(port, "/videos");
+
+    stop(child);
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
 }
 
 #[test]
