@@ -31,6 +31,7 @@ permissions:
 jobs:
   tools:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The report tool is tested against the real libmpv as well as a stand-in.
@@ -48,6 +49,7 @@ jobs:
 
   server:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: server
@@ -77,6 +79,7 @@ jobs:
   server-msrv:
     # The oldest Rust the manifest says builds the server, read from the manifest.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: server
@@ -102,6 +105,7 @@ jobs:
             runner: ubuntu-24.04-arm
             images: ubuntu:22.04 ubuntu:24.04 debian:12 debian:13 fedora:latest opensuse/tumbleweed alpine:latest
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     env:
       TARGET: ${{ matrix.arch }}-unknown-linux-musl
     steps:
@@ -143,6 +147,7 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # cargo reads the dependency graph the licences are gathered from.
@@ -178,6 +183,7 @@ jobs:
   contract:
     needs: server
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -201,6 +207,7 @@ jobs:
     # as a person's apt installs it, then opened. A package whose Depends forgot a QML module
     # installs perfectly and opens nothing.
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: bash -n install.sh
@@ -219,6 +226,7 @@ jobs:
 
   desktop-coverage:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: install Qt 6 and the QML modules
@@ -247,10 +255,12 @@ jobs:
           if-no-files-found: error
 
   sonar:
-    # Analyses; runs nothing. Skipped until the project exists on SonarCloud (CONTRIBUTING.md).
+    # Analyses; runs nothing. Not on Dependabot's pull requests, which GitHub gives no secret,
+    # hence no token: `main` is analysed once they are merged.
     needs: [tools, server, desktop-coverage]
-    if: ${{ !inputs.release && vars.SONAR_ENABLED == 'true' }}
+    if: ${{ !inputs.release && vars.SONAR_ENABLED == 'true' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

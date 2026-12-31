@@ -19,6 +19,7 @@ jobs:
   check:
     # Refused while it costs a minute and not an hour.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: the tag, VERSION and the changelog agree
@@ -43,12 +44,12 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       release: true
-    secrets: inherit
 
   draft:
     if: github.ref_type == 'tag'
     needs: ci
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
