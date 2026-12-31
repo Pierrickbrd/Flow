@@ -46,8 +46,8 @@ def metadata():
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked",
          "--manifest-path", str(MANIFEST), "--filter-platform", target_triple()],
-        # UTF-8 said outright: on Windows `text=True` decodes with the console's code page, and a
-        # crate whose author is named with an accent made `cargo metadata` unreadable there.
+        # UTF-8 said outright: `text=True` alone decodes with the locale, and the name of an
+        # author may hold an accent.
         capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout
     return json.loads(out)
@@ -73,9 +73,8 @@ def linked(meta):
 
 
 # Licences whose text must travel with the copy. A crate under one of these that ships no file of
-# it is a notice the release would not carry, and said "none shipped with the crate" in a table
-# nobody reads: `libwebp-sys` bundles libwebp (BSD) under `vendor/COPYING`, which a search of the
-# crate's top folder never saw.
+# it is a notice the release would not carry, and a line of a table nobody reads would be all that
+# says so.
 NEEDS_ITS_TEXT = re.compile(r"\b(MIT|BSD|Apache|ISC)", re.I)
 
 

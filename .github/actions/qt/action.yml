@@ -4,11 +4,9 @@ description: >
   with the downloaded packages kept between runs.
 
 # One list for every place that builds the client: these jobs, the release's included, and
-# install.sh building from a checkout all read packaging/ubuntu/client-build.txt. It was written out twice, then three
-# times, and the installer's copy was the one that lacked the translation tools.
+# install.sh building from a checkout all read packaging/ubuntu/client-build.txt.
 #
-# The packages themselves are kept: the sonar job spent 6 min 28 s fetching 55.3 MB from a
-# mirror serving 143 kB/s, on the job every pull request waits for. `apt-get update` still
+# The packages themselves are kept: a slow mirror would hold every pull request. `apt-get update` still
 # runs — the index says which versions are current, and a package the cache holds at an
 # older version is simply fetched again. The key carries the runner image, so a new image
 # starts a new cache rather than installing packages built for the one before.

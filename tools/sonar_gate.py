@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
 """Refuses to release a commit SonarCloud has not passed.
 
-1.0.0 was tagged on a commit whose quality gate nobody had seen: the analysis ran on each pull
-request, which only grades the code it changes, and on `main` once the release had been
-published. Three findings that no pull request had brought were the first thing `main` showed
-after it.
-
-Only the main branch can be asked: SonarCloud's free plan analyses `develop` and shows nothing
-of it. So `main` is moved forward to the commit before it is tagged, and `ci` analyses it. This
-refuses a commit that analysis has not reached yet, or whose quality gate did not pass.
+The analysis of a pull request only grades the code it changes: what `main` as a whole is worth
+is known once `ci` has analysed it. A release is a tag on `main`, so that analysis is the one
+asked for. This refuses a commit it has not reached yet, or whose quality gate did not pass.
 
     python3 tools/sonar_gate.py <commit>
 

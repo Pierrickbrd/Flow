@@ -3,7 +3,7 @@
 #
 # Compiling proves nothing about this: the module's resource path moved between Qt 6.4 and
 # 6.5, so a build that links perfectly can still exit at once with "no such file or
-# directory". It happened twice in the first hour.
+# directory".
 #
 #     tests/opens.sh <path-to-flow-desktop>
 set -u

@@ -25,10 +25,9 @@ class PassesOnlyWhatMainPassed(unittest.TestCase):
         self.assertEqual(said, "SonarCloud passed eee1378d on main")
 
     def test_another_branch_at_the_commit_does_not_count(self):
-        # SonarCloud lists `develop` once analysed, with neither commit nor status on the free
-        # plan; a branch that did name the commit is still not the one the plan lets be read.
+        # A release is a tag on main.
         with self.assertRaises(SystemExit) as refused:
-            sonar_gate.verdict([branch("main", "0" * 40), branch("develop", RELEASED, main=False)],
+            sonar_gate.verdict([branch("main", "0" * 40), branch("other", RELEASED, main=False)],
                                RELEASED)
         self.assertIn("last analysed main at 00000000, not eee1378d", str(refused.exception))
 
@@ -50,7 +49,7 @@ class PassesOnlyWhatMainPassed(unittest.TestCase):
 
     def test_a_project_without_a_main_branch_is_refused(self):
         with self.assertRaises(SystemExit):
-            sonar_gate.verdict([branch("develop", RELEASED, main=False)], RELEASED)
+            sonar_gate.verdict([branch("other", RELEASED, main=False)], RELEASED)
 
 
 class ReadsTheProject(unittest.TestCase):

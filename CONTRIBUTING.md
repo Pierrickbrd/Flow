@@ -82,6 +82,6 @@ The `release` workflow can also be run by hand: it builds everything and publish
 
 ## Analysis
 
-SonarCloud analyses `main` and pull requests once the project exists there: the workflow
-skips it until the repository variable `SONAR_ENABLED` is `true` and the secret `SONAR_TOKEN`
-is set.
+SonarCloud analyses `main` and pull requests, with the coverage the tests wrote down. It takes
+the repository variable `SONAR_ENABLED` at `true` and the secret `SONAR_TOKEN`; Dependabot's
+pull requests have no access to the secret and are not analysed.
