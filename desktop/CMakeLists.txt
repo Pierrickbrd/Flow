@@ -38,7 +38,7 @@ install(FILES ../assets/logos/flow-mark-dark.svg RENAME flow.svg
 enable_testing()
 qt_add_executable(player-test tests/player_test.cpp src/player.cpp)
 target_include_directories(player-test PRIVATE src)
-target_link_libraries(player-test PRIVATE Qt6::Core Qt6::QmlIntegration Qt6::Test PkgConfig::mpv)
+target_link_libraries(player-test PRIVATE Qt6::Network Qt6::QmlIntegration Qt6::Test PkgConfig::mpv)
 add_test(NAME plays COMMAND player-test)
 qt_add_executable(videoitem-test tests/videoitem_test.cpp src/player.cpp src/videoitem.cpp)
 target_include_directories(videoitem-test PRIVATE src)

@@ -29,11 +29,12 @@ class Mpv:
         self.lib = lib
         self.handle = ctypes.c_void_p(lib.mpv_create())
         # hwdec "auto-copy": the hardware decoder is used even with nowhere to draw.
-        # The last three as in the application: a folder is probed file by file, and none of them
+        # The last four as in the application: a folder is probed file by file, and none of them
         # may run yt-dlp or send a request by being a list of links renamed to .mkv.
         for option, value in (("config", "no"), ("vo", "null"), ("ao", "null"),
                               ("hwdec", "auto-copy"), ("keep-open", "yes"), ("idle", "yes"),
-                              ("load-scripts", "no"), ("ytdl", "no"), ("access-references", "no")):
+                              ("load-scripts", "no"), ("ytdl", "no"), ("access-references", "no"),
+                              ("demuxer-lavf-o", "protocol_whitelist=file")):
             # A refused option stops here: going on would probe without the protection.
             if lib.mpv_set_option_string(self.handle, option.encode(), value.encode()) < 0:
                 raise RuntimeError(f"mpv refuses {option}={value}")
