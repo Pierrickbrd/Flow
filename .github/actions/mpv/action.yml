@@ -1,0 +1,22 @@
+name: the libmpv the client ships
+description: >
+  Builds it with tools/build_mpv.sh, or takes the one an earlier run built from the same script
+  on the same runner image, and names its folder in FLOW_MPV_PREFIX. The packages of
+  packaging/ubuntu/client-build.txt must already be there.
+
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      run: echo "name=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/.cache/flow-mpv
+        key: mpv-${{ steps.image.outputs.name }}-${{ runner.arch }}-${{ hashFiles('tools/build_mpv.sh') }}
+
+    - shell: bash
+      run: |
+        [ -e "$HOME/.cache/flow-mpv/lib/libmpv.so.2" ] || tools/build_mpv.sh "$HOME/.cache/flow-mpv"
+        echo "FLOW_MPV_PREFIX=$HOME/.cache/flow-mpv" >> "$GITHUB_ENV"

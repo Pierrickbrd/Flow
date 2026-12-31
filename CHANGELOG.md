@@ -14,7 +14,7 @@ the server, the application and the API share one version.
 - When the disk does not answer, the server says so instead of waiting for ever: after thirty seconds for the list. A
   video has thirty seconds to be found and thirty more to be opened.
 - `install.sh` refuses a port below 1024 and an address the server cannot read, before it builds or installs anything.
-- An application that opens, and its Debian package.
+- An application that opens, and its Debian package. It carries its own mpv, newer than the distribution's.
 - `flow-desktop` shows the server's videos, a plain list for now, and plays the one chosen. Arrows and Enter choose,
   Escape comes back. It says when the server cannot be reached, and which folders it could not read.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full
@@ -23,7 +23,6 @@ the server, the application and the API share one version.
 
 ### Known limits
 
-- Dolby Vision profile 5 videos show in green and purple: the distribution's mpv (0.41) cannot draw them.
 - Without a graphics card (a virtual machine without 3D), a video can stay black while its sound plays.
 - The screen may turn off during a film.
 - Subtitle files placed beside a video are not loaded when it comes from the server.

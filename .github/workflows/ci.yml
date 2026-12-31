@@ -217,10 +217,14 @@ jobs:
       - run: bash -n install.sh
       - name: install Qt 6 and the QML modules
         uses: ./.github/actions/qt
+      - name: the libmpv the package carries
+        uses: ./.github/actions/mpv
       - run: tools/build_debs.sh dist client
       - name: the package installs and the application opens
         run: |
           sudo apt-get install -y --no-install-recommends ./dist/flow-desktop_*.deb
+          # The system's libmpv is here too, from what the build asked for.
+          ldd /usr/bin/flow-desktop | grep -F '=> /usr/bin/../lib/flow/libmpv.so.2 '
           desktop/tests/opens.sh /usr/bin/flow-desktop
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -236,11 +240,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: install Qt 6 and the QML modules
         uses: ./.github/actions/qt
+      - name: the libmpv the package carries
+        uses: ./.github/actions/mpv
       - run: python3 -m pip install --quiet --break-system-packages -r tools/requirements-gcovr.txt
       - name: the client's tests, on an instrumented build
         run: |
           cmake -S desktop -B desktop/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_CXX_FLAGS="--coverage -O0" -DCMAKE_EXE_LINKER_FLAGS="--coverage"
+            -DCMAKE_CXX_FLAGS="--coverage -O0" -DCMAKE_EXE_LINKER_FLAGS="--coverage" \
+            -DFLOW_MPV_PREFIX="$FLOW_MPV_PREFIX"
           cmake --build desktop/coverage
           xvfb-run -a ctest --test-dir desktop/coverage --output-on-failure
       # Its target succeeds whatever it finds: what it says is read instead. The types it reads

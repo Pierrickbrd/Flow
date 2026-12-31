@@ -13,7 +13,20 @@ add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 # 6.4 is Ubuntu 24.04's, the oldest the release supports.
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network OpenGL QmlIntegration Quick Test)
 find_package(PkgConfig REQUIRED)
+# What ships carries its own mpv, made by tools/build_mpv.sh; a developer may keep the system's.
+set(FLOW_MPV_PREFIX "" CACHE PATH "Where tools/build_mpv.sh put libmpv; empty for the system's")
+if(FLOW_MPV_PREFIX)
+    set(ENV{PKG_CONFIG_PATH} "${FLOW_MPV_PREFIX}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+endif()
+# Asked anew each time: a build folder would keep the answer given before FLOW_MPV_PREFIX
+# was set, or unset.
+unset(__pkg_config_checked_mpv CACHE)
+unset(pkgcfg_lib_mpv_mpv CACHE)
 pkg_check_modules(mpv REQUIRED IMPORTED_TARGET mpv)
+# A wrong folder would otherwise be answered by the system's mpv, without a word.
+if(FLOW_MPV_PREFIX AND NOT mpv_LIBDIR STREQUAL "${FLOW_MPV_PREFIX}/lib")
+    message(FATAL_ERROR "no libmpv in ${FLOW_MPV_PREFIX}: pkg-config found ${mpv_LIBDIR}")
+endif()
 
 set(qml_files qml/Main.qml qml/LibraryScreen.qml qml/Message.qml qml/PlayerScreen.qml
     qml/TextButton.qml)
@@ -49,6 +62,12 @@ target_compile_definitions(flow-desktop PRIVATE FLOW_VERSION="${PROJECT_VERSION}
 
 include(GNUInstallDirs)
 install(TARGETS flow-desktop RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(FLOW_MPV_PREFIX)
+    # A folder of Flow's own, which the installed program is told to read before the system's.
+    set_target_properties(flow-desktop PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/flow")
+    file(REAL_PATH "${FLOW_MPV_PREFIX}/lib/libmpv.so.2" libmpv)
+    install(FILES ${libmpv} DESTINATION lib/flow RENAME libmpv.so.2)
+endif()
 install(FILES ../packaging/flow.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES ../assets/logos/flow-mark-dark.svg RENAME flow.svg
     DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

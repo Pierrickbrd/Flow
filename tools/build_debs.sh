@@ -12,6 +12,9 @@
 # depends on nothing. FLOW_SERVER_BINARY names one already built; otherwise it is built here,
 # which needs the musl target (`rustup target add`).
 #
+# The application carries its own libmpv, in /usr/lib/flow. FLOW_MPV_PREFIX names one already made
+# by tools/build_mpv.sh; otherwise it is made here, in <output-folder>/.mpv.
+#
 # The packages carry the programs and nothing about one machine: the account the server runs
 # as and its service are what install.sh writes.
 set -Eeuo pipefail
@@ -29,16 +32,19 @@ export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%
 
 mkdir -p "$out"
 
-# The libraries a program links, as dpkg-shlibdeps names them, with the oldest version that
-# provides every symbol it uses.
+# The libraries the programs link, as dpkg-shlibdeps names them, with the oldest version that
+# provides every symbol they use. $1 is the folder of the package's own libraries.
 linked_packages() {
-    local binary=$1 work
+    local own=$1 work
+    shift
     work=$(mktemp -d)
     mkdir "$work/debian"
     printf 'Source: flow\n\nPackage: flow\nArchitecture: any\n' > "$work/debian/control"
+    # The libmpv of the package is no dependency of it.
+    printf 'libmpv 2\n' > "$work/debian/shlibs.local"
     # Qt's libraries took a `t64` suffix in 24.04, and some dropped it again later: either
     # name is accepted.
-    (cd "$work" && dpkg-shlibdeps -O "$binary") | sed -n 's/^shlibs:Depends=//p' \
+    (cd "$work" && dpkg-shlibdeps -O -l"$own" "$@") | sed -n 's/^shlibs:Depends=//p' \
         | sed -E 's/(libqt6[a-z0-9-]*6)t64( \([^)]*\))?/\1t64\2 | \1\2/g'
     rm -r -- "$work"
 }
@@ -127,13 +133,20 @@ EOF
 build_client() {
     local stage="$out/flow-desktop_${version}_${arch}" build="$out/.client-build" depends name
     [[ ! -e "$stage" ]] || { printf '%s already exists\n' "$stage" >&2; exit 1; }
-    cmake -S "$root/desktop" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    local mpv=${FLOW_MPV_PREFIX:-$out/.mpv} library
+    library="$stage/usr/lib/flow/libmpv.so.2"
+    [[ -e "$mpv/lib/libmpv.so.2" ]] || "$root/tools/build_mpv.sh" "$mpv"
+    cmake -S "$root/desktop" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+        -DFLOW_MPV_PREFIX="$mpv"
     cmake --build "$build" --target flow-desktop
     DESTDIR="$stage" cmake --install "$build" --strip
     check_version "$stage/usr/bin/flow-desktop" flow-desktop
     add_documents "$stage" flow-desktop
+    install -m 0644 "$mpv/share/doc/flow-mpv/"* "$stage/usr/share/doc/flow-desktop/licenses/"
 
-    depends=$(linked_packages "$stage/usr/bin/flow-desktop")
+    # Where the program's $ORIGIN leads, dpkg-shlibdeps only follows in a tree with this folder.
+    install -d -m 0755 "$stage/DEBIAN"
+    depends=$(linked_packages "${library%/*}" "$stage/usr/bin/flow-desktop" "$library")
     while read -r name; do
         [[ ", $depends," == *", $name "* || ", $depends," == *", $name,"* ]] || depends+=", $name"
     done < <(grep -v -e '^#' -e '^[[:space:]]*$' "$root/packaging/ubuntu/client-runtime.txt")
