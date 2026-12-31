@@ -1,8 +1,14 @@
 name: the libmpv the client ships
 description: >
-  Builds it with tools/build_mpv.sh, or takes the one an earlier run built from the same script
-  on the same runner image, and names its folder in FLOW_MPV_PREFIX. The packages of
+  Builds it with tools/build_mpv.sh and names its folder in FLOW_MPV_PREFIX. The packages of
   packaging/ubuntu/client-build.txt must already be there.
+
+inputs:
+  cache:
+    description: >
+      'true' takes the one an earlier run built from the same script on the same runner image, and
+      keeps the one built here. A release says 'false': what it ships is built from the sources.
+    required: true
 
 runs:
   using: composite
@@ -11,12 +17,22 @@ runs:
       shell: bash
       run: echo "name=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
 
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+    - id: restore
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ~/.cache/flow-mpv
-        key: mpv-${{ steps.image.outputs.name }}-${{ runner.arch }}-${{ hashFiles('tools/build_mpv.sh') }}
+        key: mpv-${{ steps.image.outputs.name }}-${{ runner.arch }}-${{ hashFiles('tools/build_mpv.sh', 'packaging/licenses/flow-mpv.txt') }}
 
+    # It does nothing where this script's library already is.
     - shell: bash
       run: |
-        [ -e "$HOME/.cache/flow-mpv/lib/libmpv.so.2" ] || tools/build_mpv.sh "$HOME/.cache/flow-mpv"
+        tools/build_mpv.sh "$HOME/.cache/flow-mpv"
         echo "FLOW_MPV_PREFIX=$HOME/.cache/flow-mpv" >> "$GITHUB_ENV"
+
+    # Kept right after the build, before anything else of the job runs.
+    - if: inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/.cache/flow-mpv
+        key: ${{ steps.restore.outputs.cache-primary-key }}

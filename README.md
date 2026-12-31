@@ -5,6 +5,8 @@ A video server and its application for films, series and anime kept on your own 
 Flow is at its very beginning: the server lists the videos of one folder and sends them, and the
 application shows that list and plays the one chosen, or the files it is given. Nothing is released yet.
 
+The application's packages are made for Ubuntu 24.04 and 26.04.
+
 The application asks the server on this computer, `http://127.0.0.1:8482`; `FLOW_SERVER` names
 another address.
 

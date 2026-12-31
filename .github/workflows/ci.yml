@@ -116,7 +116,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ env.TARGET }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # A release builds what it ships from the sources.
+      - if: ${{ !inputs.release }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: server
           key: ${{ env.TARGET }}
@@ -206,10 +208,14 @@ jobs:
           python3 tools/conformance.py http://127.0.0.1:8482
 
   desktop:
-    # What ships: the client built into its package on the oldest Ubuntu supported, installed
-    # as a person's apt installs it, then opened. A package whose Depends forgot a QML module
-    # installs perfectly and opens nothing.
-    runs-on: ubuntu-24.04
+    # What ships: the client built into its package on each Ubuntu supported, installed as a
+    # person's apt installs it on that release with nothing else there, then opened. A package
+    # whose Depends forgot a library or a QML module fails here.
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['24.04', '26.04']
+    runs-on: ubuntu-${{ matrix.release }}
     # It took 48 minutes once: Qt's packages from a slow mirror, with nothing in the cache.
     timeout-minutes: 90
     steps:
@@ -217,18 +223,24 @@ jobs:
       - run: bash -n install.sh
       - name: install Qt 6 and the QML modules
         uses: ./.github/actions/qt
+        with:
+          cache: ${{ !inputs.release }}
       - name: the libmpv the package carries
         uses: ./.github/actions/mpv
+        with:
+          cache: ${{ !inputs.release }}
       - run: tools/build_debs.sh dist client
-      - name: the package installs and the application opens
+      - name: it installs on a bare Ubuntu, loads its own libmpv and opens
         run: |
-          sudo apt-get install -y --no-install-recommends ./dist/flow-desktop_*.deb
-          # The system's libmpv is here too, from what the build asked for.
-          ldd /usr/bin/flow-desktop | grep -F '=> /usr/bin/../lib/flow/libmpv.so.2 '
-          desktop/tests/opens.sh /usr/bin/flow-desktop
+          docker run --rm -e LANG=C.UTF-8 -v "$PWD/dist:/dist:ro" -v "$PWD/desktop/tests:/tests:ro" \
+            "ubuntu:${{ matrix.release }}" bash -ec '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends /dist/flow-desktop_*.deb >/dev/null
+              ldd /usr/bin/flow-desktop | grep -F "=> /usr/bin/../lib/flow/libmpv.so.2 "
+              /tests/opens.sh /usr/bin/flow-desktop'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-desktop-deb
+          name: flow-desktop-deb-${{ matrix.release }}
           path: dist/*.deb
           if-no-files-found: error
 
@@ -240,8 +252,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: install Qt 6 and the QML modules
         uses: ./.github/actions/qt
+        with:
+          cache: ${{ !inputs.release }}
       - name: the libmpv the package carries
         uses: ./.github/actions/mpv
+        with:
+          cache: ${{ !inputs.release }}
       - run: python3 -m pip install --quiet --break-system-packages -r tools/requirements-gcovr.txt
       - name: the client's tests, on an instrumented build
         run: |

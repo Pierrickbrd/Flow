@@ -158,6 +158,39 @@ class Install(unittest.TestCase):
             self.assertIn(line, unit)
 
 
+class Releases(unittest.TestCase):
+    def test_a_release_without_a_package_of_the_application_is_refused_before_any_download(self):
+        for component in ("client", "all"):
+            done = bash(f"component={component}; this_release() {{ printf debian13; }}\n"
+                        "curl() { echo asked; }; download_release /nonexistent")
+            self.assertNotEqual(done.returncode, 0, component)
+            self.assertIn("aucun paquet de l’application pour debian13", done.stderr)
+            self.assertNotIn("asked", done.stdout)
+
+    def test_no_package_of_the_application_is_asked_for_on_arm(self):
+        for component in ("client", "all"):
+            done = bash(f"component={component}; uname() {{ printf aarch64; }}\n"
+                        "curl() { echo asked; }; download_release /nonexistent")
+            self.assertNotEqual(done.returncode, 0, component)
+            self.assertIn("aucun paquet de l’application pour aarch64", done.stderr)
+            self.assertNotIn("asked", done.stdout)
+
+    def test_the_package_of_this_release_is_taken_among_several(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for release in ("ubuntu24.04", "ubuntu26.04"):
+                pathlib.Path(folder, f"flow-desktop_0.1.0_{release}_amd64.deb").touch()
+            pathlib.Path(folder, "flow-server_0.1.0_amd64.deb").touch()
+            code = 'packages_dir=$1; as_root() { printf "%s\\n" "${!#}"; }\n'
+            done = bash(code + "install_package flow-desktop ubuntu26.04; install_package flow-server",
+                        folder)
+            self.assertEqual([pathlib.Path(line).name for line in done.stdout.split()],
+                             ["flow-desktop_0.1.0_ubuntu26.04_amd64.deb",
+                              "flow-server_0.1.0_amd64.deb"], done.stderr)
+            done = bash(code + "install_package flow-desktop ubuntu22.04", folder)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("pour ubuntu22.04", done.stderr)
+
+
 class Media(unittest.TestCase):
     def setUp(self):
         # Not in /tmp, which the installer refuses, nor beside the sources, which may be there.

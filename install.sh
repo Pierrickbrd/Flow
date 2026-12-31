@@ -139,16 +139,29 @@ parse_arguments() {
     [[ -z "$media" || $component != client ]] || fail "--media ne concerne que le serveur."
 }
 
+# The distribution and its release, as the application's packages are named: ubuntu24.04.
+this_release() {
+    # shellcheck source=/dev/null
+    (. /etc/os-release && printf '%s%s' "$ID" "${VERSION_ID:-}")
+}
+
 # The latest release's packages for this machine, each checked against the sums published
 # with them. GitHub answers /releases/latest with a redirect to the release's tag.
 download_release() {
-    local into=$1 debian tag version name LC_ALL=C
+    local into=$1 debian tag version name release="" LC_ALL=C
     local -a names=()
     case $(uname -m) in
         x86_64) debian=amd64 ;;
         aarch64) debian=arm64 ;;
         *) fail "aucune version publiée pour $(uname -m)." ;;
     esac
+    # The application links the libraries of one release; the server, of none.
+    if [[ $component != server ]]; then
+        [[ $debian == amd64 ]] || fail "aucun paquet de l’application pour $(uname -m) : x86-64 seulement."
+        release=$(this_release)
+        [[ $release == ubuntu24.04 || $release == ubuntu26.04 ]] \
+            || fail "aucun paquet de l’application pour $release : Ubuntu 24.04 et 26.04 seulement."
+    fi
     need_curl "télécharger Flow"
     tag=$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "$FLOW_RELEASES/latest")
     tag=${tag##*/}
@@ -158,7 +171,7 @@ download_release() {
     printf 'Téléchargement de Flow %s…\n' "$version"
     curl --proto '=https' --tlsv1.2 -fsSL "$FLOW_RELEASES/download/$tag/SHA256SUMS" -o "$into/SHA256SUMS"
     [[ $component == client ]] || names+=("flow-server_${version}_${debian}.deb")
-    [[ $component == server ]] || names+=("flow-desktop_${version}_${debian}.deb")
+    [[ $component == server ]] || names+=("flow-desktop_${version}_${release}_${debian}.deb")
     for name in "${names[@]}"; do
         curl --proto '=https' --tlsv1.2 -fsSL "$FLOW_RELEASES/download/$tag/$name" -o "$into/$name"
         # Only the line naming this file, and a missing line must fail rather than check nothing.
@@ -190,10 +203,12 @@ obtain_packages() {
     fi
 }
 
+# A package, and for the application the release it must be made for: a folder may hold several.
 install_package() {
-    local package=$1
-    local -a found=("$packages_dir/$package"_*.deb)
-    [[ ${#found[@]} -eq 1 && -f ${found[0]} ]] || fail "il faut un seul paquet $package dans $packages_dir."
+    local package=$1 release=${2:-}
+    local -a found=("$packages_dir/$package"_*${release:+"_${release}_"*}.deb)
+    [[ ${#found[@]} -eq 1 && -f ${found[0]} ]] \
+        || fail "il faut un seul paquet $package ${release:+pour $release }dans $packages_dir."
     as_root apt-get install -y "$(realpath -- "${found[0]}")"
 }
 
@@ -442,7 +457,7 @@ main() {
     chmod 0755 "$FLOW_TMP"
 
     [[ $component == client ]] || install_server
-    [[ $component == server ]] || install_package flow-desktop
+    [[ $component == server ]] || install_package flow-desktop "$(this_release)"
 }
 
 # Sourced by the tests, which call the functions one by one.

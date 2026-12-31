@@ -64,7 +64,7 @@ jobs:
         run: |
           version=${TAG#v}
           mkdir release
-          cp artifacts/flow-packages-*/*.deb artifacts/flow-desktop-deb/*.deb release/
+          cp artifacts/flow-packages-*/*.deb artifacts/flow-desktop-deb-*/*.deb release/
           for arch in x86_64 aarch64; do
             cp "artifacts/flow-server-$arch/flow-server" "release/flow-server-$version-linux-$arch"
           done

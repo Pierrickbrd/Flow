@@ -14,7 +14,7 @@ the server, the application and the API share one version.
 - When the disk does not answer, the server says so instead of waiting for ever: after thirty seconds for the list. A
   video has thirty seconds to be found and thirty more to be opened.
 - `install.sh` refuses a port below 1024 and an address the server cannot read, before it builds or installs anything.
-- An application that opens, and its Debian package. It carries its own mpv, newer than the distribution's.
+- An application that opens, and its Debian packages for Ubuntu 24.04 and 26.04. It carries its own mpv, newer than the distribution's.
 - `flow-desktop` shows the server's videos, a plain list for now, and plays the one chosen. Arrows and Enter choose,
   Escape comes back. It says when the server cannot be reached, and which folders it could not read.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full

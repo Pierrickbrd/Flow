@@ -24,8 +24,13 @@ unset(__pkg_config_checked_mpv CACHE)
 unset(pkgcfg_lib_mpv_mpv CACHE)
 pkg_check_modules(mpv REQUIRED IMPORTED_TARGET mpv)
 # A wrong folder would otherwise be answered by the system's mpv, without a word.
-if(FLOW_MPV_PREFIX AND NOT mpv_LIBDIR STREQUAL "${FLOW_MPV_PREFIX}/lib")
-    message(FATAL_ERROR "no libmpv in ${FLOW_MPV_PREFIX}: pkg-config found ${mpv_LIBDIR}")
+if(FLOW_MPV_PREFIX)
+    # As real paths: the folder may be named through a link, or with a trailing slash.
+    file(REAL_PATH "${mpv_LIBDIR}" found)
+    file(REAL_PATH "${FLOW_MPV_PREFIX}/lib" wanted)
+    if(NOT found STREQUAL wanted)
+        message(FATAL_ERROR "no libmpv in ${FLOW_MPV_PREFIX}: pkg-config found ${mpv_LIBDIR}")
+    endif()
 endif()
 
 set(qml_files qml/Main.qml qml/LibraryScreen.qml qml/Message.qml qml/PlayerScreen.qml

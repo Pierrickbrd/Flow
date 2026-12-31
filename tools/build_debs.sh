@@ -6,14 +6,16 @@
 #   tools/build_debs.sh <output-folder> [server] [client]
 #
 # Both by default. Writes <output-folder>/flow-server_<version>_<arch>.deb and
-# flow-desktop_<version>_<arch>.deb, and keeps the trees they were made from beside them.
+# flow-desktop_<version>_<release>_<arch>.deb, and keeps the trees they were made from beside them.
+# The application links the libraries of the release it is built on (FFmpeg, Qt): one package per
+# release, ubuntu24.04 and ubuntu26.04, whose version says which, later release sorting after.
 #
 # The server is the static binary (musl): it links nothing from the system, so its package
 # depends on nothing. FLOW_SERVER_BINARY names one already built; otherwise it is built here,
 # which needs the musl target (`rustup target add`).
 #
 # The application carries its own libmpv, in /usr/lib/flow. FLOW_MPV_PREFIX names one already made
-# by tools/build_mpv.sh; otherwise it is made here, in <output-folder>/.mpv.
+# by tools/build_mpv.sh, rebuilt if the script changed; otherwise it is made here, in <output-folder>/.mpv.
 #
 # The packages carry the programs and nothing about one machine: the account the server runs
 # as and its service are what install.sh writes.
@@ -58,13 +60,14 @@ add_documents() {
     install -m 0644 "$root/THIRD-PARTY-NOTICES.md" "$root/README.md" "$doc/"
 }
 
+# The file is named after its tree.
 make_package() {
-    local stage=$1 package=$2 depends=$3 summary=$4 description=$5 size
+    local stage=$1 package=$2 depends=$3 summary=$4 description=$5 debian_version=${6:-$version} size file
     size=$(du -sk --exclude=DEBIAN "$stage" | cut -f1)
     install -d -m 0755 "$stage/DEBIAN"
     {
         printf 'Package: %s\n' "$package"
-        printf 'Version: %s\n' "$version"
+        printf 'Version: %s\n' "$debian_version"
         printf 'Architecture: %s\n' "$arch"
         printf 'Maintainer: %s\n' "$maintainer"
         printf 'Installed-Size: %s\n' "$size"
@@ -75,8 +78,9 @@ make_package() {
         printf 'Description: %s\n' "$summary"
         printf '%s\n' "$description" | fold -s -w 72 | sed 's/ *$//; s/^/ /'
     } > "$stage/DEBIAN/control"
-    dpkg-deb --root-owner-group -Zxz --build "$stage" "$out/${package}_${version}_${arch}.deb" >/dev/null
-    printf '%s\n' "$out/${package}_${version}_${arch}.deb"
+    file="$out/${stage##*/}.deb"
+    dpkg-deb --root-owner-group -Zxz --build "$stage" "$file" >/dev/null
+    printf '%s\n' "$file"
 }
 
 # A package whose binary disagrees with its name is refused here rather than found out on
@@ -131,11 +135,14 @@ EOF
 }
 
 build_client() {
-    local stage="$out/flow-desktop_${version}_${arch}" build="$out/.client-build" depends name
+    local release stage build="$out/.client-build" depends name
+    # shellcheck source=/dev/null
+    release=$(. /etc/os-release && printf '%s%s' "$ID" "${VERSION_ID:-}")
+    stage="$out/flow-desktop_${version}_${release}_${arch}"
     [[ ! -e "$stage" ]] || { printf '%s already exists\n' "$stage" >&2; exit 1; }
     local mpv=${FLOW_MPV_PREFIX:-$out/.mpv} library
     library="$stage/usr/lib/flow/libmpv.so.2"
-    [[ -e "$mpv/lib/libmpv.so.2" ]] || "$root/tools/build_mpv.sh" "$mpv"
+    "$root/tools/build_mpv.sh" "$mpv"
     cmake -S "$root/desktop" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
         -DFLOW_MPV_PREFIX="$mpv"
     cmake --build "$build" --target flow-desktop
@@ -152,7 +159,8 @@ build_client() {
     done < <(grep -v -e '^#' -e '^[[:space:]]*$' "$root/packaging/ubuntu/client-runtime.txt")
     make_package "$stage" flow-desktop "$depends" \
         "video player for a Flow library" \
-        "The Flow application plays the films and series of a Flow server."
+        "The Flow application plays the films and series of a Flow server." \
+        "$version+$release"
 }
 
 for part in "$@"; do

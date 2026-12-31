@@ -78,7 +78,7 @@ To release `X.Y.Z`:
 2. `python3 tools/release_notes.py vX.Y.Z` must print that section.
 3. Tag the merge, `git tag -a vX.Y.Z -m "Flow X.Y.Z"`, and push the tag. The `release`
    workflow runs `ci` whole and opens a **draft** release with the Debian packages and static
-   server binaries for x86-64 and ARM64, the application's Debian package, `install.sh` and
+   server binaries for x86-64 and ARM64, the application's Debian packages (Ubuntu 24.04 and 26.04), `install.sh` and
    `SHA256SUMS`.
 4. Read the draft, then publish it: `install.sh` only ever reads the latest published release.
 
