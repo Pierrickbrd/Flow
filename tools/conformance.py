@@ -36,7 +36,8 @@ def checks(contract):
 def server(url):
     """The address `url` gives, made again from a host known here and a number."""
     for host in ("127.0.0.1", "localhost", "[::1]"):
-        start = f"http://{host}:"  # NOSONAR: the server has no TLS, and this asks this very machine
+        # The server has no TLS, and this asks this very machine.
+        start = f"http://{host}:"  # NOSONAR
         port = re.fullmatch(re.escape(start) + "([0-9]{1,5})/?", url)
         if port:
             return f"{start}{int(port[1])}"
