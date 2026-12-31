@@ -4,5 +4,6 @@ pub mod api;
 pub mod config;
 pub mod library;
 pub mod serve;
+pub mod store;
 
 pub const VERSION: &str = env!("FLOW_VERSION");

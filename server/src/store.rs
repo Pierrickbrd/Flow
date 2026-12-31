@@ -1,0 +1,127 @@
+//! Where each video was left, in `flow.db`, in the folder the server is given.
+
+use std::{
+    collections::HashMap,
+    fs::{DirBuilder, OpenOptions},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use rusqlite::{Connection, Transaction, TransactionBehavior, config::DbConfig};
+
+/// Of the tables, in `PRAGMA user_version`: 0 is a database just made.
+const SCHEMA: i64 = 1;
+
+/// The one profile there is until there are profiles.
+const PROFILE: i64 = 1;
+
+/// Under these seconds nothing is written. The client holds the same: desktop/src/catalogue.cpp.
+const FIRST_KEPT: f64 = 30.0;
+/// Past this share of its duration a video is seen. The client holds the same.
+const SEEN_PAST: f64 = 0.9;
+
+pub type StoreError = Box<dyn std::error::Error + Send + Sync>;
+
+/// In seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub position: f64,
+    pub duration: f64,
+}
+
+/// The schema version of a database, unless a newer Flow made it.
+fn readable(database: &Connection, path: &Path) -> Result<i64, StoreError> {
+    let version = database.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > SCHEMA {
+        return Err(format!(
+            "{} is from a newer Flow (schema {version}, this one reads {SCHEMA})",
+            path.display()
+        )
+        .into());
+    }
+    Ok(version)
+}
+
+pub struct Store {
+    database: Mutex<Connection>,
+}
+
+impl Store {
+    /// A database that is refused is left as it is: a newer server must find it again.
+    pub fn open(folder: &Path) -> Result<Self, StoreError> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)?;
+        let path = folder.join("flow.db");
+        // Made here, for SQLite would let others read it; its logs take the same permissions.
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(&path)?;
+        let database = Connection::open(&path)?;
+        // Closing would otherwise merge the log of a refused database into it.
+        database.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        // Before anything that writes, the journal mode included.
+        readable(&database, &path)?;
+        database.execute_batch("PRAGMA journal_mode = WAL")?;
+        // Locked before the version is read again: it may have changed since.
+        let preparation = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
+        if readable(&preparation, &path)? == 0 {
+            preparation.execute_batch(&format!(
+                "CREATE TABLE progress (
+                     profile_id INTEGER NOT NULL,
+                     video_id TEXT NOT NULL,
+                     position REAL NOT NULL,
+                     duration REAL NOT NULL,
+                     updated_at INTEGER NOT NULL,
+                     PRIMARY KEY (profile_id, video_id)
+                 );
+                 PRAGMA user_version = {SCHEMA};"
+            ))?;
+        }
+        preparation.commit()?;
+        // Only now: a database that could not be prepared is left with its log.
+        database.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+        Ok(Self {
+            database: Mutex::new(database),
+        })
+    }
+
+    /// Writes nothing under [`FIRST_KEPT`], nor for what cannot be: what was kept stays.
+    pub fn keep(&self, video_id: &str, progress: Progress) -> Result<(), StoreError> {
+        let Progress { position, duration } = progress;
+        if !duration.is_finite() || !(FIRST_KEPT..=duration).contains(&position) {
+            return Ok(());
+        }
+        self.database().execute(
+            "INSERT OR REPLACE INTO progress VALUES (?1, ?2, ?3, ?4, unixepoch())",
+            (PROFILE, video_id, position, duration),
+        )?;
+        Ok(())
+    }
+
+    /// What can be taken up again: past [`SEEN_PAST`] a video is seen, and its row stays.
+    pub fn all(&self) -> Result<HashMap<String, Progress>, StoreError> {
+        let database = self.database();
+        let mut query = database.prepare(
+            "SELECT video_id, position, duration FROM progress
+             WHERE profile_id = ?1 AND position <= duration * ?2",
+        )?;
+        let rows = query.query_map((PROFILE, SEEN_PAST), |row| {
+            let progress = Progress {
+                position: row.get(1)?,
+                duration: row.get(2)?,
+            };
+            Ok((row.get(0)?, progress))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Each use is one statement: a panic elsewhere leaves nothing half done.
+    fn database(&self) -> MutexGuard<'_, Connection> {
+        self.database.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
