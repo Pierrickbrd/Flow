@@ -10,6 +10,8 @@ the server, the application and the API share one version.
 - A server that answers `/health`, its Debian package and its systemd service.
 - The server lists the videos of one folder and sends them, whole or in part. `install.sh server --media <folder>`
   names it; in a home folder, the service is shown that folder and nothing else there.
+- The server keeps where each video was left, and gives it back with the list. Under 30 seconds nothing is written;
+  past nine tenths a video is seen. The application does not use it yet.
 - The server closes a connection that says nothing for ten seconds, and serves 256 at once: the others wait.
 - When the disk does not answer, the server says so instead of waiting for ever: after thirty seconds for the list. A
   video has thirty seconds to be found and thirty more to be opened.

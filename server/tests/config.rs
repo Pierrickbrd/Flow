@@ -1,6 +1,6 @@
 use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
-use flow_server::config::{DEFAULT_PORT, address, media};
+use flow_server::config::{DEFAULT_PORT, address, data, media};
 
 fn told<'a>(pairs: &'a [(&str, &str)]) -> impl Fn(&str) -> Option<String> + 'a {
     move |name| {
@@ -56,4 +56,15 @@ fn a_media_folder_is_taken_byte_for_byte() {
     let read = media(|name| (name == "FLOW_MEDIA").then(|| folder.clone()));
 
     assert_eq!(read, Ok(Some(folder.into())));
+}
+
+#[test]
+fn a_data_folder_is_required_and_absolute() {
+    for told in [None, Some("data"), Some("")] {
+        let refused = data(|_| told.map(Into::into)).unwrap_err();
+
+        assert!(refused.contains("FLOW_DATA"), "{refused}");
+    }
+    let read = data(|name| (name == "FLOW_DATA").then(|| "/var/lib/flow".into()));
+    assert_eq!(read, Ok("/var/lib/flow".into()));
 }

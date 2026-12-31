@@ -11,6 +11,7 @@ use flow_server::{
     VERSION, api, config,
     library::Library,
     serve::{self, Limits},
+    store::{self, Store},
 };
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -23,6 +24,10 @@ const LIMITS: Limits = Limits {
     accept_pause: Duration::from_secs(1),
 };
 
+/// A database refused for good will be refused again: the service is told not to start over.
+/// `RestartPreventExitStatus` of install.sh's unit.
+const REFUSED_DATABASE: u8 = 78;
+
 const USAGE: &str = "usage: flow-server serve | --version";
 
 #[tokio::main]
@@ -34,7 +39,7 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         [Some("serve")] => match serve().await {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(code) => code,
             Err(error) => {
                 eprintln!("flow-server: {error}");
                 ExitCode::FAILURE
@@ -52,14 +57,29 @@ fn log(line: &str) {
     let _ = writeln!(io::stderr(), "flow-server: {line}");
 }
 
-async fn serve() -> Result<(), Box<dyn std::error::Error>> {
+async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
     // Lossy rather than `var`, which would take a value that is not UTF-8 for no value at all:
     // here it is refused. A folder's name, though, is taken as bytes.
     let told =
         |name: &str| std::env::var_os(name).map(|value| value.to_string_lossy().into_owned());
     let address = config::address(told)?;
+    let media = config::media(|name| std::env::var_os(name))?;
+    let data = config::data(|name| std::env::var_os(name))?;
+    // Before listening: a database that is refused stops the server, and says why.
+    let store = match Store::open(&data) {
+        Ok(store) => store,
+        Err(error) => {
+            log(&format!("{}: {error}", data.display()));
+            return Ok(if store::is_permanent(&error) {
+                ExitCode::from(REFUSED_DATABASE)
+            } else {
+                ExitCode::FAILURE
+            });
+        }
+    };
     let app = api::App {
-        library: Arc::new(Library::new(config::media(|name| std::env::var_os(name))?)),
+        library: Arc::new(Library::new(media)),
+        store: Arc::new(store),
         log,
     };
     // Listened for before the socket is open, so that a stop can never arrive unheard.
@@ -80,5 +100,5 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         });
     };
     serve::serve(listener, api::router(app), LIMITS, log, stop).await;
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

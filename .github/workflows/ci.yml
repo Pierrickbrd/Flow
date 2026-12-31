@@ -179,6 +179,12 @@ jobs:
           touch "$PWD/trial media/A film.mkv"
           bash install.sh server --packages "$PWD/out" --media "$PWD/trial media"
           curl -fsS http://127.0.0.1:8482/videos | grep -F '"A film"'
+          # Only here does the service write, in its sandbox and as its own account.
+          id=$(curl -fsS http://127.0.0.1:8482/videos \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["videos"][0]["id"])')
+          curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600}' \
+            "http://127.0.0.1:8482/videos/$id/progress"
+          curl -fsS http://127.0.0.1:8482/videos | grep -F '"position":60.0'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: flow-packages-${{ matrix.arch }}
@@ -200,11 +206,17 @@ jobs:
         working-directory: server
       - name: serve and check every answer against the contract
         run: |
-          export FLOW_MEDIA="$RUNNER_TEMP/media"
+          export FLOW_MEDIA="$RUNNER_TEMP/media" FLOW_DATA="$RUNNER_TEMP/data"
           mkdir "$FLOW_MEDIA"
           touch "$FLOW_MEDIA/A film.mkv"
           server/target/release/flow-server serve &
           for _ in $(seq 60); do curl -sf http://127.0.0.1:8482/health && break; sleep 1; done
+          # A position first: `progress` is only in the list once there is one.
+          id=$(curl -fsS http://127.0.0.1:8482/videos \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["videos"][0]["id"])')
+          curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600,"age":0}' \
+            "http://127.0.0.1:8482/videos/$id/progress"
+          curl -fsS http://127.0.0.1:8482/videos | grep -F '"progress"'
           python3 tools/conformance.py http://127.0.0.1:8482
 
   desktop:

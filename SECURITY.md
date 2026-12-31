@@ -11,4 +11,5 @@ tab, with « Report a vulnerability », and include the version (`flow-server --
 `flow-desktop --version`), what an attacker needs, and the steps that show it.
 
 The server has no access control yet: it listens on the loopback only, unless told otherwise
-with `FLOW_HOST`. Do not put it on a network you do not trust.
+with `FLOW_HOST`. Whoever reaches it reads the videos and can change where each was left. Do not
+put it on a network you do not trust.

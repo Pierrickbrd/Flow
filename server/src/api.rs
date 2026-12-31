@@ -5,26 +5,30 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr},
     path::Path,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use axum::{
     Json, Router,
-    extract::{self, Request, State},
+    extract::{self, DefaultBodyLimit, FromRequest, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, put},
 };
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 use tower_http::services::ServeFile;
 
-use crate::library::Library;
+use crate::{
+    library::{Library, is_identifier},
+    store::{Progress, Store, StoreError},
+};
 
 #[derive(Clone)]
 pub struct App {
     pub library: Arc<Library>,
+    pub store: Arc<Store>,
     /// Writes what the caller is not told. Given by `main`, the only one that prints.
     pub log: fn(&str),
 }
@@ -35,12 +39,39 @@ const WALKS_AT_ONCE: usize = 2;
 static WALKS: Semaphore = Semaphore::const_new(WALKS_AT_ONCE);
 /// For a free place and the reading together: a dead disk holds both for ever.
 const WAIT: Duration = Duration::from_secs(30);
+/// The database is used by one at a time: the others wait without holding a thread.
+static STORE: Semaphore = Semaphore::const_new(1);
+/// Positions are kept in tasks of their own, which the limit on connections does not count:
+/// so many at once, the others are refused and told again later.
+static KEEPS: Semaphore = Semaphore::const_new(8);
+/// A progress is three numbers: more is something else, and so is one slow to arrive.
+const PROGRESS_BYTES: usize = 1024;
+const BODY_WAIT: Duration = Duration::from_secs(10);
+
+/// What is read, as the answers and the log name it.
+struct About {
+    name: &'static str,
+    failed: fn(io::ErrorKind) -> &'static str,
+}
+const MEDIA: About = About {
+    name: "the media folder",
+    failed: unreadable,
+};
+const PROGRESS: About = About {
+    name: "the progress database",
+    // Names the file: the client and install.sh tell it from the media folder by that.
+    failed: |_| "the progress database, flow.db in the data folder, cannot be read or written",
+};
 
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/videos", get(videos))
         .route("/videos/{id}/file", get(file))
+        .route(
+            "/videos/{id}/progress",
+            put(keep).layer(DefaultBodyLimit::max(PROGRESS_BYTES)),
+        )
         // Last, so that it stands before every route and the 404 of those there are not.
         .layer(middleware::from_fn(guard))
         .with_state(app)
@@ -93,8 +124,20 @@ async fn health() -> impl IntoResponse {
 }
 
 async fn videos(State(app): State<App>) -> Response {
-    match blocking(&WALKS, WAIT, app.log, move || app.library.videos()).await {
-        Ok(listing) => Json(listing).into_response(),
+    let library = app.library.clone();
+    let listed = blocking(&WALKS, &MEDIA, WAIT, app.log, move || library.videos()).await;
+    let mut listing = match listed {
+        Ok(listing) => listing,
+        Err(answer) => return answer,
+    };
+    // Without what was kept there is no list: a video would start over, and be written over.
+    match stored(&app, Store::all).await {
+        Ok(kept) => {
+            for video in &mut listing.videos {
+                video.progress = kept.get(&video.id).copied();
+            }
+            Json(listing).into_response()
+        }
         Err(answer) => answer,
     }
 }
@@ -104,11 +147,92 @@ async fn file(
     extract::Path(id): extract::Path<String>,
     request: Request,
 ) -> Response {
-    match blocking(&WALKS, WAIT, app.log, move || app.library.find(&id)).await {
+    let library = app.library.clone();
+    match blocking(&WALKS, &MEDIA, WAIT, app.log, move || library.find(&id)).await {
         Ok(Some(video)) => send(app.log, WAIT, &video.path, request).await,
         Ok(None) => no_such_video(),
         Err(answer) => answer,
     }
+}
+
+/// Where a video was left. Only for one that is listed: nothing else gets a row.
+async fn keep(
+    State(app): State<App>,
+    extract::Path(id): extract::Path<String>,
+    request: Request,
+) -> Response {
+    let arrived = SystemTime::now();
+    let progress = match progress_in(BODY_WAIT, request).await {
+        Ok(progress) => progress,
+        Err(answer) => return answer,
+    };
+    if !is_identifier(&id) {
+        return no_such_video();
+    }
+    apart(&KEEPS, find_and_keep(app, id, progress, arrived)).await
+}
+
+/// Runs `work` in a task of its own: a client that closes stops waiting after a second, and
+/// the request dropped with its connection would otherwise take the position with it.
+async fn apart(
+    places: &'static Semaphore,
+    work: impl Future<Output = Response> + Send + 'static,
+) -> Response {
+    let Ok(place) = places.try_acquire() else {
+        return failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too many positions at once",
+        );
+    };
+    let done = tokio::spawn(async move {
+        let _place = place;
+        work.await
+    });
+    done.await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn find_and_keep(app: App, id: String, progress: Progress, arrived: SystemTime) -> Response {
+    let (library, sought) = (app.library.clone(), id.clone());
+    match blocking(&WALKS, &MEDIA, WAIT, app.log, move || library.find(&sought)).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return no_such_video(),
+        Err(answer) => return answer,
+    }
+    match stored(&app, move |store| store.keep(&id, progress, arrived)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(answer) => answer,
+    }
+}
+
+/// The body, which must be JSON and say so: a web page cannot send that to another origin
+/// without asking first. It has `wait` to arrive.
+async fn progress_in(wait: Duration, request: Request) -> Result<Progress, Response> {
+    let read = tokio::time::timeout(wait, Json::<Map<String, Value>>::from_request(request, &()));
+    let status = match read.await {
+        // An object first: a struct would be read from an array as well.
+        Ok(Ok(Json(object))) => match serde_json::from_value::<Progress>(Value::Object(object)) {
+            Ok(progress) if progress.is_possible() => return Ok(progress),
+            _ => StatusCode::BAD_REQUEST,
+        },
+        // JSON of another shape is as wrong as what is not JSON.
+        Ok(Err(refused)) if refused.status() == StatusCode::UNPROCESSABLE_ENTITY => {
+            StatusCode::BAD_REQUEST
+        }
+        Ok(Err(refused)) => refused.status(),
+        Err(_) => StatusCode::REQUEST_TIMEOUT,
+    };
+    Err(failure(status, "this is not a progress"))
+}
+
+/// The database writes to the disk and waits for it: off the asynchronous threads too.
+async fn stored<T: Send + 'static>(
+    app: &App,
+    work: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, Response> {
+    let store = app.store.clone();
+    let work = move || work(&store).map_err(io::Error::other);
+    blocking(&STORE, &PROGRESS, WAIT, app.log, work).await
 }
 
 /// The file, whole or the part asked for. Its length is that of the file opened here, not of
@@ -141,6 +265,7 @@ fn no_such_video() -> Response {
 /// itself broke down.
 async fn blocking<T: Send + 'static>(
     places: &'static Semaphore,
+    about: &'static About,
     wait: Duration,
     log: fn(&str),
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -159,22 +284,22 @@ async fn blocking<T: Send + 'static>(
         Ok(Ok(Ok(value))) => return Ok(value),
         Ok(Ok(Err(error))) => (
             StatusCode::SERVICE_UNAVAILABLE,
-            unreadable(error.kind()),
+            (about.failed)(error.kind()).to_owned(),
             error.to_string(),
         ),
         Ok(Err(error)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            "the server failed while reading",
+            "the server failed while reading".to_owned(),
             error.to_string(),
         ),
         Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
-            "the media folder does not answer",
-            format!("the media folder did not answer within {wait:?}"),
+            format!("{} does not answer", about.name),
+            format!("{} did not answer within {wait:?}", about.name),
         ),
     };
     log(&cause);
-    Err(failure(status, sentence))
+    Err(failure(status, &sentence))
 }
 
 /// What the caller is told: a sentence of ours, never the system's.
@@ -195,16 +320,19 @@ mod tests {
     use std::{
         cell::RefCell,
         fs::{self, File},
+        pin::Pin,
         process::Command,
         sync::{
             Barrier,
             atomic::{AtomicUsize, Ordering},
             mpsc,
         },
+        task::{Context, Poll},
         thread,
     };
 
-    use axum::body::{Body, to_bytes};
+    use axum::body::{Body, Bytes, HttpBody, to_bytes};
+    use hyper::body::Frame;
     use tokio::sync::oneshot;
 
     use super::*;
@@ -217,7 +345,7 @@ mod tests {
     // denied, as root reads everything.
     #[tokio::test]
     async fn a_reading_that_panics_answers_500() {
-        let answer = blocking(&WALKS, LONG, unheard, || -> io::Result<()> {
+        let answer = blocking(&WALKS, &MEDIA, LONG, unheard, || -> io::Result<()> {
             panic!("on purpose")
         })
         .await
@@ -248,7 +376,7 @@ mod tests {
         };
 
         let readings: Vec<_> = (0..6)
-            .map(|_| tokio::spawn(blocking(&TWO, LONG, unheard, read)))
+            .map(|_| tokio::spawn(blocking(&TWO, &MEDIA, LONG, unheard, read)))
             .collect();
         for reading in readings {
             reading.await.unwrap().unwrap();
@@ -262,7 +390,7 @@ mod tests {
         static ONE: Semaphore = Semaphore::const_new(1);
         let (started, has_started) = oneshot::channel();
         let (end, ended) = mpsc::channel::<()>();
-        let caller = tokio::spawn(blocking(&ONE, LONG, unheard, move || {
+        let caller = tokio::spawn(blocking(&ONE, &MEDIA, LONG, unheard, move || {
             started.send(()).unwrap();
             ended.recv().unwrap();
             Ok(())
@@ -287,11 +415,11 @@ mod tests {
         };
         let short = Duration::from_millis(50);
         let log = |line: &str| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned()));
-        let reading = tokio::time::timeout(LONG / 6, blocking(&ONE, short, log, stuck));
+        let reading = tokio::time::timeout(LONG / 6, blocking(&ONE, &MEDIA, short, log, stuck));
         let reading = reading.await.expect("the wait is bounded").unwrap_err();
         // The place stays with the stuck reading: the next one waits for it, not for ever.
         assert_eq!(ONE.available_permits(), 0);
-        let waiting = tokio::time::timeout(LONG / 6, blocking(&ONE, short, log, || Ok(())));
+        let waiting = tokio::time::timeout(LONG / 6, blocking(&ONE, &MEDIA, short, log, || Ok(())));
         let waiting = waiting.await.expect("the wait is bounded").unwrap_err();
 
         for answer in [reading, waiting] {
@@ -308,6 +436,107 @@ mod tests {
         );
         end.send(()).unwrap();
         let _free_again = ONE.acquire().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn past_the_places_there_are_a_position_is_refused_until_one_is_free() {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let (end, ended) = oneshot::channel::<()>();
+        let held = apart(&ONE, async {
+            ended.await.unwrap();
+            StatusCode::NO_CONTENT.into_response()
+        });
+        // Its caller leaves: the place stays taken until the work is done.
+        let gone = tokio::time::timeout(Duration::from_millis(50), held).await;
+        assert!(gone.is_err());
+
+        let refused = apart(&ONE, async { unreachable!() }).await;
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        end.send(()).unwrap();
+        let _free_again = ONE.acquire().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn work_that_panics_apart_answers_500() {
+        static ONE: Semaphore = Semaphore::const_new(1);
+
+        let answer = apart(&ONE, async { panic!("on purpose") }).await;
+
+        assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    // Here and not in tests/: only from inside can the walk be held back.
+    #[tokio::test]
+    async fn a_caller_gone_during_the_walk_still_has_its_progress_kept() {
+        let folder = std::env::temp_dir().join(format!("flow-test-left-{}", std::process::id()));
+        fs::create_dir_all(folder.join("media")).unwrap();
+        fs::write(folder.join("media/a.mkv"), "film").unwrap();
+        let library = Arc::new(Library::new(Some(folder.join("media"))));
+        let id = library.videos().unwrap().videos.remove(0).id;
+        let app = App {
+            library,
+            store: Arc::new(Store::open(&folder.join("data")).unwrap()),
+            log: unheard,
+        };
+        let request = Request::builder()
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"position":100,"duration":1000}"#))
+            .unwrap();
+        let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
+
+        let asked = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let keeping = keep(State(app.clone()), extract::Path(id.clone()), request);
+        // Held two seconds: a write dated from then could not pass for one dated from the
+        // arrival, which is within a second of `asked`.
+        let gone = tokio::time::timeout(Duration::from_millis(2100), keeping).await;
+        assert!(gone.is_err(), "the walk was not held back");
+        drop(places);
+
+        let kept = tokio::time::timeout(LONG / 6, async {
+            while !app.store.all().unwrap().contains_key(&id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        kept.await.expect("the position is kept");
+        let dated: u64 = rusqlite::Connection::open(folder.join("data/flow.db"))
+            .unwrap()
+            .query_row("SELECT updated_at FROM progress", [], |row| row.get(0))
+            .unwrap();
+        assert!(dated <= asked + 1, "{dated} > {asked} + 1");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    // Here and not in tests/: only from inside is the wait short enough to be waited for.
+    #[tokio::test]
+    async fn a_body_that_never_arrives_is_a_408() {
+        let request = Request::builder()
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::new(Never))
+            .unwrap();
+
+        let read = progress_in(Duration::from_millis(50), request);
+        let read = tokio::time::timeout(LONG / 6, read).await;
+
+        let answer = read.expect("the wait is bounded").unwrap_err();
+        assert_eq!(answer.status(), StatusCode::REQUEST_TIMEOUT);
+    }
+
+    struct Never;
+
+    impl HttpBody for Never {
+        type Data = Bytes;
+        type Error = io::Error;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+            Poll::Pending
+        }
     }
 
     thread_local! {

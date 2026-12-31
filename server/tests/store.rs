@@ -1,6 +1,12 @@
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, thread, time::Duration};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    thread,
+    time::{Duration, SystemTime},
+};
 
-use flow_server::store::{Progress, Store};
+use flow_server::store::{Progress, Store, is_permanent};
 use rusqlite::Connection;
 
 mod common;
@@ -10,6 +16,7 @@ fn at(position: f64) -> Progress {
     Progress {
         position,
         duration: 1000.0,
+        age: 0,
     }
 }
 
@@ -25,9 +32,9 @@ fn mode(path: &Path) -> u32 {
 fn what_is_kept_is_given_back_after_a_restart() {
     let folder = Folder::new();
     let store = Store::open(&folder.0).unwrap();
-    store.keep("a", at(100.0)).unwrap();
-    store.keep("a", at(200.0)).unwrap();
-    store.keep("b", at(30.0)).unwrap();
+    store.keep("a", at(100.0), SystemTime::now()).unwrap();
+    store.keep("a", at(200.0), SystemTime::now()).unwrap();
+    store.keep("b", at(30.0), SystemTime::now()).unwrap();
     drop(store);
 
     let kept = Store::open(&folder.0).unwrap().all().unwrap();
@@ -41,30 +48,113 @@ fn what_is_kept_is_given_back_after_a_restart() {
 fn a_few_seconds_do_not_erase_what_was_kept() {
     let folder = Folder::new();
     let store = Store::open(&folder.0).unwrap();
-    store.keep("a", at(100.0)).unwrap();
+    store.keep("a", at(100.0), SystemTime::now()).unwrap();
 
     for position in [29.9, 0.0, -50.0, 1001.0, f64::NAN, f64::INFINITY] {
-        store.keep("a", at(position)).unwrap();
+        store.keep("a", at(position), SystemTime::now()).unwrap();
     }
     for duration in [0.0, f64::NAN, f64::INFINITY] {
         let progress = Progress {
             position: 50.0,
             duration,
+            age: 0,
         };
-        store.keep("a", progress).unwrap();
+        store.keep("a", progress, SystemTime::now()).unwrap();
     }
 
     assert_eq!(store.all().unwrap()["a"], at(100.0));
 }
 
 #[test]
+fn a_position_read_before_the_one_kept_does_not_replace_it() {
+    let folder = Folder::new();
+    let store = Store::open(&folder.0).unwrap();
+    let old = |position, age| Progress {
+        age,
+        ..at(position)
+    };
+    store.keep("a", old(100.0, 60), SystemTime::now()).unwrap();
+
+    for age in [3600, u64::MAX] {
+        store.keep("a", old(200.0, age), SystemTime::now()).unwrap();
+        assert_eq!(position(&store), Some(100.0), "{age}");
+    }
+
+    store.keep("a", old(300.0, 30), SystemTime::now()).unwrap();
+    assert_eq!(position(&store), Some(300.0));
+    store.keep("a", at(400.0), SystemTime::now()).unwrap();
+    assert_eq!(position(&store), Some(400.0));
+}
+
+#[test]
+fn a_fresh_position_is_written_even_when_the_clock_was_set_back() {
+    let folder = Folder::new();
+    let store = Store::open(&folder.0).unwrap();
+    store.keep("a", at(100.0), SystemTime::now()).unwrap();
+    Connection::open(folder.0.join("flow.db"))
+        .unwrap()
+        .execute("UPDATE progress SET updated_at = updated_at + 3600", [])
+        .unwrap();
+
+    let late = Progress {
+        age: 1,
+        ..at(200.0)
+    };
+    store.keep("a", late, SystemTime::now()).unwrap();
+    assert_eq!(position(&store), Some(100.0));
+    store.keep("a", at(300.0), SystemTime::now()).unwrap();
+
+    assert_eq!(position(&store), Some(300.0));
+}
+
+#[test]
+fn a_row_is_dated_from_the_arrival_and_not_from_the_write() {
+    let folder = Folder::new();
+    let store = Store::open(&folder.0).unwrap();
+    let before = SystemTime::now() - Duration::from_secs(100);
+    store.keep("a", at(100.0), before).unwrap();
+
+    let late = Progress {
+        age: 50,
+        ..at(200.0)
+    };
+    store.keep("a", late, SystemTime::now()).unwrap();
+
+    assert_eq!(position(&store), Some(200.0));
+}
+
+#[test]
+fn a_damaged_database_is_refused_for_good() {
+    let folder = Folder::new();
+    let path = folder.0.join("flow.db");
+    drop(Store::open(&folder.0).unwrap());
+    // The header is left, and the list of the tables after it is not one any more.
+    let mut damaged = fs::read(&path).unwrap();
+    damaged[100..200].fill(0xff);
+    fs::write(&path, damaged).unwrap();
+
+    let refused = Store::open(&folder.0).err().unwrap();
+
+    assert!(is_permanent(&refused), "{refused}");
+}
+
+#[test]
+fn a_folder_that_cannot_be_made_may_be_another_day() {
+    let folder = Folder::new();
+
+    let refused = Store::open(&folder.file("data")).err().unwrap();
+
+    assert!(!is_permanent(&refused), "{refused}");
+}
+
+#[test]
 fn past_nine_tenths_it_is_no_longer_offered_but_still_there() {
     let folder = Folder::new();
     let store = Store::open(&folder.0).unwrap();
-    store.keep("a", at(900.0)).unwrap();
+    store.keep("a", at(900.0), SystemTime::now()).unwrap();
     assert_eq!(position(&store), Some(900.0));
 
-    store.keep("a", at(901.0)).unwrap();
+    store.keep("a", at(901.0), SystemTime::now()).unwrap();
 
     assert_eq!(position(&store), None);
     let row: f64 = Connection::open(folder.0.join("flow.db"))
@@ -80,7 +170,7 @@ fn only_the_server_can_read_what_it_creates() {
     let data = folder.0.join("data");
 
     let store = Store::open(&data).unwrap();
-    store.keep("a", at(100.0)).unwrap();
+    store.keep("a", at(100.0), SystemTime::now()).unwrap();
 
     assert_eq!(mode(&data), 0o700);
     for name in ["flow.db", "flow.db-wal", "flow.db-shm"] {
@@ -108,6 +198,7 @@ fn refused_with_its_log(sql: &str) -> String {
     for (before, path) in files {
         assert_eq!(fs::read(&path).unwrap(), before, "{path:?}");
     }
+    assert_eq!(is_permanent(&refused), sql.contains("user_version"));
     refused.to_string()
 }
 
@@ -150,7 +241,7 @@ fn a_file_that_is_not_a_database_is_refused_and_left_as_it_is() {
     let folder = Folder::new();
     let path = folder.file("flow.db");
 
-    assert!(Store::open(&folder.0).is_err());
+    assert!(is_permanent(&Store::open(&folder.0).err().unwrap()));
 
     assert_eq!(fs::read(path).unwrap(), b"film");
 }

@@ -6,9 +6,11 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{Connection, Transaction, TransactionBehavior, config::DbConfig};
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, config::DbConfig};
+use serde::{Deserialize, Serialize};
 
 /// Of the tables, in `PRAGMA user_version`: 0 is a database just made.
 const SCHEMA: i64 = 1;
@@ -23,22 +25,57 @@ const SEEN_PAST: f64 = 0.9;
 
 pub type StoreError = Box<dyn std::error::Error + Send + Sync>;
 
+#[derive(Debug)]
+struct Newer(String);
+
+impl std::fmt::Display for Newer {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Newer {}
+
+/// Whether opening would fail the same way again: a newer Flow's database, or a file that is
+/// not one or is damaged. A full disk, a lock or a failed read may pass.
+pub fn is_permanent(error: &StoreError) -> bool {
+    let code = error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    error.is::<Newer>()
+        || matches!(
+            code,
+            Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+        )
+}
+
 /// In seconds.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Progress {
     pub position: f64,
     pub duration: f64,
+    /// How long ago the position was read, when it could not be told at once. Not given back.
+    #[serde(default, skip_serializing)]
+    pub age: u64,
+}
+
+impl Progress {
+    /// A position within a duration that is one.
+    pub fn is_possible(self) -> bool {
+        self.duration.is_finite()
+            && self.duration > 0.0
+            && (0.0..=self.duration).contains(&self.position)
+    }
 }
 
 /// The schema version of a database, unless a newer Flow made it.
 fn readable(database: &Connection, path: &Path) -> Result<i64, StoreError> {
     let version = database.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version > SCHEMA {
-        return Err(format!(
+        return Err(Box::new(Newer(format!(
             "{} is from a newer Flow (schema {version}, this one reads {SCHEMA})",
             path.display()
-        )
-        .into());
+        ))));
     }
     Ok(version)
 }
@@ -91,14 +128,32 @@ impl Store {
     }
 
     /// Writes nothing under [`FIRST_KEPT`], nor for what cannot be: what was kept stays.
-    pub fn keep(&self, video_id: &str, progress: Progress) -> Result<(), StoreError> {
-        let Progress { position, duration } = progress;
-        if !duration.is_finite() || !(FIRST_KEPT..=duration).contains(&position) {
+    /// So does a late one, with an age, read before the one kept. A fresh one is always written:
+    /// the clock may have been set back since the row was. The row is dated from `arrived`, not
+    /// from the write: a slow one would make a newer late position look older.
+    pub fn keep(
+        &self,
+        video_id: &str,
+        progress: Progress,
+        arrived: SystemTime,
+    ) -> Result<(), StoreError> {
+        let Progress {
+            position,
+            duration,
+            age,
+        } = progress;
+        let age = i64::try_from(age).unwrap_or(i64::MAX);
+        let arrived = arrived.duration_since(UNIX_EPOCH)?.as_secs();
+        let arrived = i64::try_from(arrived)?;
+        if !progress.is_possible() || position < FIRST_KEPT {
             return Ok(());
         }
         self.database().execute(
-            "INSERT OR REPLACE INTO progress VALUES (?1, ?2, ?3, ?4, unixepoch())",
-            (PROFILE, video_id, position, duration),
+            "INSERT INTO progress VALUES (?1, ?2, ?3, ?4, ?6 - ?5)
+             ON CONFLICT (profile_id, video_id) DO UPDATE SET position = excluded.position,
+                 duration = excluded.duration, updated_at = excluded.updated_at
+             WHERE ?5 = 0 OR excluded.updated_at >= progress.updated_at",
+            (PROFILE, video_id, position, duration, age, arrived),
         )?;
         Ok(())
     }
@@ -114,6 +169,7 @@ impl Store {
             let progress = Progress {
                 position: row.get(1)?,
                 duration: row.get(2)?,
+                age: 0,
             };
             Ok((row.get(0)?, progress))
         })?;

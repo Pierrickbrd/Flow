@@ -197,6 +197,10 @@ obtain_packages() {
             # shellcheck disable=SC2046 # one package per line, each its own argument
             as_root apt-get install -y $(grep -Ev '^(#|$)' "$FLOW_ROOT/packaging/ubuntu/client-build.txt")
         fi
+        if (( with_dependencies )) && [[ $component != client ]]; then
+            # SQLite is compiled into the server, against musl.
+            as_root apt-get install -y musl-tools
+        fi
         "$FLOW_ROOT/tools/build_debs.sh" "$packages_dir" "${parts[@]}"
     else
         download_release "$packages_dir"
@@ -326,10 +330,17 @@ $requires
 Type=exec
 User=$FLOW_USER
 Group=$FLOW_USER
+Environment=FLOW_DATA=/var/lib/flow
 EnvironmentFile=$FLOW_ENV
 ExecStart=/usr/bin/flow-server serve
 Restart=on-failure
+# The server's own code for a database it refuses: starting over would not read it.
+RestartPreventExitStatus=78
 RestartSec=5s
+# Where each video was left: /var/lib/flow, made for the service and kept by every update.
+StateDirectory=flow
+StateDirectoryMode=0700
+UMask=0077
 
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -407,6 +418,10 @@ check_videos() {
         fi
         [[ $answer == *"does not answer"* ]] || break
     done
+    if (( ! read )) && [[ $answer == *flow.db* ]]; then
+        fail "le service est installé, mais sa base de progression est illisible : $(printable "$answer")
+Mettez /var/lib/flow/flow.db de côté, puis relancez « sudo systemctl restart flow-server »."
+    fi
     (( read )) \
         || fail "le service est installé avec le dossier $media, mais ne le lit pas : $answer
 Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou relancez avec --media."
@@ -435,7 +450,7 @@ install_server() {
         [[ -z $media ]] || check_videos "$host" "$port"
         printf 'Flow : serveur démarré sur %s\n' "$(server_url "$host" "$port")"
     else
-        printf 'Flow : pas de systemd ici ; lancez « flow-server serve » vous-même.\n'
+        printf 'Flow : pas de systemd ici ; lancez « FLOW_DATA=<dossier absolu> flow-server serve » vous-même.\n'
     fi
 }
 

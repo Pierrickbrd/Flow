@@ -25,7 +25,8 @@ cd server
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings   # warnings are errors
 cargo test --all-targets
-FLOW_MEDIA=/path/to/videos cargo run -- serve   # an absolute path; without it, the list is empty
+# both absolute paths: FLOW_DATA is required, and without FLOW_MEDIA the list is empty
+FLOW_DATA=/path/to/data FLOW_MEDIA=/path/to/videos cargo run -- serve
 
 # the application — the packages are listed once, in packaging/ubuntu/client-build.txt
 sudo apt-get install $(grep -Ev '^(#|$)' packaging/ubuntu/client-build.txt)

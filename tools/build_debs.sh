@@ -12,7 +12,8 @@
 #
 # The server is the static binary (musl): it links nothing from the system, so its package
 # depends on nothing. FLOW_SERVER_BINARY names one already built; otherwise it is built here,
-# which needs the musl target (`rustup target add`).
+# which needs the musl target (`rustup target add`) and, for SQLite, a C compiler for it
+# (musl-tools).
 #
 # The application carries its own libmpv, in /usr/lib/flow. FLOW_MPV_PREFIX names one already made
 # by tools/build_mpv.sh, rebuilt if the script changed; otherwise it is made here, in <output-folder>/.mpv.

@@ -13,6 +13,10 @@ another address.
 The server is told its folder at installation, `./install.sh server --media /path/to/videos`;
 an update keeps it. Its account, `flow`, must be able to read the folder.
 
+The server keeps where each video was left in `/var/lib/flow`; started by hand, it takes that
+folder from `FLOW_DATA`. The application does not use it yet. Removing or purging `flow-server` keeps
+`/var/lib/flow`, and the positions with it: deleting that folder by hand forgets them.
+
 ```
 contract/   the API, as an OpenAPI file, the only coupling between the two
 server/     Rust               the server

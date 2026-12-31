@@ -19,6 +19,7 @@ impl Folder {
         Self(path)
     }
 
+    #[allow(dead_code)] // Each test binary compiles this whole, and uses part of it.
     pub fn file(&self, relative: impl AsRef<Path>) -> PathBuf {
         let path = self.0.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

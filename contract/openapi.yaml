@@ -44,7 +44,91 @@ paths:
         "503":
           description: >
             The media folder cannot be read, is empty as an unmounted disk is, or does not
-            answer within 30 seconds
+            answer within 30 seconds; or the progress kept cannot be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /videos/{id}/progress:
+    put:
+      summary: Where a video was left
+      description: >
+        Under 30 seconds nothing is written, and what was kept stays. Past nine tenths of the
+        duration the video is seen: the list no longer gives its progress. A late position, whose
+        `age` says it was read before the one kept, changes nothing either; without an age, or
+        with 0, it is always written.
+      operationId: keepProgress
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{16}$"
+      requestBody:
+        description: 1024 bytes at most
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Progress"
+                - type: object
+                  properties:
+                    age:
+                      description: >
+                        Whole seconds since the position was read, when it could not be told at
+                        once
+                      type: integer
+                      minimum: 0
+      responses:
+        "204":
+          description: Taken
+        "400":
+          description: >
+            Not a position within a duration (negative, after the end, a duration of nothing),
+            or an identifier that is not UTF-8 once decoded, answered in plain text
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain: {}
+        "403":
+          $ref: "#/components/responses/Refused"
+        "404":
+          description: No video has this identifier, every folder having been read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "408":
+          description: The body did not arrive within 10 seconds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: The body is over 1024 bytes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The body is not said to be application/json
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The server failed while reading
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: >
+            As for the file of a video, the progress cannot be kept, or too many positions are
+            being kept at once
           content:
             application/json:
               schema:
@@ -167,6 +251,20 @@ components:
           description: In bytes
           type: integer
           minimum: 0
+        progress:
+          description: Where it was left, when it can be taken up again
+          $ref: "#/components/schemas/Progress"
+    Progress:
+      type: object
+      description: In seconds, the position within the duration
+      required: [position, duration]
+      properties:
+        position:
+          type: number
+          minimum: 0
+        duration:
+          type: number
+          exclusiveMinimum: 0
     Error:
       type: object
       required: [error]
