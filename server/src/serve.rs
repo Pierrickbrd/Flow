@@ -41,7 +41,8 @@ impl Accept for TcpListener {
 }
 
 /// Whether an accept failed for that caller alone, gone or out of reach (Linux reports there
-/// what the network said of it): the next one may be there already.
+/// what the network said of it): the next one may be there already. Not every such error is
+/// here: one left out only costs a pause.
 fn is_the_callers(kind: io::ErrorKind) -> bool {
     matches!(
         kind,

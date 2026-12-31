@@ -56,7 +56,7 @@ impl Library {
             ));
         }
         let mut folders = Vec::new();
-        read_folder(root, root, &mut listing, &mut folders)?;
+        read_folder(root, fs::read_dir(root)?, &mut listing, &mut folders)?;
         walk(root, folders, &mut listing);
         listing
             .videos
@@ -84,7 +84,9 @@ impl Library {
 /// A list of folders to visit rather than recursion: deep nesting would overflow the stack.
 fn walk(root: &Path, mut folders: Vec<PathBuf>, listing: &mut Listing) {
     while let Some(folder) = folders.pop() {
-        match read_folder(root, &folder, listing, &mut folders) {
+        let read = fs::read_dir(&folder)
+            .and_then(|entries| read_folder(root, entries, listing, &mut folders));
+        match read {
             Ok(()) => {}
             // Renamed or removed since its parent was read.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -97,11 +99,11 @@ fn walk(root: &Path, mut folders: Vec<PathBuf>, listing: &mut Listing) {
 /// taken: opening a pipe would block.
 fn read_folder(
     root: &Path,
-    folder: &Path,
+    entries: impl IntoIterator<Item = io::Result<fs::DirEntry>>,
     listing: &mut Listing,
     subfolders: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
-    for entry in fs::read_dir(folder)? {
+    for entry in entries {
         match add(root, &entry?, listing, subfolders) {
             // Renamed or removed since its folder was read: the others still count.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -191,17 +193,23 @@ mod tests {
 
     // Nor can a file be made to vanish between its name and its size.
     #[test]
-    fn a_file_gone_since_its_folder_was_read_is_the_error_that_is_passed_over() {
+    fn a_file_gone_since_its_folder_was_read_leaves_the_others_listed() {
         let folder = std::env::temp_dir().join(format!("flow-test-gone-{}", std::process::id()));
         fs::create_dir(&folder).unwrap();
-        fs::write(folder.join("a.mkv"), "film").unwrap();
-        let entry = fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
-        fs::remove_dir_all(&folder).unwrap();
+        for name in ["a.mkv", "b.mkv", "c.mkv"] {
+            fs::write(folder.join(name), "film").unwrap();
+        }
+        let entries: Vec<_> = fs::read_dir(&folder).unwrap().collect();
+        // The first one read, whichever it is: the others come after it.
+        let gone = entries[0].as_ref().unwrap().path();
+        fs::remove_file(&gone).unwrap();
         let mut listing = Listing::default();
 
-        let error = add(&folder, &entry, &mut listing, &mut Vec::new()).unwrap_err();
+        let read = read_folder(&folder, entries, &mut listing, &mut Vec::new());
 
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
-        assert!(listing.videos.is_empty());
+        fs::remove_dir_all(&folder).unwrap();
+        read.unwrap();
+        assert_eq!(listing.videos.len(), 2);
+        assert!(listing.videos.iter().all(|video| video.path != gone));
     }
 }
