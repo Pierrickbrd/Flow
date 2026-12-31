@@ -82,13 +82,30 @@ need_curl() {
     command -v curl >/dev/null || fail "curl est nécessaire pour $purpose."
 }
 
-# An address the server reads; an odd IPv6 is left for it to refuse. Then where it comes from.
+is_ipv4() {
+    local value=$1 byte='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    [[ $value =~ ^($byte\.){3}$byte$ ]]
+}
+
+# Eight groups, or at most seven around one `::`.
+is_ipv6() {
+    local value=$1 group='[0-9A-Fa-f]{1,4}' some
+    local -a groups
+    # An IPv4 at the end stands for the last two.
+    if [[ $value == *:*.* ]] && is_ipv4 "${value##*:}"; then
+        value=${value%:*}:0:0
+    fi
+    [[ ! $value =~ ^($group:){7}$group$ ]] || return 0
+    some="($group(:$group)*)?"
+    [[ $value =~ ^$some::$some$ ]] || return 1
+    read -ra groups <<< "${value//:/ }"
+    (( ${#groups[@]} <= 7 ))
+}
+
+# An address the server reads, then where it comes from.
 check_host() {
-    local value=$1 from=$2 byte='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])' group='[0-9A-Fa-f]{1,4}'
-    # The last two: `::` for a single group, at one end, makes one colon more.
-    [[ $value =~ ^($byte\.){3}$byte$ || $value =~ ^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f.]*$ \
-        || $value =~ ^($group:){7}:$ || $value =~ ^::($group:){6}$group$ ]] \
-        || fail "$from : il faut une adresse IP : ${value@Q}"
+    local value=$1 from=$2
+    is_ipv4 "$value" || is_ipv6 "$value" || fail "$from : il faut une adresse IP : ${value@Q}"
 }
 
 parse_arguments() {
@@ -187,7 +204,8 @@ existing_value() {
 # The media folder is written into two files systemd reads, and they are written as root.
 # Its name, then where it comes from, to start the message with.
 check_media_name() {
-    local name=$1 from=$2
+    # Whatever the caller's: in the C locale, U+0080 to U+009F are not control characters.
+    local name=$1 from=$2 LC_ALL=C.UTF-8
     # systemd skips a line it cannot decode, once the unit before it has been overwritten.
     # To UTF-32: to UTF-8, glibc lets through code points above U+10FFFF.
     printf '%s' "$name" | iconv -f UTF-8 -t UTF-32 >/dev/null 2>&1 || fail "$from : le chemin n’est pas en UTF-8."
@@ -195,6 +213,20 @@ check_media_name() {
     [[ $name != *[[:cntrl:]]* ]] || fail "$from : un caractère de contrôle est refusé."
     [[ $name != *[\"\'\\%:]* && $name != " "* && $name != *" " ]] \
         || fail "$from : guillemets, \\, %, : et espaces au bord sont refusés : $name"
+}
+
+# A folder by the name it has where /home, /root and /run/user are no links: the service is
+# closed to all three wherever they are.
+as_in_home() {
+    local folder=$1 home real
+    for home in /home /root /run/user; do
+        real=$(realpath -m -- "$home")
+        if [[ $folder/ == "$real"/* ]]; then
+            folder=$home${folder#"$real"}
+            break
+        fi
+    done
+    printf '%s' "$folder"
 }
 
 # The folder to serve, given or kept from an earlier installation, as its real path: a link
@@ -217,7 +249,7 @@ choose_media() {
         *) ;;
     esac
     # A whole home too, which holds keys and passwords; a folder inside one is fine.
-    if [[ $media =~ ^(/|/home|/root|/run/user|/(home|run/user)/[^/]+)$ ]]; then
+    if [[ $(as_in_home "$media") =~ ^(/|/home|/root|/run/user|/(home|run/user)/[^/]+)$ ]]; then
         fail "$from : $media est trop large ; donnez le dossier des vidéos avec --media."
     fi
 }
@@ -247,7 +279,7 @@ render_server_unit() {
     local folder=${1:-} requires="" home=ProtectHome=yes
     [[ -z $folder ]] || requires="RequiresMountsFor=\"$folder\""
     # Those are hidden from the service: it is shown the media folder there, and nothing else.
-    case $folder in
+    case $(as_in_home "$folder") in
         /home/*|/root/*|/run/user/*) home=$'ProtectHome=tmpfs\n'"BindReadOnlyPaths=\"$folder\"" ;;
         *) ;;
     esac
@@ -324,6 +356,12 @@ check_health() {
     fail "le service est installé mais /health ne répond pas ; consultez journalctl -u flow-server."
 }
 
+# A text of the server's for the terminal, which a control character in a name would command.
+printable() {
+    local text=$1 LC_ALL=C.UTF-8
+    printf '%s' "${text//[[:cntrl:]]/?}"
+}
+
 # The only proof that the service, in its sandbox and as its own account, reads the folder.
 check_videos() {
     local url answer="" read=0
@@ -345,7 +383,7 @@ Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou
     if [[ $answer == *'"skipped":["'* ]]; then
         answer=${answer##*'"skipped":'}
         printf 'Flow : attention, le compte %s ne peut pas lire ces sous-dossiers de %s : %s\n' \
-            "$FLOW_USER" "$media" "${answer%\}}" >&2
+            "$FLOW_USER" "$media" "$(printable "${answer%\}}")" >&2
     fi
 }
 

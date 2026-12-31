@@ -75,12 +75,15 @@ class Install(unittest.TestCase):
 
     def test_an_address_the_server_cannot_read_is_refused(self):
         for host in ("1.2.3", "999.1.1.1", "01.2.3.4", "1.2.3.4.5", "abc", "...", "1:2", "[::1]",
-                     "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8:", "::::::::"):
+                     "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8:", "::::::::", "1:2:3", "1::2::3",
+                     ":::", "1:2:3:4:5:6:7::8", "::12345", "::256.0.0.1", "::1.2.3.4:5",
+                     "1:2:3:4:5:6:7:1.2.3.4", "1.2.3.4::", "::1%lo", "::1\n"):
             done = bash('parse_arguments server --host "$1"', host)
             self.assertNotEqual(done.returncode, 0, host)
             self.assertIn("--host : ", done.stderr, host)
         for host in ("0.0.0.0", "192.168.1.255", "::", "::1", "fe80::1", "::ffff:10.0.0.1",
-                     "1:2:3:4:5:6:7::", "::2:3:4:5:6:7:8"):
+                     "1:2:3:4:5:6:7::", "::2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8",
+                     "1:2:3:4:5:6:1.2.3.4", "::2:3:4:5:6:1.2.3.4"):
             done = bash('parse_arguments server --host "$1"; echo "$host"', host)
             self.assertEqual(done.stdout, f"{host}\n", done.stderr)
 
@@ -174,7 +177,7 @@ class Media(unittest.TestCase):
             self.assert_refused(self.chosen(given), given)
 
     def test_a_name_systemd_would_read_otherwise_is_refused(self):
-        for name in ('a"b', "a'b", "a\\b", "a%b", "a:b", "a\nb", "a\tb", "a\x1bb", "a\x7fb",
+        for name in ('a"b', "a'b", "a\\b", "a%b", "a:b", "a\nb", "a\tb", "a\x1bb", "a\x7fb", "a\x9bb",
                      "ends ", "ends\n"):
             folder = self.folder(name)
             self.assert_refused(self.chosen(folder), name)
@@ -183,6 +186,9 @@ class Media(unittest.TestCase):
             self.assert_refused(self.chosen(link), name)
             link.unlink()
         self.assert_refused(self.chosen(f" {self.scratch}"), "leading space")
+        # In the C locale too, often root's, where bash takes U+009B for two ordinary bytes.
+        done = bash("LC_ALL=C; check_media_name \"$1\" --media", "/a\x9bb")
+        self.assert_refused(done, "U+009B")
 
     def test_a_folder_that_holds_every_home_is_refused_even_through_a_link(self):
         link = self.scratch / "link"
@@ -196,7 +202,9 @@ class Media(unittest.TestCase):
 
     def test_a_whole_home_is_refused_but_not_a_folder_in_it(self):
         # What realpath answers is replaced: not every machine has these folders.
-        ask = ('FLOW_ENV=/nonexistent; real=$2; realpath() { printf "%s\\0" "$real"; }\n'
+        ask = ('FLOW_ENV=/nonexistent; real=$2; '
+               'realpath() { if [[ $1 == -ze ]]; then printf "%s\\0" "$real"; '
+               'else command realpath "$@"; fi; }\n'
                'media=$1; choose_media; printf "%s" "$media"')
         for real in ("/home/someone", "/run/user/1000"):
             done = bash(ask, self.scratch, real)
@@ -205,6 +213,23 @@ class Media(unittest.TestCase):
         for real in ("/home/someone/films", "/run/user/1000/films"):
             done = bash(ask, self.scratch, real)
             self.assertEqual(done.stdout, real, done.stderr)
+
+    def test_a_home_that_is_a_link_is_still_a_home(self):
+        # Made up: a machine that keeps its homes elsewhere, and says so when asked.
+        linked = ('elsewhere=$2; realpath() { if [[ ${!#} == /home ]]; then echo "$elsewhere"; '
+                  'else command realpath "$@"; fi; }\n')
+        ask = linked + 'FLOW_ENV=/nonexistent; media=$1; choose_media; printf "%s" "$media"'
+        homes = self.folder("homes")
+        films = homes / "someone" / "films"
+        films.mkdir(parents=True)
+        for given in (homes, homes / "someone"):
+            done = bash(ask, given, homes)
+            self.assert_refused(done, given)
+            self.assertIn("trop large", done.stderr, given)
+        self.assertEqual(bash(ask, films, homes).stdout, str(films))
+        for media, seen in (("/data/homes/a/films", True), ("/data/homes2/films", False)):
+            unit = bash(linked + 'render_server_unit "$1"', media, "/data/homes").stdout
+            self.assertEqual(f'\nProtectHome=tmpfs\nBindReadOnlyPaths="{media}"\n' in unit, seen, unit)
 
     def test_a_name_that_is_not_utf8_is_refused_without_being_repeated(self):
         # The second is a code point above U+10FFFF, which glibc lets through to UTF-8.
@@ -278,8 +303,8 @@ class Media(unittest.TestCase):
                              [f"http://127.0.0.1:8482{path}" for path in asked])
             self.assertIn("serveur démarré sur http://127.0.0.1:8482\n", done.stdout)
 
-    def checked(self, curl):
-        return bash(f"curl() {{ {curl}; }}\nmedia=/srv/films; check_videos 0.0.0.0 8482")
+    def checked(self, curl, settings=""):
+        return bash(f"{settings}\ncurl() {{ {curl}; }}\nmedia=/srv/films; check_videos 0.0.0.0 8482")
 
     def test_a_folder_the_service_cannot_read_fails_and_says_what_to_do(self):
         done = self.checked("echo 'the server says why'; return 22")
@@ -307,6 +332,15 @@ class Media(unittest.TestCase):
         done = self.checked("""echo '{"videos":[],"skipped":["films","series"]}'""")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn('["films","series"]', done.stderr)
+
+    def test_a_folder_name_cannot_command_the_terminal(self):
+        # DEL and U+009B, the one-character form of ESC [: JSON lets both through. Whatever the
+        # locale: root's is often C, on a terminal that reads UTF-8.
+        for locale in ("C", "C.UTF-8"):
+            done = self.checked(f"""echo '{{"videos":[],"skipped":["\x7fé\x9b2J"]}}'""",
+                                f"LC_ALL={locale}")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn('["?é?2J"]', done.stderr, locale)
 
     def test_a_folder_read_whole_warns_of_nothing(self):
         video = r"""{"videos":[{"name":"\\"skipped\\":[\\""}],"skipped":[]}"""
