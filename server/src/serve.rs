@@ -40,6 +40,20 @@ impl Accept for TcpListener {
     }
 }
 
+/// Whether an accept failed for that caller alone, gone or out of reach (Linux reports there
+/// what the network said of it): the next one may be there already.
+fn is_the_callers(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkDown
+            | io::ErrorKind::NetworkUnreachable
+    )
+}
+
 /// Answers on the connections `listener` accepts until `stop`, then lets those under way end.
 pub async fn serve(
     listener: impl Accept,
@@ -59,8 +73,7 @@ pub async fn serve(
             let place = places.clone().acquire_owned().await.expect("never closed");
             let stream = match listener.accept().await {
                 Ok(stream) => stream,
-                // That caller left; the next one may be there already.
-                Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => continue,
+                Err(error) if is_the_callers(error.kind()) => continue,
                 // Out of file descriptors, most likely: connections have to end first.
                 Err(error) => {
                     log(&format!("cannot accept a connection: {error}"));

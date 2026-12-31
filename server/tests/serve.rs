@@ -188,11 +188,16 @@ impl Accept for Failing {
 async fn a_failing_accept_is_logged_and_waited_out() {
     static LOGGED: AtomicUsize = AtomicUsize::new(0);
     let (listener, address) = listening().await;
-    // The last one is popped first: a caller gone before it was accepted costs no wait.
+    // The callers' own errors are neither logged nor waited out.
     let errors = Mutex::new(vec![
         ErrorKind::Other,
         ErrorKind::Other,
         ErrorKind::ConnectionAborted,
+        ErrorKind::ConnectionRefused,
+        ErrorKind::ConnectionReset,
+        ErrorKind::HostUnreachable,
+        ErrorKind::NetworkDown,
+        ErrorKind::NetworkUnreachable,
     ]);
     let since = Instant::now();
     let _server = run(
