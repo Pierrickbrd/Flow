@@ -5,8 +5,11 @@ import unittest
 import release_notes
 
 
-def repository(version, changelog):
+def repository(version, changelog, contract="1.0.0"):
     root = pathlib.Path(tempfile.mkdtemp())
+    (root / "contract").mkdir()
+    (root / "contract" / "openapi.yaml").write_text(
+        f"openapi: 3.1.0\ninfo:\n  title: Flow API\n  version: {contract}\n", encoding="utf-8")
     (root / "VERSION").write_text(version, encoding="utf-8")
     (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
     return root
@@ -25,8 +28,16 @@ class ReleaseNotes(unittest.TestCase):
 
     def test_a_section_missing_empty_or_unreleased_is_refused(self):
         for changelog in ("", "## 1.0.0 — 2027-01-01\n", "## 1.0.0 — unreleased\n- x\n"):
-            with self.assertRaises(SystemExit):
+            with self.assertRaisesRegex(SystemExit, "CHANGELOG"):
                 release_notes.main(["x"], repository("1.0.0", changelog))
+
+    def test_a_contract_of_another_version_is_refused(self):
+        for contract in ("0.1.0", ""):
+            with self.assertRaisesRegex(SystemExit, "openapi.yaml"):
+                release_notes.main(["x"], repository("1.0.0", self.DATED, contract))
+
+    def test_the_contract_as_it_is_says_the_version(self):
+        self.assertEqual(release_notes.contract_version(), release_notes.version())
 
     def test_a_version_that_is_not_semver_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "MAJOR.MINOR.PATCH"):

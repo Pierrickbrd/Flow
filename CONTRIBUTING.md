@@ -68,8 +68,8 @@ and every package is named after it.
 
 To release `X.Y.Z`:
 
-1. On `release/X.Y.Z`, write `X.Y.Z` in `VERSION` and in `server/Cargo.toml` (then
-   `cargo update -p flow-server`), and date the `## X.Y.Z` section of `CHANGELOG.md`. Merge
+1. On `release/X.Y.Z`, write `X.Y.Z` in `VERSION`, in `contract/openapi.yaml` and in
+   `server/Cargo.toml` (then `cargo update -p flow-server`), and date the `## X.Y.Z` section of `CHANGELOG.md`. Merge
    it into `main` through a pull request.
 2. `python3 tools/release_notes.py vX.Y.Z` must print that section.
 3. Tag the merge, `git tag -a vX.Y.Z -m "Flow X.Y.Z"`, and push the tag. The `release`
