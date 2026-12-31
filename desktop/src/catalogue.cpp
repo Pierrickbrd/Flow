@@ -6,12 +6,23 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QTimer>
+
+#include <cmath>
+#include <ctime>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
 namespace {
 
 constexpr qint64 maxAnswer = 8 * 1024 * 1024;
+// A position is answered with nothing, or a sentence.
+constexpr qint64 maxTaken = 4 * 1024;
+
+// FIRST_KEPT and SEEN_PAST of server/src/store.rs: the server's own rules.
+constexpr double firstKept = 30;
+constexpr double seenPast = 0.9;
 
 // Empty unless the whole address is a scheme, a host and at most a port.
 QUrl serverFrom(const QString &address)
@@ -33,17 +44,85 @@ bool isIdentifier(const QString &id)
     return shape.match(id).hasMatch();
 }
 
+QNetworkRequest requestFor(QUrl url, const QString &path)
+{
+    url.setPath(path);
+    QNetworkRequest request(url);
+    // A redirect would let whatever answers here send the application elsewhere.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::ManualRedirectPolicy);
+    // As sent: the limit counts the bytes held, which a compressed answer would not.
+    request.setRawHeader("Accept-Encoding", "identity");
+    return request;
+}
+
+// Gives a request up past `most` bytes, or past its time: for the whole answer, as a transfer
+// timeout starts again at every byte. Says which in the reply, before it finishes.
+void bound(QNetworkReply *reply, qint64 most, std::chrono::milliseconds time)
+{
+    // Without it Qt takes in all that is sent while this thread is busy. Above the limit, so
+    // that passing it is seen.
+    reply->setReadBufferSize(2 * most);
+    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply, most] {
+        if (reply->bytesAvailable() > most) {
+            reply->setProperty("tooBig", true);
+            reply->abort();
+        }
+    });
+    QTimer::singleShot(time, reply, [reply] {
+        reply->setProperty("late", true);
+        reply->abort();
+    });
+}
+
+// Milliseconds since the machine started: counts the time it slept, and no change of its clock.
+qint64 sinceBoot()
+{
+    timespec now{};
+    // No clock of std::chrono counts suspend: steady_clock is CLOCK_MONOTONIC.
+    clock_gettime(CLOCK_BOOTTIME, &now); // NOSONAR
+    return qint64(now.tv_sec) * 1000 + now.tv_nsec / 1'000'000;
+}
+
+// Why the list did not come, in words for the screen; empty when it did, and then `answer` is
+// what it said.
+QString failureOf(QNetworkReply &reply, QJsonObject &answer)
+{
+    if (const bool tooBig = reply.property("tooBig").toBool();
+        tooBig || reply.property("late").toBool())
+        return tooBig ? Catalogue::tr("La réponse du serveur est trop grosse.")
+                      : Catalogue::tr("Le serveur n’a pas répondu à temps.");
+    const int status = reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status == 403)
+        return Catalogue::tr("Le serveur a refusé la demande : il répond à localhost ou à une "
+                             "adresse IP, pas à un autre nom.");
+    const QNetworkReply::NetworkError failure = reply.error();
+    const QString cause = reply.errorString();
+    answer = QJsonDocument::fromJson(reply.readAll()).object();
+    if (status != 0 && status != 200) {
+        // Cut: it goes on the screen.
+        QString said = answer.value(u"error"_s).toString().left(300);
+        if (!said.isEmpty() && said.back().isHighSurrogate())
+            said.chop(1);
+        if (said.isEmpty())
+            return Catalogue::tr("Le serveur a répondu %1.").arg(status);
+        // The server's sentence names the file: the media folder is not what is wrong.
+        if (said.contains(u"flow.db"_s))
+            return Catalogue::tr("La base de progression du serveur est illisible : mettez de "
+                                 "côté flow.db, dans son dossier de données, et redémarrez-le.");
+        return status == 503 ? Catalogue::tr("Le serveur ne peut pas lire ses vidéos : %1").arg(said)
+                             : said;
+    }
+    if (failure != QNetworkReply::NoError)
+        return Catalogue::tr("Le serveur est injoignable : %1").arg(cause);
+    return {};
+}
+
 } // namespace
 
 Catalogue::Catalogue(QObject *parent, std::chrono::milliseconds timeout)
-    : QObject(parent)
+    : QObject(parent), m_timeout(timeout)
 {
-    m_deadline.setSingleShot(true);
-    m_deadline.setInterval(timeout);
-    connect(&m_deadline, &QTimer::timeout, this, [this] {
-        drop();
-        finish({}, {}, tr("Le serveur n’a pas répondu à temps."));
-    });
     const QString address = qEnvironmentVariable("FLOW_SERVER");
     m_server = serverFrom(address.isEmpty() ? u"http://127.0.0.1:8482"_s : address);
     if (m_server.isEmpty())
@@ -56,31 +135,118 @@ void Catalogue::reload()
 {
     if (m_server.isEmpty())
         return;
-    drop();
-    QUrl url = m_server;
-    url.setPath(u"/videos"_s);
-    QNetworkRequest request(url);
-    // A redirect would let whatever answers here send the application elsewhere.
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::ManualRedirectPolicy);
-    // As sent: the limit counts the bytes held, which a compressed answer would not.
-    request.setRawHeader("Accept-Encoding", "identity");
-    m_reply = m_network.get(request);
-    // Without it Qt takes in all that is sent while this thread is busy. Above the limit, so
-    // that passing it is seen.
-    m_reply->setReadBufferSize(2 * maxAnswer);
-    m_deadline.start();
-    connect(m_reply, &QNetworkReply::readyRead, this, [this] {
-        if (m_reply->bytesAvailable() > maxAnswer) {
-            drop();
-            finish({}, {}, tr("La réponse du serveur est trop grosse."));
-        }
-    });
-    connect(m_reply, &QNetworkReply::finished, this, &Catalogue::read);
+    m_quiet = false;
+    ask();
     if (!m_error.isEmpty()) {
         m_error.clear();
         emit errorChanged();
     }
+}
+
+void Catalogue::refresh()
+{
+    if (m_server.isEmpty())
+        return;
+    // A list being loaded aloud is not to be turned into one that fails without a word.
+    m_stale = !m_reply || m_quiet;
+    send();
+}
+
+void Catalogue::keep(const QString &id, double position, double duration)
+{
+    if (m_server.isEmpty() || !isIdentifier(id) || !std::isfinite(position)
+        || !std::isfinite(duration))
+        return;
+    // mpv can pass the end by a little, which the server refuses.
+    const double at = qMin(position, duration);
+    // Under the first seconds the server writes nothing, and a load or a failure leaves a zero.
+    if (at < firstKept)
+        return;
+    // As the server will have it: a video chosen again may not wait for the list.
+    const QVariantMap before = m_progress;
+    if (at <= duration * seenPast)
+        m_progress.insert(id, QVariantMap{{u"position"_s, at}, {u"duration"_s, duration}});
+    else
+        m_progress.remove(id);
+    if (m_progress != before)
+        emit progressChanged();
+    // A list being read again may not know this position yet: asked anew once it has left.
+    if (m_reply && m_quiet) {
+        drop();
+        m_stale = true;
+        emit loadingChanged();
+    }
+    m_waiting.insert(id, {at, duration, sinceBoot()});
+    if (m_put)
+        return;
+    send();
+    emit sendingChanged();
+}
+
+// Sends what waits, one request after the other, then asks for the list if it is wanted.
+// A position the server could not take waits for the next call: nothing is tried in a loop.
+void Catalogue::send()
+{
+    if (m_put)
+        return;
+    if (m_waiting.isEmpty()) {
+        if (m_stale) {
+            m_stale = false;
+            m_quiet = true;
+            ask();
+        }
+        return;
+    }
+    const QString id = m_waiting.begin().key();
+    const Told told = m_waiting.take(id);
+    QJsonObject body{{u"position"_s, told.position}, {u"duration"_s, told.duration}};
+    // Said of one a failure held back: the server keeps what was read after it. One that only
+    // waited its turn is fresh.
+    if (const qint64 age = (sinceBoot() - told.read) / 1000;
+        told.read <= m_failed && age > 0)
+        body.insert(u"age"_s, age);
+    QNetworkRequest request = requestFor(m_server, u"/videos/%1/progress"_s.arg(id));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
+    m_put = m_network.put(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    // A server that never ends its answer must not hold the positions that follow.
+    bound(m_put, maxTaken, m_timeout);
+    // shortcut: what waits is held in memory, and lost if the application closes while the
+    // server is away; keep it on disk if that has to be borne.
+    connect(m_put, &QNetworkReply::finished, this, [this, id, told] { sent(id, told); });
+}
+
+void Catalogue::sent(const QString &id, const Told &told)
+{
+    const QNetworkReply::NetworkError failure = m_put->error();
+    const int status = m_put->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    m_put->deleteLater();
+    m_put = nullptr;
+    // A 4xx would be refused again, and the list says what the server has instead.
+    if (failure == QNetworkReply::NoError || (status >= 400 && status < 500)) {
+        m_resent = false;
+        send();
+    } else {
+        if (!m_waiting.contains(id))
+            m_waiting.insert(id, told);
+        m_failed = sinceBoot();
+        // A list read now would put the older position back.
+        m_stale = false;
+        // An idle connection closed by the server as this left on it: once more, and at once,
+        // for the window may be waiting to close.
+        if (failure == QNetworkReply::RemoteHostClosedError && !std::exchange(m_resent, true))
+            send();
+    }
+    if (!m_put)
+        emit sendingChanged();
+}
+
+void Catalogue::ask()
+{
+    drop();
+    QNetworkRequest request = requestFor(m_server, u"/videos"_s);
+    m_reply = m_network.get(request);
+    bound(m_reply, maxAnswer, m_timeout);
+    connect(m_reply, &QNetworkReply::finished, this, &Catalogue::read);
     emit loadingChanged();
 }
 
@@ -95,35 +261,17 @@ QUrl Catalogue::fileUrl(const QString &id) const
 
 void Catalogue::read()
 {
-    const int status = m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const QNetworkReply::NetworkError failure = m_reply->error();
-    const QString cause = m_reply->errorString();
-    const QByteArray body = m_reply->readAll();
+    QJsonObject answer;
+    const QString failed = failureOf(*m_reply, answer);
     drop();
-
-    if (status == 403)
-        return finish({}, {},
-                      tr("Le serveur a refusé la demande : il répond à localhost ou à une adresse "
-                         "IP, pas à un autre nom."));
-    const QJsonObject answer = QJsonDocument::fromJson(body).object();
-    if (status != 0 && status != 200) {
-        // Cut: it goes on the screen.
-        QString said = answer.value(u"error"_s).toString().left(300);
-        if (!said.isEmpty() && said.back().isHighSurrogate())
-            said.chop(1);
-        if (said.isEmpty())
-            said = tr("Le serveur a répondu %1.").arg(status);
-        else if (status == 503)
-            said = tr("Le serveur ne peut pas lire ses vidéos : %1").arg(said);
-        return finish({}, {}, said);
-    }
-    if (failure != QNetworkReply::NoError)
-        return finish({}, {}, tr("Le serveur est injoignable : %1").arg(cause));
+    if (!failed.isEmpty())
+        return finish({}, {}, failed);
     const QJsonValue listed = answer.value(u"videos"_s);
     if (!listed.isArray())
         return finish({}, {}, tr("La réponse du serveur est illisible."));
 
     QVariantList videos;
+    QVariantMap progress;
     const QJsonArray entries = listed.toArray();
     // Branches left out below: gcovr cannot read a range-for over a QJsonArray.
     for (const QJsonValue &entry : entries) { // GCOVR_EXCL_BR_LINE
@@ -135,12 +283,22 @@ void Catalogue::read()
         videos.append(QVariantMap{{u"id"_s, id},
                                   {u"name"_s, name.toString()},
                                   {u"folder"_s, video.value(u"folder"_s).toString()}});
+        // Apart from the videos: a new position must not make the list anew.
+        const QJsonObject kept = video.value(u"progress"_s).toObject();
+        const double position = kept.value(u"position"_s).toDouble();
+        const double duration = kept.value(u"duration"_s).toDouble();
+        if (position > 0 && position < duration)
+            progress.insert(id, QVariantMap{{u"position"_s, position}, {u"duration"_s, duration}});
     }
     QStringList skipped;
     const QJsonArray folders = answer.value(u"skipped"_s).toArray();
     for (const QJsonValue &folder : folders) { // GCOVR_EXCL_BR_LINE
         if (folder.isString())
             skipped.append(folder.toString());
+    }
+    if (m_progress != progress) {
+        m_progress = progress;
+        emit progressChanged();
     }
     finish(videos, skipped, QString());
 }
@@ -150,7 +308,6 @@ void Catalogue::drop()
 {
     if (!m_reply)
         return;
-    m_deadline.stop();
     m_reply->disconnect(this);
     m_reply->abort();
     m_reply->deleteLater();
@@ -159,10 +316,17 @@ void Catalogue::drop()
 
 void Catalogue::finish(const QVariantList &videos, const QStringList &skipped, const QString &error)
 {
-    m_videos = videos;
-    m_skipped = skipped;
+    if (m_quiet && !error.isEmpty()) {
+        emit loadingChanged();
+        return;
+    }
+    // Said only of a change: the list on the screen would lose its place.
+    if (m_videos != videos || m_skipped != skipped) {
+        m_videos = videos;
+        m_skipped = skipped;
+        emit videosChanged();
+    }
     m_error = error;
-    emit videosChanged();
     emit errorChanged();
     emit loadingChanged();
 }

@@ -1,8 +1,13 @@
 #include "catalogue.h"
 #include "fileserver.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
 #include <QNetworkProxy>
+#include <QNetworkReply>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -11,6 +16,7 @@
 
 #include <atomic>
 #include <future>
+#include <memory>
 #include <thread>
 
 using namespace Qt::StringLiterals;
@@ -49,6 +55,13 @@ public:
     QList<QByteArray> requests;
     QList<QPointer<QTcpSocket>> sockets;
 };
+
+// Without the age, which a slow machine adds to what waited a second.
+QByteArray unaged(QByteArray body)
+{
+    static const QRegularExpression age(u"\"age\":\\d+,"_s);
+    return QString::fromUtf8(body).remove(age).toUtf8();
+}
 
 } // namespace
 
@@ -372,6 +385,364 @@ private slots:
         QVERIFY2(sent < 64, qPrintable(QString::number(sent)));
         QTRY_VERIFY(!catalogue.loading());
         QCOMPARE(catalogue.error(), u"La réponse du serveur est trop grosse."_s);
+    }
+
+    void the_list_says_where_a_video_was_left()
+    {
+        FakeServer server(httpResponse(
+            R"({"videos":[)"
+            R"({"id":"0000000000000001","name":"a","progress":{"position":40,"duration":100}},)"
+            R"({"id":"0000000000000002","name":"a","progress":{"position":100,"duration":100}},)"
+            R"({"id":"0000000000000003","name":"a","progress":{"position":"40","duration":100}},)"
+            R"({"id":"0000000000000004","name":"a","progress":1}]})"));
+        qputenv("FLOW_SERVER", server.address());
+        Catalogue catalogue;
+        catalogue.reload();
+        QTRY_VERIFY(!catalogue.loading());
+        QCOMPARE(catalogue.videos().size(), 4);
+        QCOMPARE(catalogue.progress(),
+                 (QVariantMap{{u"0000000000000001"_s,
+                               QVariantMap{{u"position"_s, 40.0}, {u"duration"_s, 100.0}}}}));
+    }
+
+    void what_is_no_position_is_not_sent()
+    {
+        FileServer server({});
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        const QString id = u"0123456789abcdef"_s;
+        catalogue.keep(id, 0, 100);
+        catalogue.keep(id, 29.9, 100);
+        catalogue.keep(id, 40, 20);
+        catalogue.keep(id, -1, 100);
+        catalogue.keep(id, qQNaN(), 100);
+        catalogue.keep(id, 40, 0);
+        catalogue.keep(id, 40, qInf());
+        catalogue.keep(u"../health"_s, 40, 100);
+        QVERIFY(!catalogue.sending());
+
+        qputenv("FLOW_SERVER", "ftp://127.0.0.1");
+        Catalogue refused;
+        refused.keep(id, 40, 100);
+        refused.refresh();
+        QVERIFY(!refused.sending());
+        QVERIFY(!refused.loading());
+    }
+
+    void a_position_past_the_end_is_the_end()
+    {
+        FileServer server({});
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0123456789abcdef"_s, 100.5, 100);
+        QTRY_VERIFY(!catalogue.sending());
+        QCOMPARE(server.requests,
+                 QList<QByteArray>{"PUT /videos/0123456789abcdef/progress HTTP/1.1"});
+        QCOMPARE(server.bodies, QList<QByteArray>{R"({"duration":100,"position":100})"});
+    }
+
+    void positions_leave_in_order_to_a_slow_server()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        QSignalSpy sending(&catalogue, &Catalogue::sendingChanged);
+        const QString first = u"0000000000000001"_s;
+        const QString second = u"0000000000000002"_s;
+        catalogue.keep(first, 40, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        catalogue.keep(first, 50, 100);
+        catalogue.keep(second, 60, 100);
+        catalogue.keep(first, 55, 100);
+        catalogue.refresh();
+        QVERIFY(catalogue.sending());
+        QVERIFY(!catalogue.loading());
+
+        for (int i = 0; i < 3; ++i) {
+            QTRY_COMPARE(server.held.size(), i + 1);
+            server.held[i]->write(httpResponse({}, "204 No Content"));
+        }
+        // The list, only once all of them have left.
+        QTRY_COMPARE(server.requests.size(), 4);
+        QCOMPARE(server.requests.last(), "GET /videos HTTP/1.1");
+        QVERIFY(!catalogue.sending());
+        QCOMPARE(sending.size(), 2);
+        QCOMPARE(server.bodies.first(), R"({"duration":100,"position":40})");
+        QList<QByteArray> waited;
+        for (int i = 1; i < 3; ++i)
+            waited.append(server.requests[i].mid(12, 16) + unaged(server.bodies[i]));
+        std::sort(waited.begin(), waited.end());
+        QCOMPARE(waited,
+                 (QList<QByteArray>{R"(0000000000000001{"duration":100,"position":55})",
+                                    R"(0000000000000002{"duration":100,"position":60})"}));
+    }
+
+    void a_position_never_answered_does_not_hold_the_next()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue(nullptr, 1s);
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        QTRY_VERIFY_WITH_TIMEOUT(!catalogue.sending(), patience);
+        server.silent = false;
+        // It left once and waits; the next order sends it with what came after.
+        catalogue.keep(u"0000000000000002"_s, 50, 100);
+        QTRY_COMPARE(server.requests.size(), 3);
+        QTRY_VERIFY(!catalogue.sending());
+    }
+
+    void a_position_the_server_could_not_take_waits_for_the_next_order()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        catalogue.refresh();
+        QTRY_COMPARE(server.held.size(), 1);
+        server.held[0]->write(httpResponse({}, "503 Service Unavailable"));
+        // Nothing is tried in a loop, and no list is read over what was not kept.
+        QTRY_VERIFY(!catalogue.sending());
+        QVERIFY(!catalogue.loading());
+
+        server.silent = false;
+        catalogue.refresh();
+        QTRY_COMPARE(server.requests.size(), 3);
+        QCOMPARE(server.requests[1], "PUT /videos/0000000000000001/progress HTTP/1.1");
+        QCOMPARE(unaged(server.bodies[1]), R"({"duration":100,"position":40})");
+        QCOMPARE(server.requests[2], "GET /videos HTTP/1.1");
+    }
+
+    void a_position_that_waited_says_how_long()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        // Never sent yet, and held back by the failure of the one before.
+        catalogue.keep(u"0000000000000002"_s, 50, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        // Said of nothing that leaves at once.
+        QVERIFY(!server.bodies[0].contains("age"));
+        server.held[0]->write(httpResponse({}, "503 Service Unavailable"));
+        QTRY_VERIFY(!catalogue.sending());
+        QTest::qWait(1100);
+        server.silent = false;
+        catalogue.send();
+        QTRY_COMPARE(server.bodies.size(), 3);
+        for (int i = 1; i < 3; ++i)
+            QVERIFY(QJsonDocument::fromJson(server.bodies[i]).object()[u"age"_s].toInt() >= 1);
+    }
+
+    void a_position_that_only_waited_its_turn_says_no_age()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        catalogue.keep(u"0000000000000002"_s, 50, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        QTest::qWait(1100);
+        server.held[0]->write(httpResponse({}, "204 No Content"));
+        QTRY_COMPARE(server.bodies.size(), 2);
+        QCOMPARE(server.bodies[1], R"({"duration":100,"position":50})");
+    }
+
+    void a_newer_position_takes_the_place_of_one_not_taken()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        catalogue.keep(u"0000000000000001"_s, 50, 100);
+        server.held[0]->write(httpResponse({}, "500 Internal Server Error"));
+        QTRY_VERIFY(!catalogue.sending());
+        server.silent = false;
+        catalogue.send();
+        QTRY_VERIFY(!catalogue.sending());
+        QCOMPARE(server.bodies.size(), 2);
+        QCOMPARE(unaged(server.bodies[1]), R"({"duration":100,"position":50})");
+    }
+
+    void a_position_refused_is_dropped_and_the_list_is_read()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        catalogue.refresh();
+        QTRY_COMPARE(server.held.size(), 1);
+        // The file was renamed while it played.
+        server.held[0]->write(httpResponse({}, "404 Not Found"));
+        QTRY_COMPARE(server.requests.size(), 2);
+        QCOMPARE(server.requests.last(), "GET /videos HTTP/1.1");
+        catalogue.send();
+        QVERIFY(!catalogue.sending());
+    }
+
+    void a_position_hung_up_on_is_sent_once_more_and_at_once()
+    {
+        FileServer server({});
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        // Qt tries a request again by itself: how often is measured, not supposed.
+        server.hangUps = 1000;
+        QNetworkAccessManager network;
+        network.setProxy(QNetworkProxy::NoProxy);
+        QNetworkRequest request(server.url(u"/videos/0000000000000001/progress"_s));
+        request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
+        const std::unique_ptr<QNetworkReply> alone(network.put(request, QByteArray("{}")));
+        QTRY_VERIFY(alone->isFinished());
+        QCOMPARE(alone->error(), QNetworkReply::RemoteHostClosedError);
+        const int tries = 1000 - server.hangUps;
+
+        // Hung up on for one whole request: the second chance arrives.
+        server.requests.clear();
+        server.hangUps = tries;
+        Catalogue catalogue;
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        QTRY_VERIFY(!catalogue.sending());
+        QCOMPARE(server.requests.size(), tries + 1);
+
+        // Hung up on every time: given up after the second, and kept.
+        server.requests.clear();
+        server.hangUps = 1000;
+        catalogue.keep(u"0000000000000001"_s, 50, 100);
+        QTRY_VERIFY(!catalogue.sending());
+        QVERIFY(server.requests.size() <= 2 * tries);
+        server.hangUps = 0;
+        catalogue.send();
+        QTRY_VERIFY(!catalogue.sending());
+        QCOMPARE(unaged(server.bodies.last()), R"({"duration":100,"position":50})");
+    }
+
+    void a_list_being_loaded_aloud_is_not_asked_again_without_a_word()
+    {
+        FakeServer server;
+        qputenv("FLOW_SERVER", server.address());
+        Catalogue catalogue;
+        catalogue.reload();
+        QTRY_COMPARE(server.sockets.size(), 1);
+        catalogue.refresh();
+        server.sockets[0]->write(httpResponse({}, "500 Internal Server Error"));
+        QTRY_VERIFY(!catalogue.loading());
+        QCOMPARE(catalogue.error(), u"Le serveur a répondu 500."_s);
+    }
+
+    void a_damaged_progress_database_is_said_in_french()
+    {
+        const QString said = errorFor(httpResponse(
+            R"({"error":"the progress database, flow.db in the data folder, cannot be read"})",
+            "503 Service Unavailable"));
+        QVERIFY2(said.startsWith(u"La base de progression"_s), qPrintable(said));
+        QVERIFY(said.contains(u"flow.db"_s));
+    }
+
+    void the_progress_follows_what_is_told()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        QSignalSpy progress(&catalogue, &Catalogue::progressChanged);
+        const QString id = u"0123456789abcdef"_s;
+        catalogue.keep(id, 40, 100);
+        QCOMPARE(catalogue.progress().value(id).toMap().value(u"position"_s), 40.0);
+        catalogue.keep(id, 29, 100);
+        QCOMPARE(progress.size(), 1);
+        catalogue.keep(id, 91, 100);
+        QVERIFY(catalogue.progress().isEmpty());
+        QCOMPARE(progress.size(), 2);
+    }
+
+    void a_list_asked_before_a_position_left_is_asked_again()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.refresh();
+        QTRY_COMPARE(server.held.size(), 1);
+        catalogue.keep(u"0123456789abcdef"_s, 40, 100);
+        QVERIFY(!catalogue.loading());
+        QTRY_COMPARE(server.held.size(), 2);
+        server.held[1]->write(httpResponse({}, "204 No Content"));
+        QTRY_COMPARE(server.requests.size(), 3);
+        QCOMPARE(server.requests.last(), "GET /videos HTTP/1.1");
+    }
+
+    void a_position_not_taken_is_not_followed_by_the_list()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0123456789abcdef"_s, 40, 100);
+        catalogue.refresh();
+        QTRY_COMPARE(server.held.size(), 1);
+        server.held[0]->write(httpResponse({}, "500 Internal Server Error"));
+        QTRY_VERIFY(!catalogue.sending());
+        QVERIFY(!catalogue.loading());
+        QCOMPARE(catalogue.progress().size(), 1);
+    }
+
+    void an_answer_to_a_position_has_its_bounds()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        const QString id = u"0123456789abcdef"_s;
+        // Too big, long before the time given.
+        Catalogue catalogue;
+        catalogue.keep(id, 40, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        server.held[0]->write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n"
+                              + QByteArray(100000, 'a'));
+        QTRY_VERIFY_WITH_TIMEOUT(!catalogue.sending(), 10000);
+        // And never ending, a byte at a time.
+        Catalogue hurried(nullptr, 1s);
+        hurried.keep(id, 40, 100);
+        QTRY_COMPARE(server.held.size(), 2);
+        server.held[1]->write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n");
+        QTimer trickle;
+        connect(&trickle, &QTimer::timeout, this, [&] {
+            if (server.held[1])
+                server.held[1]->write(" ");
+        });
+        trickle.start(20);
+        QTRY_VERIFY_WITH_TIMEOUT(!hurried.sending(), 10000);
+    }
+
+    void reading_the_list_again_is_done_without_a_word()
+    {
+        const QByteArray before = R"({"videos":[{"id":"0123456789abcdef","name":"a"}]})";
+        FileServer server({});
+        server.others["/videos"] = before;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.reload();
+        QTRY_VERIFY(!catalogue.loading());
+        QSignalSpy videos(&catalogue, &Catalogue::videosChanged);
+        QSignalSpy progress(&catalogue, &Catalogue::progressChanged);
+
+        server.others["/videos"] = R"({"videos":[{"id":"0123456789abcdef","name":"a",)"
+                                   R"("progress":{"position":40,"duration":100}}]})";
+        catalogue.refresh();
+        QTRY_COMPARE(progress.size(), 1);
+        QCOMPARE(videos.size(), 0);
+
+        server.refusal = httpResponse({}, "500 Internal Server Error");
+        catalogue.refresh();
+        QTRY_VERIFY(!catalogue.loading());
+        QCOMPARE(catalogue.error(), QString());
+        QCOMPARE(catalogue.videos().size(), 1);
+        QCOMPARE(catalogue.progress().size(), 1);
     }
 
     void an_answer_too_big_is_refused()

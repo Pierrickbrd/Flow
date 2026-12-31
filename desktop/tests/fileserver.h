@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QPointer>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrl>
@@ -47,18 +48,45 @@ public:
     QByteArray refusal;
     // Takes the requests and never answers.
     bool silent = false;
+    // So many of the next positions are hung up on, without an answer.
+    int hangUps = 0;
     QList<QByteArray> requests;
+    // What came with each, and the connections left unanswered.
+    QList<QByteArray> bodies;
+    QList<QPointer<QTcpSocket>> held;
 
 private:
     void answer(QTcpSocket *socket)
     {
         QByteArray request = socket->property("request").toByteArray() + socket->readAll();
         socket->setProperty("request", request);
-        if (!request.endsWith("\r\n\r\n"))
+        const qsizetype head = request.indexOf("\r\n\r\n");
+        const QByteArray sized = "\r\nContent-Length: ";
+        const qsizetype size = request.indexOf(sized);
+        const qsizetype length = size < 0
+            ? 0
+            : request.mid(size + sized.size(), request.indexOf('\r', size + 2) - size - sized.size())
+                  .toLongLong();
+        if (head < 0 || request.size() < head + 4 + length)
             return;
         requests.append(request.left(request.indexOf('\r')));
-        if (silent)
+        bodies.append(request.mid(head + 4));
+        // The connection may carry another request.
+        socket->setProperty("request", QByteArray());
+        if (silent) {
+            held.append(socket);
             return;
+        }
+        if (request.startsWith("PUT ") && hangUps > 0) {
+            --hangUps;
+            socket->disconnectFromHost();
+            return;
+        }
+        if (request.startsWith("PUT ")) {
+            socket->write(httpResponse({}, "204 No Content"));
+            socket->disconnectFromHost();
+            return;
+        }
         const QByteArray file = others.value(requests.last().split(' ').value(1), m_file);
         const QByteArray range = "\r\nRange: bytes=";
         const bool partial = request.contains(range);

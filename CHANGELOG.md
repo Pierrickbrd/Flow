@@ -11,7 +11,8 @@ the server, the application and the API share one version.
 - The server lists the videos of one folder and sends them, whole or in part. `install.sh server --media <folder>`
   names it; in a home folder, the service is shown that folder and nothing else there.
 - The server keeps where each video was left, and gives it back with the list. Under 30 seconds nothing is written;
-  past nine tenths a video is seen. The application does not use it yet.
+  past nine tenths a video is seen.
+- The application takes a video up five seconds before where it was left, and the list says how long is left.
 - The server closes a connection that says nothing for ten seconds, and serves 256 at once: the others wait.
 - When the disk does not answer, the server says so instead of waiting for ever: after thirty seconds for the list. A
   video has thirty seconds to be found and thirty more to be opened.
@@ -28,3 +29,5 @@ the server, the application and the API share one version.
 - Without a graphics card (a virtual machine without 3D), a video can stay black while its sound plays.
 - The screen may turn off during a film.
 - Subtitle files placed beside a video are not loaded when it comes from the server.
+- A video that is renamed or moved loses the position it was left at.
+- The package for Ubuntu 24.04 decodes VA-API with a copy.

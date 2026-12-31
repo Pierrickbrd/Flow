@@ -1,8 +1,10 @@
+#include "catalogue.h"
 #include "fileserver.h"
 #include "player.h"
 
 #include <mpv/client.h>
 
+#include <QAccessible>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -12,6 +14,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -20,13 +23,13 @@ using namespace Qt::StringLiterals;
 namespace {
 
 // A minute of one grey, uncompressed: no media file has to live in the repository.
-QByteArray film(char luma)
+QByteArray film(char luma, int seconds = 60)
 {
     constexpr int width = 160;
     constexpr int height = 90;
     const QByteArray frame = "FRAME\n" + QByteArray(width * height, luma)
         + QByteArray(width * height / 2, char(128));
-    return "YUV4MPEG2 W160 H90 F5:1 Ip A1:1 C420jpeg\n" + frame.repeated(60 * 5);
+    return "YUV4MPEG2 W160 H90 F5:1 Ip A1:1 C420jpeg\n" + frame.repeated(seconds * 5);
 }
 
 // Two films, light then dark, under names only plain text shows as they are.
@@ -67,6 +70,9 @@ public:
 
     // What is on the screen and holds this text.
     QQuickItem *showing(const QString &text) const { return find(window->contentItem(), text); }
+
+    // Whether a position is still on its way.
+    bool sending() const { return window->findChild<Catalogue *>()->sending(); }
 
     void press(Qt::Key key) const { QTest::keyClick(window, key); }
 
@@ -110,6 +116,52 @@ private:
 
 const QString loading = u"Chargement…"_s;
 const QString back = u"←"_s;
+
+// The positions told to the server so far, as sent.
+QList<QByteArray> told(const FileServer &server)
+{
+    QList<QByteArray> bodies;
+    for (qsizetype i = 0; i < server.requests.size(); ++i) {
+        // Without the age, which a slow machine adds to what waited a second.
+        static const QRegularExpression age(u"\"age\":\\d+,"_s);
+        if (server.requests[i].startsWith("PUT "))
+            bodies.append(server.requests[i].mid(4, server.requests[i].size() - 13) + ' '
+                          + QString::fromUtf8(server.bodies[i]).remove(age).toUtf8());
+    }
+    return bodies;
+}
+
+double position(const QByteArray &body)
+{
+    return QJsonDocument::fromJson(body.mid(body.indexOf(' ') + 1)).object()[u"position"_s].toDouble();
+}
+
+// Plays the first film from past the seconds that are not kept, its position told and answered.
+void playPastTheFirstSeconds(Screens &screens, const FileServer &server)
+{
+    QTRY_VERIFY(screens.showing(u"Sombre"_s));
+    screens.press(Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+    screens.player->seek(35);
+    QTRY_VERIFY_WITH_TIMEOUT(!told(server).isEmpty(), patience);
+    QTRY_VERIFY_WITH_TIMEOUT(!screens.sending(), patience);
+}
+
+// Stops the film there: nothing more is told until something is done, the ten seconds included.
+void pauseAndWait(Screens &screens, const FileServer &server)
+{
+    const qsizetype sent = told(server).size();
+    screens.press(Qt::Key_Space);
+    QTRY_VERIFY_WITH_TIMEOUT(told(server).size() > sent && !screens.sending(), patience);
+}
+
+// The first film, left in its middle.
+QByteArray leftAt(int position, int duration)
+{
+    return R"({"videos":[{"id":"0000000000000001","name":"Clair","folder":"Films",)"
+           R"("progress":{"position":)" + QByteArray::number(position) + R"(,"duration":)"
+        + QByteArray::number(duration) + "}}]}";
+}
 
 } // namespace
 
@@ -248,6 +300,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(screens.showing(u"est perdue"_s), patience);
         QTRY_VERIFY(screens.player->paused());
         server.cut = std::numeric_limits<qsizetype>::max();
+        // What the loss leaves is told to nobody.
+        const qsizetype sent = told(server).size();
+        screens.player->togglePause();
+        screens.player->togglePause();
+        QTest::qWait(200);
+        QCOMPARE(told(server).size(), sent);
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled() && !screens.player->paused(), patience);
         QVERIFY(screens.player->error().isEmpty());
@@ -476,6 +534,252 @@ private slots:
         screens.press(Qt::Key_Down);
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.grey() > 70 && screens.grey() < 130, patience);
+    }
+
+    void a_started_video_says_what_is_left()
+    {
+        Library server;
+        server.others["/videos"] = leftAt(120, 1700);
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"27 min"_s));
+        QQuickItem *row = screens.showing(u"27 min"_s)->parentItem();
+        QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Description),
+                 u"27 minutes restantes"_s);
+    }
+
+    void one_minute_left_is_said_as_one()
+    {
+        Library server;
+        server.others["/videos"] = leftAt(40, 60);
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"1 min"_s));
+        QQuickItem *row = screens.showing(u"1 min"_s)->parentItem();
+        QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Description),
+                 u"1 minute restante"_s);
+    }
+
+    void choosing_it_starts_where_it_was()
+    {
+        Library server;
+        server.others["/videos"] = leftAt(40, 60);
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"1 min"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        // Five seconds before the 40 where it was left.
+        QVERIFY(screens.player->position() >= 34 && screens.player->position() < 39);
+        // Left again before coming back to it: the place does not move back.
+        screens.press(Qt::Key_Escape);
+        QTest::qWait(200);
+        QCOMPARE(told(server), QList<QByteArray>());
+    }
+
+    void a_file_that_has_not_loaded_has_no_position_to_tell()
+    {
+        Library server;
+        server.others["/videos"] = leftAt(40, 60);
+        const Screens screens;
+        // What the screen says stands, not what the catalogue would refuse anyway.
+        const QSignalSpy reached(screens.window->findChild<QQuickItem *>(u"playback"_s),
+                                 SIGNAL(reached(double,double)));
+        QVERIFY(reached.isValid());
+        QTRY_VERIFY(screens.showing(u"Clair"_s));
+        server.refusal = httpResponse({}, "404 Not Found");
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.showing(u"le serveur ne l’envoie pas"_s), patience);
+        screens.press(Qt::Key_Escape);
+        server.refusal.clear();
+        server.silent = true;
+        screens.press(Qt::Key_Return);
+        screens.press(Qt::Key_Space);
+        screens.press(Qt::Key_Escape);
+        screens.press(Qt::Key_Return);
+        QVERIFY(screens.window->close());
+        QTest::qWait(200);
+        QCOMPARE(reached.size(), 0);
+        QCOMPARE(told(server), QList<QByteArray>());
+    }
+
+    void the_position_is_sent_on_the_way_out()
+    {
+        Library server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(told(server), QList<QByteArray>());
+
+        // After a jump, then at a pause.
+        screens.player->seek(35);
+        QTRY_VERIFY_WITH_TIMEOUT(!told(server).isEmpty(), patience);
+        QVERIFY(told(server).last().startsWith("/videos/0000000000000001/progress {\"duration\":60,"));
+        QVERIFY(position(told(server).last()) >= 35);
+        qsizetype sent = told(server).size();
+        screens.press(Qt::Key_Space);
+        QTRY_VERIFY(told(server).size() > sent);
+
+        sent = told(server).size();
+        server.others["/videos"] = leftAt(30, 1830);
+        screens.press(Qt::Key_Escape);
+        QTRY_VERIFY(told(server).size() > sent);
+        // And the list says it, read again after.
+        QTRY_VERIFY(screens.showing(u"30 min"_s));
+    }
+
+    void the_position_is_sent_every_ten_seconds()
+    {
+        Library server;
+        Screens screens;
+        playPastTheFirstSeconds(screens, server);
+        const qsizetype sent = told(server).size();
+        QTRY_VERIFY_WITH_TIMEOUT(told(server).size() > sent, patience);
+        QVERIFY(position(told(server).last()) > 40);
+    }
+
+    void closing_the_window_tells_the_position_first()
+    {
+        Library server;
+        Screens screens;
+        playPastTheFirstSeconds(screens, server);
+        pauseAndWait(screens, server);
+        const qsizetype sent = told(server).size();
+        // Longer than the test waits: the window leaves on the answer, not on the time.
+        screens.window->setProperty("lastWaitTime", 2 * patience);
+        QVERIFY(!screens.window->close());
+        QVERIFY(screens.window->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!screens.window->isVisible(), patience);
+        QCOMPARE(told(server).size(), sent + 1);
+    }
+
+    void a_silent_server_does_not_keep_the_window_open()
+    {
+        Library server;
+        Screens screens;
+        playPastTheFirstSeconds(screens, server);
+        pauseAndWait(screens, server);
+        const qsizetype sent = told(server).size();
+        server.silent = true;
+        QVERIFY(!screens.window->close());
+        QVERIFY(!screens.window->close());
+        QTRY_VERIFY_WITH_TIMEOUT(!screens.window->isVisible(), patience);
+        QCOMPARE(told(server).size(), sent + 1);
+    }
+
+    void closing_the_window_sends_what_the_server_could_not_take()
+    {
+        Library server;
+        Screens screens;
+        playPastTheFirstSeconds(screens, server);
+        server.silent = true;
+        const qsizetype held = server.held.size();
+        screens.press(Qt::Key_Escape);
+        QTRY_COMPARE(server.held.size(), held + 1);
+        server.held.last()->write(httpResponse({}, "503 Service Unavailable"));
+        QTRY_VERIFY_WITH_TIMEOUT(!screens.sending(), patience);
+        server.silent = false;
+        const qsizetype sent = told(server).size();
+        screens.window->setProperty("lastWaitTime", 2 * patience);
+        QVERIFY(!screens.window->close());
+        QTRY_VERIFY_WITH_TIMEOUT(!screens.window->isVisible(), patience);
+        QCOMPARE(told(server).size(), sent + 1);
+        QCOMPARE(told(server).last(), told(server).at(sent - 1));
+    }
+
+    void the_list_is_read_again_when_the_window_comes_back()
+    {
+        Library server;
+        Screens screens;
+        QVERIFY(screens.active);
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
+        server.others["/videos"].replace("Sombre", "Ailleurs");
+        QWindow other;
+        other.show();
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        screens.window->requestActivate();
+        QTRY_VERIFY(screens.showing(u"Ailleurs"_s));
+    }
+
+    void a_list_grown_shorter_keeps_a_line_chosen()
+    {
+        Library server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Return);
+        server.others["/videos"] = leftAt(40, 60);
+        screens.press(Qt::Key_Escape);
+        QTRY_VERIFY(!screens.showing(u"Sombre"_s));
+        screens.press(Qt::Key_Return);
+        QCOMPARE(screens.player->files(), QStringList{u"Clair"_s});
+    }
+
+    void chosen_again_before_the_server_answers_it_starts_where_it_was_left()
+    {
+        Library server;
+        Screens screens;
+        playPastTheFirstSeconds(screens, server);
+        screens.player->seek(45);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->position() >= 45
+                                     && !screens.player->property("waiting").toBool(),
+                                 patience);
+        server.silent = true;
+        screens.press(Qt::Key_Escape);
+        QVERIFY(screens.showing(u"1 min"_s));
+        server.silent = false;
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QVERIFY(screens.player->position() >= 39);
+    }
+
+    void a_shorter_file_under_the_same_name_starts_at_its_beginning()
+    {
+        Library server;
+        server.others["/videos"] = leftAt(40, 60);
+        server.others["/videos/0000000000000001/file"] = film(char(200), 35);
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"1 min"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled() && screens.player->position() < 10,
+                                 patience);
+        QTest::qWait(500);
+        QVERIFY(!screens.player->paused());
+        screens.press(Qt::Key_Escape);
+        QCOMPARE(told(server), QList<QByteArray>());
+    }
+
+    void what_a_jump_over_a_cut_leaves_is_not_told()
+    {
+        for (const int target : {45, 57}) {
+            Library server;
+            server.cut = server.others["/videos/0000000000000001/file"].size() / 10;
+            Screens screens;
+            const char *once[] = {"change-list", "stream-lavf-o", "append",
+                                  "reconnect_delay_max=0", nullptr};
+            QCOMPARE(mpv_command(screens.player->handle().get(), once), 0);
+            QTRY_VERIFY(screens.showing(u"Sombre"_s));
+            screens.press(Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+            screens.player->seek(target);
+            QTRY_VERIFY_WITH_TIMEOUT(screens.showing(u"est perdue"_s), patience);
+            QTest::qWait(200);
+            QCOMPARE(told(server), QList<QByteArray>());
+        }
+    }
+
+    void the_line_chosen_stays_chosen_when_the_list_changes()
+    {
+        Library server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Return);
+        server.others["/videos"].replace(R"({"videos":[)",
+                                         R"({"videos":[{"id":"0000000000000003","name":"Neuf"},)");
+        screens.press(Qt::Key_Escape);
+        QTRY_VERIFY(screens.showing(u"Neuf"_s));
+        screens.press(Qt::Key_Return);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
     }
 
     void a_renderer_built_again_goes_on_from_where_the_video_stood()

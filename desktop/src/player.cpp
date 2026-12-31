@@ -22,6 +22,13 @@ constexpr uint64_t fact = 1;
 // in a video of no known duration, reads as the end.
 constexpr double cutMargin = 10;
 
+// The server offers no position past this part of a video: one that is belongs to a longer file,
+// replaced since under the same name.
+constexpr double offeredUpTo = 0.9;
+
+// A video resumes this many seconds before where it was left, to pick up the thread again.
+constexpr double runUp = 5;
+
 QStringList videosIn(const QString &folder)
 {
     static const QStringList names = {u"*.avi"_s, u"*.hevc"_s, u"*.m2ts"_s, u"*.m4v"_s,
@@ -151,9 +158,17 @@ void Player::stream(const QUrl &url, const QString &title, double startAt)
     m_paths.append(url.toString(QUrl::FullyEncoded));
     m_files.append(title);
     m_served = true;
-    m_startAt = startAt;
+    m_startAt = qMax(0.0, startAt - runUp);
+    m_asked = startAt;
+    m_kept = startAt;
     emit filesChanged();
     play(0);
+}
+
+bool Player::catchingUp() const
+{
+    // A second of margin: a jump can land a little before where it was sent.
+    return m_position < m_kept && m_position >= m_kept - runUp - 1;
 }
 
 void Player::stop()
@@ -163,6 +178,8 @@ void Player::stop()
     m_current = -1;
     m_served = false;
     m_startAt = 0;
+    m_asked = 0;
+    m_kept = 0;
     emit filesChanged();
     emit currentChanged();
     setError({});
@@ -374,12 +391,23 @@ void Player::readProperty(const mpv_event &event)
         emit pausedChanged();
     } else if (qstrcmp(property->name, "duration") == 0) {
         m_duration = number();
+        // Loaded again from the beginning, before anything is said of where it stands.
+        if (m_duration > 0 && m_asked > m_duration * offeredUpTo) {
+            m_asked = 0;
+            m_startAt = 0;
+            m_kept = 0;
+            play(m_current);
+            return;
+        }
         emit durationChanged();
     } else if (qstrcmp(property->name, "time-pos") == 0) {
         m_position = number();
         // For replay(): a video without sound ends with its renderer, and its position with it.
         if (m_served && property->data)
             m_startAt = m_position;
+        m_asked = 0;
+        if (m_position >= m_kept)
+            m_kept = 0;
         // Said once the position is there to read.
         setStage(Stage::Settled);
         emit positionChanged();
