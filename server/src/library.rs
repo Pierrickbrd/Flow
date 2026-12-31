@@ -102,40 +102,40 @@ fn read_folder(
     subfolders: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        if is_hidden(entry.file_name().as_encoded_bytes()) {
-            continue;
-        }
-        // Read with the folder, without a stat: a dead mount cannot fail its parent here.
-        let Some(kind) = if_there(entry.file_type())? else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_dir() {
-            subfolders.push(path);
-        } else if kind.is_file() && is_video(&path) {
-            let Some(metadata) = if_there(entry.metadata())? else {
-                continue;
-            };
-            let relative = relative(root, &path);
-            listing.videos.push(Video {
-                id: identifier(relative),
-                name: text(Path::new(relative.file_stem().unwrap_or_default())),
-                folder: text(relative.parent().unwrap_or(Path::new(""))),
-                size: metadata.len(),
-                path,
-            });
+        match add(root, &entry?, listing, subfolders) {
+            // Renamed or removed since its folder was read: the others still count.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            added => added?,
         }
     }
     Ok(())
 }
 
-/// Nothing for an entry renamed or removed since its folder was read: the others still count.
-fn if_there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
-    match read {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        read => read.map(Some),
+fn add(
+    root: &Path,
+    entry: &fs::DirEntry,
+    listing: &mut Listing,
+    subfolders: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    if is_hidden(entry.file_name().as_encoded_bytes()) {
+        return Ok(());
     }
+    // Read with the folder, without a stat: a dead mount cannot fail its parent here.
+    let kind = entry.file_type()?;
+    let path = entry.path();
+    if kind.is_dir() {
+        subfolders.push(path);
+    } else if kind.is_file() && is_video(&path) {
+        let relative = relative(root, &path);
+        listing.videos.push(Video {
+            id: identifier(relative),
+            name: text(Path::new(relative.file_stem().unwrap_or_default())),
+            folder: text(relative.parent().unwrap_or(Path::new(""))),
+            size: entry.metadata()?.len(),
+            path,
+        });
+    }
+    Ok(())
 }
 
 /// Dot files, and what a disk keeps for itself: `lost+found`, closed to all but root, and the
@@ -189,13 +189,19 @@ mod tests {
         assert!(listing.skipped.is_empty());
     }
 
-    // Here and not in tests/: no request can remove a file between its name and its size.
+    // Nor can a file be made to vanish between its name and its size.
     #[test]
-    fn a_file_gone_since_its_folder_was_read_is_passed_over_and_nothing_else_is() {
-        assert_eq!(if_there(Ok(1)).unwrap(), Some(1));
-        let gone = fs::metadata("/nonexistent/flow");
-        assert!(if_there(gone).unwrap().is_none());
-        let refused = if_there::<()>(Err(io::ErrorKind::PermissionDenied.into()));
-        assert!(refused.is_err());
+    fn a_file_gone_since_its_folder_was_read_is_the_error_that_is_passed_over() {
+        let folder = std::env::temp_dir().join(format!("flow-test-gone-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a.mkv"), "film").unwrap();
+        let entry = fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        let mut listing = Listing::default();
+
+        let error = add(&folder, &entry, &mut listing, &mut Vec::new()).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(listing.videos.is_empty());
     }
 }
