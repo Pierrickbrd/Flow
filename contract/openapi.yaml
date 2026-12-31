@@ -59,6 +59,7 @@ paths:
           required: true
           schema:
             type: string
+            pattern: "^[0-9a-f]{16}$"
         - name: Range
           description: One range of bytes
           in: header

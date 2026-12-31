@@ -11,11 +11,12 @@ set(CMAKE_AUTOMOC ON)
 add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 
 # 6.4 is Ubuntu 24.04's, the oldest the release supports.
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui OpenGL QmlIntegration Quick Test)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network OpenGL QmlIntegration Quick Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(mpv REQUIRED IMPORTED_TARGET mpv)
 
-qt_add_executable(flow-desktop src/main.cpp src/player.cpp src/videoitem.cpp)
+qt_add_executable(flow-desktop src/main.cpp src/catalogue.cpp src/player.cpp
+    src/videoitem.cpp)
 target_include_directories(flow-desktop PRIVATE src)
 # The prefix is said, and the file aliased: the default moved between Qt 6.4 and 6.5.
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
@@ -25,7 +26,8 @@ qt_add_qml_module(flow-desktop
     RESOURCE_PREFIX /qt/qml
     QML_FILES qml/Main.qml)
 target_compile_definitions(flow-desktop PRIVATE FLOW_VERSION="${PROJECT_VERSION}")
-target_link_libraries(flow-desktop PRIVATE Qt6::Core Qt6::Gui Qt6::OpenGL Qt6::Quick PkgConfig::mpv)
+target_link_libraries(flow-desktop PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::OpenGL Qt6::Quick
+    PkgConfig::mpv)
 
 include(GNUInstallDirs)
 install(TARGETS flow-desktop RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -42,6 +44,10 @@ qt_add_executable(videoitem-test tests/videoitem_test.cpp src/player.cpp src/vid
 target_include_directories(videoitem-test PRIVATE src)
 target_link_libraries(videoitem-test PRIVATE Qt6::Quick Qt6::OpenGL Qt6::Test PkgConfig::mpv)
 add_test(NAME draws COMMAND videoitem-test)
+qt_add_executable(catalogue-test tests/catalogue_test.cpp src/catalogue.cpp)
+target_include_directories(catalogue-test PRIVATE src)
+target_link_libraries(catalogue-test PRIVATE Qt6::Network Qt6::QmlIntegration Qt6::Test)
+add_test(NAME lists COMMAND catalogue-test)
 add_test(NAME reports-version COMMAND flow-desktop --version)
 set_tests_properties(reports-version PROPERTIES PASS_REGULAR_EXPRESSION "^flow-desktop ${PROJECT_VERSION}")
 add_test(NAME checks-startup COMMAND flow-desktop --check-startup)
