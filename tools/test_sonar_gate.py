@@ -1,8 +1,13 @@
 """sonar_gate.py: which commits may be released, on answers made up here."""
 
+import base64
+import io
+import json
+import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import sonar_gate
 
@@ -63,6 +68,35 @@ class ReadsTheProject(unittest.TestCase):
 
     def test_the_repository_names_its_project(self):
         self.assertEqual(sonar_gate.project_key(), "Pierrickbrd_Flow")
+
+
+class AsksSonarCloud(unittest.TestCase):
+    def asked(self, environment):
+        requests = []
+
+        def answer(request, **_):
+            requests.append(request)
+            return io.BytesIO(json.dumps({"branches": [branch("main", RELEASED)]}).encode())
+
+        with mock.patch("urllib.request.urlopen", answer), \
+                mock.patch.dict(os.environ, environment, clear=True):
+            self.assertIn("passed", sonar_gate.main(["sonar_gate", RELEASED]))
+        self.assertEqual(len(requests), 1)
+        return requests[0]
+
+    def test_the_token_travels_in_the_header_and_not_in_the_address(self):
+        request = self.asked({"SONAR_TOKEN": "a-token"})
+        self.assertEqual(request.full_url,
+                         "https://sonarcloud.io/api/project_branches/list?project=Pierrickbrd_Flow")
+        kind, credentials = request.get_header("Authorization").split()
+        self.assertEqual((kind, base64.b64decode(credentials)), ("Basic", b"a-token:"))
+
+    def test_without_a_token_it_asks_as_anyone(self):
+        self.assertFalse(self.asked({}).has_header("Authorization"))
+
+    def test_without_a_commit_it_says_how_to_be_run(self):
+        with self.assertRaisesRegex(SystemExit, "usage"):
+            sonar_gate.main(["sonar_gate"])
 
 
 if __name__ == "__main__":
