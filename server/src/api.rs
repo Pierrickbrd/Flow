@@ -105,19 +105,20 @@ async fn file(
     request: Request,
 ) -> Response {
     match blocking(&WALKS, WAIT, app.log, move || app.library.find(&id)).await {
-        Ok(Some(video)) => send(app.log, &video.path, request).await,
+        Ok(Some(video)) => send(app.log, WAIT, &video.path, request).await,
         Ok(None) => no_such_video(),
         Err(answer) => answer,
     }
 }
 
 /// The file, whole or the part asked for. Its length is that of the file opened here, not of
-/// the one listed.
-async fn send(log: fn(&str), path: &Path, request: Request) -> Response {
+/// the one listed. A disk may die in between: it has `wait` to open it.
+async fn send(log: fn(&str), wait: Duration, path: &Path, request: Request) -> Response {
     // shortcut: a file or a folder swapped for a link between the listing and this opening is
     // followed; it takes write access to the media folder. To close before that folder is
     // shared with anyone less trusted than the server, by opening beneath it (`openat2`).
-    match ServeFile::new(path).try_call(request).await {
+    let opening = tokio::time::timeout(wait, ServeFile::new(path).try_call(request));
+    match opening.await.unwrap_or_else(|late| Err(late.into())) {
         Ok(answer) => answer.into_response(),
         Err(error) => match error.kind() {
             // Removed or renamed since it was listed.
@@ -193,6 +194,8 @@ fn failure(status: StatusCode, error: &str) -> Response {
 mod tests {
     use std::{
         cell::RefCell,
+        fs::{self, File},
+        process::Command,
         sync::{
             Barrier,
             atomic::{AtomicUsize, Ordering},
@@ -314,9 +317,12 @@ mod tests {
     // Here and not in tests/: only from inside can a file change between the list and its
     // opening.
     async fn sent(path: &str) -> (StatusCode, String) {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        sent_within(LONG, &Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).await
+    }
+
+    async fn sent_within(wait: Duration, path: &Path) -> (StatusCode, String) {
         let log = |line: &str| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned()));
-        let answer = send(log, &path, Request::new(Body::empty())).await;
+        let answer = send(log, wait, path, Request::new(Body::empty())).await;
         let status = answer.status();
         let body = to_bytes(answer.into_body(), 1024).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
@@ -345,6 +351,24 @@ mod tests {
             logged[0].starts_with(&format!("\"{}", env!("CARGO_MANIFEST_DIR"))),
             "{logged:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_that_never_opens_answers_503() {
+        let pipe = std::env::temp_dir().join(format!("flow-test-pipe-{}", std::process::id()));
+        let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+        assert!(made.success());
+
+        let sent = sent_within(Duration::from_millis(50), &pipe);
+        let sent = tokio::time::timeout(LONG / 6, sent).await;
+        // The opening waits for a writer: one comes, or the test would never end.
+        File::options().write(true).open(&pipe).unwrap();
+        fs::remove_file(&pipe).unwrap();
+
+        let (status, body) = sent.expect("the wait is bounded");
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, r#"{"error":"the video cannot be read"}"#);
+        assert_eq!(LOGGED.take().len(), 1);
     }
 
     #[tokio::test]

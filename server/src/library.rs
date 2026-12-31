@@ -107,27 +107,35 @@ fn read_folder(
             continue;
         }
         // Read with the folder, without a stat: a dead mount cannot fail its parent here.
-        let kind = entry.file_type()?;
+        let Some(kind) = if_there(entry.file_type())? else {
+            continue;
+        };
         let path = entry.path();
         if kind.is_dir() {
             subfolders.push(path);
         } else if kind.is_file() && is_video(&path) {
-            let size = match entry.metadata() {
-                // Renamed or removed since the folder was read.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                metadata => metadata?.len(),
+            let Some(metadata) = if_there(entry.metadata())? else {
+                continue;
             };
             let relative = relative(root, &path);
             listing.videos.push(Video {
                 id: identifier(relative),
                 name: text(Path::new(relative.file_stem().unwrap_or_default())),
                 folder: text(relative.parent().unwrap_or(Path::new(""))),
-                size,
+                size: metadata.len(),
                 path,
             });
         }
     }
     Ok(())
+}
+
+/// Nothing for an entry renamed or removed since its folder was read: the others still count.
+fn if_there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
+    }
 }
 
 /// Dot files, and what a disk keeps for itself: `lost+found`, closed to all but root, and the
@@ -179,5 +187,15 @@ mod tests {
         walk(root, vec![root.join("gone")], &mut listing);
 
         assert!(listing.skipped.is_empty());
+    }
+
+    // Here and not in tests/: no request can remove a file between its name and its size.
+    #[test]
+    fn a_file_gone_since_its_folder_was_read_is_passed_over_and_nothing_else_is() {
+        assert_eq!(if_there(Ok(1)).unwrap(), Some(1));
+        let gone = fs::metadata("/nonexistent/flow");
+        assert!(if_there(gone).unwrap().is_none());
+        let refused = if_there::<()>(Err(io::ErrorKind::PermissionDenied.into()));
+        assert!(refused.is_err());
     }
 }
