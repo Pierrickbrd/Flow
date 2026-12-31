@@ -84,8 +84,10 @@ need_curl() {
 
 # An address the server reads; an odd IPv6 is left for it to refuse. Then where it comes from.
 check_host() {
-    local value=$1 from=$2 byte='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
-    [[ $value =~ ^($byte\.){3}$byte$ || $value =~ ^([0-9A-Fa-f]{0,4}:){2,8}[0-9A-Fa-f.]*$ ]] \
+    local value=$1 from=$2 byte='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])' group='[0-9A-Fa-f]{1,4}'
+    # The last two: `::` for a single group, at one end, makes one colon more.
+    [[ $value =~ ^($byte\.){3}$byte$ || $value =~ ^([0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f.]*$ \
+        || $value =~ ^($group:){7}:$ || $value =~ ^::($group:){6}$group$ ]] \
         || fail "$from : il faut une adresse IP : ${value@Q}"
 }
 

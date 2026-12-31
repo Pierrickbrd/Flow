@@ -74,7 +74,8 @@ class Install(unittest.TestCase):
         self.assertNotIn("obtained", done.stdout)
 
     def test_an_address_the_server_cannot_read_is_refused(self):
-        for host in ("1.2.3", "999.1.1.1", "01.2.3.4", "1.2.3.4.5", "abc", "...", "1:2", "[::1]"):
+        for host in ("1.2.3", "999.1.1.1", "01.2.3.4", "1.2.3.4.5", "abc", "...", "1:2", "[::1]",
+                     "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8:", "::::::::"):
             done = bash('parse_arguments server --host "$1"', host)
             self.assertNotEqual(done.returncode, 0, host)
             self.assertIn("--host : ", done.stderr, host)
