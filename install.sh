@@ -64,24 +64,61 @@ as_root() {
 }
 
 need_value() {
-    [[ -n ${2:-} ]] || fail "$1 attend une valeur."
+    local option=$1 value=${2:-}
+    [[ -n $value ]] || fail "$option attend une valeur."
 }
 
 # The service runs as its own account, which cannot open a port below 1024. The port, then
 # where it comes from, to start the message with.
 check_port() {
-    local value=$1 from=$2
+    # In the C locale: in most others, [0-9] and [A-F] hold signs of other scripts too.
+    local value=$1 from=$2 LC_ALL=C
     # Quoted: a value kept in a file may hold anything, and would reach the terminal.
-    [[ $value =~ ^[1-9][0-9]{3,4}$ ]] && (( value >= 1024 && value <= 65535 )) \
-        || fail "$from : port non valide, il faut 1024 à 65535 : ${value@Q}"
+    if [[ ! $value =~ ^[1-9][0-9]{3,4}$ ]] || (( value < 1024 || value > 65535 )); then
+        fail "$from : port non valide, il faut 1024 à 65535 : ${value@Q}"
+    fi
+}
+
+need_curl() {
+    local purpose=$1
+    command -v curl >/dev/null || fail "curl est nécessaire pour $purpose."
+}
+
+is_ipv4() {
+    local value=$1 byte='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    [[ $value =~ ^($byte\.){3}$byte$ ]]
+}
+
+# Eight groups, or at most seven around one `::`.
+is_ipv6() {
+    local value=$1 group='[0-9A-Fa-f]{1,4}' some
+    local -a groups
+    # An IPv4 at the end stands for the last two.
+    if [[ $value == *:*.* ]] && is_ipv4 "${value##*:}"; then
+        value=${value%:*}:0:0
+    fi
+    [[ ! $value =~ ^($group:){7}$group$ ]] || return 0
+    some="($group(:$group)*)?"
+    [[ $value =~ ^$some::$some$ ]] || return 1
+    read -ra groups <<< "${value//:/ }"
+    (( ${#groups[@]} <= 7 ))
+}
+
+# An address the server reads, then where it comes from.
+check_host() {
+    # The C locale, as for the port.
+    local value=$1 from=$2 LC_ALL=C
+    is_ipv4 "$value" || is_ipv6 "$value" || fail "$from : il faut une adresse IP : ${value@Q}"
 }
 
 parse_arguments() {
+    local argument
     while (($#)); do
-        case $1 in
+        argument=$1
+        case $argument in
             server|client|all)
                 [[ -z "$component" ]] || fail "un seul composant à la fois."
-                component=$1 ;;
+                component=$argument ;;
             update) updating=1 ;;
             --host) need_value "$@"; host=$2; shift ;;
             --port) need_value "$@"; port=$2; shift ;;
@@ -92,27 +129,27 @@ parse_arguments() {
                 printf 'Flow %s\n' "${FLOW_VERSION:-inconnue}"
                 exit 0 ;;
             -h|--help) usage; exit 0 ;;
-            *) usage >&2; fail "argument inconnu : $1" ;;
+            *) usage >&2; fail "argument inconnu : $argument" ;;
         esac
         shift
     done
     [[ -n "$component" ]] || { usage >&2; exit 2; }
     [[ -z "$port" ]] || check_port "$port" --port
-    [[ -z "$host" || "$host" =~ ^[0-9A-Fa-f.:]+$ ]] || fail "--host attend une adresse IP : $host"
+    [[ -z "$host" ]] || check_host "$host" --host
     [[ -z "$media" || $component != client ]] || fail "--media ne concerne que le serveur."
 }
 
 # The latest release's packages for this machine, each checked against the sums published
 # with them. GitHub answers /releases/latest with a redirect to the release's tag.
 download_release() {
-    local into=$1 debian tag version name
+    local into=$1 debian tag version name LC_ALL=C
     local -a names=()
     case $(uname -m) in
         x86_64) debian=amd64 ;;
         aarch64) debian=arm64 ;;
         *) fail "aucune version publiée pour $(uname -m)." ;;
     esac
-    command -v curl >/dev/null || fail "curl est nécessaire pour télécharger Flow."
+    need_curl "télécharger Flow"
     tag=$(curl --proto '=https' --tlsv1.2 -fsSL -o /dev/null -w '%{url_effective}' "$FLOW_RELEASES/latest")
     tag=${tag##*/}
     [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "aucune version publiée."
@@ -154,21 +191,24 @@ obtain_packages() {
 }
 
 install_package() {
-    local -a found=("$packages_dir/$1"_*.deb)
-    [[ ${#found[@]} -eq 1 && -f ${found[0]} ]] || fail "il faut un seul paquet $1 dans $packages_dir."
+    local package=$1
+    local -a found=("$packages_dir/$package"_*.deb)
+    [[ ${#found[@]} -eq 1 && -f ${found[0]} ]] || fail "il faut un seul paquet $package dans $packages_dir."
     as_root apt-get install -y "$(realpath -- "${found[0]}")"
 }
 
 # What an earlier installation chose, so that an update keeps it.
 existing_value() {
+    local name=$1
     [[ -r $FLOW_ENV ]] || return 0
-    sed -n "s/^$1=//p" "$FLOW_ENV" | tail -n1
+    sed -n "s/^$name=//p" "$FLOW_ENV" | tail -n1
 }
 
 # The media folder is written into two files systemd reads, and they are written as root.
 # Its name, then where it comes from, to start the message with.
 check_media_name() {
-    local name=$1 from=$2
+    # Whatever the caller's: in the C locale, U+0080 to U+009F are not control characters.
+    local name=$1 from=$2 LC_ALL=C.UTF-8
     # systemd skips a line it cannot decode, once the unit before it has been overwritten.
     # To UTF-32: to UTF-8, glibc lets through code points above U+10FFFF.
     printf '%s' "$name" | iconv -f UTF-8 -t UTF-32 >/dev/null 2>&1 || fail "$from : le chemin n’est pas en UTF-8."
@@ -176,6 +216,32 @@ check_media_name() {
     [[ $name != *[[:cntrl:]]* ]] || fail "$from : un caractère de contrôle est refusé."
     [[ $name != *[\"\'\\%:]* && $name != " "* && $name != *" " ]] \
         || fail "$from : guillemets, \\, %, : et espaces au bord sont refusés : $name"
+}
+
+# A folder by the name it has where /home, /root and /run/user are no links: the service is
+# closed to all three wherever they are.
+as_in_home() {
+    local folder=$1 home real
+    # /home last: another one may be a link into it.
+    for home in /root /run/user /home; do
+        real=$(realpath -m -- "$home")
+        if [[ $folder/ == "$real"/* ]]; then
+            folder=$home${folder#"$real"}
+            break
+        fi
+    done
+    printf '%s' "$folder"
+}
+
+# Whether it is the whole home of an account, /home/<name> being a link to it.
+is_a_linked_home() {
+    local folder=$1 home
+    while IFS=: read -r _ _ _ _ _ home _; do
+        if [[ $home == /home/* && $(realpath -m -- "$home") == "$folder" ]]; then
+            return 0
+        fi
+    done < <(getent passwd)
+    return 1
 }
 
 # The folder to serve, given or kept from an earlier installation, as its real path: a link
@@ -198,7 +264,8 @@ choose_media() {
         *) ;;
     esac
     # A whole home too, which holds keys and passwords; a folder inside one is fine.
-    if [[ $media =~ ^(/|/home|/root|/run/user|/(home|run/user)/[^/]+)$ ]]; then
+    if [[ $(as_in_home "$media") =~ ^(/|/home|/root|/run/user|/(home|run/user)/[^/]+)$ ]] \
+        || is_a_linked_home "$media"; then
         fail "$from : $media est trop large ; donnez le dossier des vidéos avec --media."
     fi
 }
@@ -208,6 +275,14 @@ choose_port() {
     [[ -z $port ]] || return 0
     port=$(existing_value FLOW_PORT)
     [[ -z $port ]] || check_port "$port" "FLOW_PORT ($FLOW_ENV)"
+}
+
+# So is an address.
+choose_host() {
+    [[ -z $host ]] || return 0
+    host=$(existing_value FLOW_HOST)
+    [[ -z $host ]] || check_host "$host" "FLOW_HOST ($FLOW_ENV)"
+    host=${host:-127.0.0.1}
 }
 
 render_server_env() {
@@ -220,7 +295,7 @@ render_server_unit() {
     local folder=${1:-} requires="" home=ProtectHome=yes
     [[ -z $folder ]] || requires="RequiresMountsFor=\"$folder\""
     # Those are hidden from the service: it is shown the media folder there, and nothing else.
-    case $folder in
+    case $(as_in_home "$folder") in
         /home/*|/root/*|/run/user/*) home=$'ProtectHome=tmpfs\n'"BindReadOnlyPaths=\"$folder\"" ;;
         *) ;;
     esac
@@ -275,40 +350,60 @@ server_url() {
     case "$asked" in
         0.0.0.0) asked=127.0.0.1 ;;
         ::) asked=::1 ;;
+        *) ;;
     esac
     [[ "$asked" != *:* ]] || asked="[$asked]"
     printf 'http://%s:%s' "$asked" "$2" # NOSONAR: the server has no TLS, and this asks this very machine
+}
+
+# Asks this machine, never through a proxy, for so many seconds at most.
+ask() {
+    local seconds=$1 url=$2
+    curl --noproxy '*' -sS --fail-with-body --max-time "$seconds" "$url"
 }
 
 check_health() {
     local url
     url=$(server_url "$1" "$2")
     for _ in $(seq 1 40); do
-        curl -fsS "$url/health" >/dev/null 2>&1 && return 0
+        ask 2 "$url/health" >/dev/null 2>&1 && return 0
         sleep 0.25
     done
     fail "le service est installé mais /health ne répond pas ; consultez journalctl -u flow-server."
 }
 
+# A text of the server's for the terminal, which a control character in a name would command.
+printable() {
+    local text=$1 LC_ALL=C.UTF-8
+    printf '%s' "${text//[[:cntrl:]]/?}"
+}
+
 # The only proof that the service, in its sandbox and as its own account, reads the folder.
 check_videos() {
-    local url answer
+    local url answer="" read=0
     url=$(server_url "$1" "$2")
-    # A dead network mount would otherwise hold the installer for ever.
-    answer=$(curl -sS --fail-with-body --max-time 120 "$url/videos" 2>&1) \
+    # The server gives up after 30 seconds, which the first reading of a large folder on a slow
+    # disk may pass: what it read stays in memory, and the next one is faster. A dead network
+    # mount must not hold the installer for ever either.
+    for _ in 1 2 3 4; do
+        if answer=$(ask 40 "$url/videos" 2>&1); then
+            read=1
+            break
+        fi
+        [[ $answer == *"does not answer"* ]] || break
+    done
+    (( read )) \
         || fail "le service est installé avec le dossier $media, mais ne le lit pas : $answer
 Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou relancez avec --media."
     # Not a failure: one subfolder closed to this account must not refuse a good installation.
     if [[ $answer == *'"skipped":["'* ]]; then
         answer=${answer##*'"skipped":'}
         printf 'Flow : attention, le compte %s ne peut pas lire ces sous-dossiers de %s : %s\n' \
-            "$FLOW_USER" "$media" "${answer%\}}" >&2
+            "$FLOW_USER" "$media" "$(printable "${answer%\}}")" >&2
     fi
 }
 
 install_server() {
-    host=${host:-$(existing_value FLOW_HOST)}
-    host=${host:-127.0.0.1}
     port=${port:-8482}
     install_package flow-server
     id -u "$FLOW_USER" >/dev/null 2>&1 \
@@ -323,7 +418,7 @@ install_server() {
         as_root systemctl restart flow-server.service
         check_health "$host" "$port"
         [[ -z $media ]] || check_videos "$host" "$port"
-        printf 'Flow : serveur démarré sur http://%s:%s\n' "$host" "$port"
+        printf 'Flow : serveur démarré sur %s\n' "$(server_url "$host" "$port")"
     else
         printf 'Flow : pas de systemd ici ; lancez « flow-server serve » vous-même.\n'
     fi
@@ -333,8 +428,10 @@ main() {
     FLOW_VERSION=$(tr -d '[:space:]' < "$FLOW_ROOT/VERSION" 2>/dev/null || true)
     parse_arguments "$@"
     command -v apt-get >/dev/null || fail "cette version s’installe avec apt (Debian, Ubuntu)."
-    # Before a long build: a port or a folder refused stops everything with nothing changed.
+    # Before a long build: what is refused stops everything with nothing changed.
     if [[ $component != client ]]; then
+        [[ ! -d /run/systemd/system ]] || need_curl "vérifier que le serveur répond"
+        choose_host
         choose_port
         choose_media
     fi

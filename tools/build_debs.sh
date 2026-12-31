@@ -76,8 +76,9 @@ make_package() {
 # A package whose binary disagrees with its name is refused here rather than found out on
 # someone's machine.
 check_version() {
-    [[ "$("$1" --version)" == "$2 $version" ]] \
-        || { printf '%s does not report %s\n' "$2" "$version" >&2; exit 1; }
+    local binary=$1 name=$2
+    [[ "$("$binary" --version)" == "$name $version" ]] \
+        || { printf '%s does not report %s\n' "$name" "$version" >&2; exit 1; }
 }
 
 build_server() {

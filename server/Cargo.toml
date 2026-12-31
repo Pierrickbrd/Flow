@@ -6,7 +6,7 @@ rust-version = "1.100"
 publish = false
 
 [dependencies]
-axum = "0.8"
+axum = { version = "0.8", default-features = false, features = ["json"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["http1", "server-graceful", "service", "tokio"] }
 serde = { version = "1", features = ["derive"] }

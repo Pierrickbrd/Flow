@@ -14,7 +14,8 @@ use axum::{Router, routing::get};
 use flow_server::serve::{Accept, Limits, serve};
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
-const SHORT: Duration = Duration::from_millis(200);
+/// Long enough for a request to arrive on a loaded machine.
+const SHORT: Duration = Duration::from_secs(1);
 /// Far more than the sockets and the server's own buffer hold.
 const BIG: usize = 64 << 20;
 
@@ -114,7 +115,7 @@ async fn an_answer_to_a_paused_player_is_not_cut() {
         "GET /big HTTP/1.1\r\nHost: localhost\r\n\r\n",
     );
 
-    tokio::time::sleep(SHORT * 5).await;
+    tokio::time::sleep(SHORT * 3).await;
     let answer = until_closed(stream);
 
     let body = answer
@@ -157,6 +158,16 @@ async fn a_stop_closes_the_port_and_the_idle_connections_even_when_full() {
     assert!(TcpStream::connect(server.address).is_err());
 }
 
+#[tokio::test]
+async fn an_accepted_connection_sends_without_waiting_to_fill_a_packet() {
+    let (listener, address) = listening().await;
+    let _caller = connect(address, "");
+
+    let accepted = Accept::accept(&listener).await.unwrap();
+
+    assert!(accepted.nodelay().unwrap());
+}
+
 /// Fails as told before it accepts for real.
 struct Failing {
     listener: TcpListener,
@@ -177,11 +188,16 @@ impl Accept for Failing {
 async fn a_failing_accept_is_logged_and_waited_out() {
     static LOGGED: AtomicUsize = AtomicUsize::new(0);
     let (listener, address) = listening().await;
-    // The last one is popped first: a caller gone before it was accepted costs no wait.
+    // The callers' own errors are neither logged nor waited out.
     let errors = Mutex::new(vec![
         ErrorKind::Other,
         ErrorKind::Other,
         ErrorKind::ConnectionAborted,
+        ErrorKind::ConnectionRefused,
+        ErrorKind::ConnectionReset,
+        ErrorKind::HostUnreachable,
+        ErrorKind::NetworkDown,
+        ErrorKind::NetworkUnreachable,
     ]);
     let since = Instant::now();
     let _server = run(

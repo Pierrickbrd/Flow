@@ -1,4 +1,11 @@
-use std::{process::ExitCode, sync::Arc, thread, time::Duration};
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    process::ExitCode,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
 use flow_server::{
     VERSION, api, config,
@@ -20,13 +27,13 @@ const USAGE: &str = "usage: flow-server serve | --version";
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["--version"] => {
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    match arguments.iter().map(|a| a.to_str()).collect::<Vec<_>>()[..] {
+        [Some("--version")] => {
             println!("flow-server {VERSION}");
             ExitCode::SUCCESS
         }
-        ["serve"] => match serve().await {
+        [Some("serve")] => match serve().await {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("flow-server: {error}");
@@ -40,8 +47,9 @@ async fn main() -> ExitCode {
     }
 }
 
+/// Not `eprintln`, which panics when nobody reads the error output any more.
 fn log(line: &str) {
-    eprintln!("flow-server: {line}");
+    let _ = writeln!(io::stderr(), "flow-server: {line}");
 }
 
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {

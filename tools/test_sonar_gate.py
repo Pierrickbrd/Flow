@@ -1,8 +1,13 @@
 """sonar_gate.py: which commits may be released, on answers made up here."""
 
+import base64
+import io
+import json
+import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import sonar_gate
 
@@ -20,16 +25,16 @@ class PassesOnlyWhatMainPassed(unittest.TestCase):
         self.assertEqual(said, "SonarCloud passed eee1378d on main")
 
     def test_another_branch_at_the_commit_does_not_count(self):
-        # SonarCloud lists `develop` once analysed, with neither commit nor status on the free
-        # plan; a branch that did name the commit is still not the one the plan lets be read.
+        # A release is a tag on main.
+        analysed = [branch("main", "0" * 40), branch("other", RELEASED, main=False)]
         with self.assertRaises(SystemExit) as refused:
-            sonar_gate.verdict([branch("main", "0" * 40), branch("develop", RELEASED, main=False)],
-                               RELEASED)
+            sonar_gate.verdict(analysed, RELEASED)
         self.assertIn("last analysed main at 00000000, not eee1378d", str(refused.exception))
 
     def test_a_gate_that_failed_is_refused(self):
+        analysed = [branch("main", RELEASED, "ERROR")]
         with self.assertRaises(SystemExit) as refused:
-            sonar_gate.verdict([branch("main", RELEASED, "ERROR")], RELEASED)
+            sonar_gate.verdict(analysed, RELEASED)
         self.assertIn("is ERROR", str(refused.exception))
 
     def test_a_gate_not_computed_is_refused(self):
@@ -44,8 +49,9 @@ class PassesOnlyWhatMainPassed(unittest.TestCase):
         self.assertIn("at nothing", str(refused.exception))
 
     def test_a_project_without_a_main_branch_is_refused(self):
+        analysed = [branch("other", RELEASED, main=False)]
         with self.assertRaises(SystemExit):
-            sonar_gate.verdict([branch("develop", RELEASED, main=False)], RELEASED)
+            sonar_gate.verdict(analysed, RELEASED)
 
 
 class ReadsTheProject(unittest.TestCase):
@@ -58,11 +64,41 @@ class ReadsTheProject(unittest.TestCase):
     def test_properties_without_a_key_are_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             pathlib.Path(folder, "sonar-project.properties").write_text("sonar.organization=o\n")
+            root = pathlib.Path(folder)
             with self.assertRaises(SystemExit):
-                sonar_gate.project_key(pathlib.Path(folder))
+                sonar_gate.project_key(root)
 
     def test_the_repository_names_its_project(self):
         self.assertEqual(sonar_gate.project_key(), "Pierrickbrd_Flow")
+
+
+class AsksSonarCloud(unittest.TestCase):
+    def asked(self, environment):
+        requests = []
+
+        def answer(request, **_):
+            requests.append(request)
+            return io.BytesIO(json.dumps({"branches": [branch("main", RELEASED)]}).encode())
+
+        with mock.patch("urllib.request.urlopen", answer), \
+                mock.patch.dict(os.environ, environment, clear=True):
+            self.assertIn("passed", sonar_gate.main(["sonar_gate", RELEASED]))
+        self.assertEqual(len(requests), 1)
+        return requests[0]
+
+    def test_the_token_travels_in_the_header_and_not_in_the_address(self):
+        request = self.asked({"SONAR_TOKEN": "a-token"})
+        self.assertEqual(request.full_url,
+                         "https://sonarcloud.io/api/project_branches/list?project=Pierrickbrd_Flow")
+        kind, credentials = request.get_header("Authorization").split()
+        self.assertEqual((kind, base64.b64decode(credentials)), ("Basic", b"a-token:"))
+
+    def test_without_a_token_it_asks_as_anyone(self):
+        self.assertFalse(self.asked({}).has_header("Authorization"))
+
+    def test_without_a_commit_it_says_how_to_be_run(self):
+        with self.assertRaisesRegex(SystemExit, "usage"):
+            sonar_gate.main(["sonar_gate"])
 
 
 if __name__ == "__main__":

@@ -6,12 +6,14 @@
 Every path of the contract that takes a GET without a parameter is asked, and its answer
 validated against the schema given for 200. It says how many it drove, and refuses to drive
 none: a check that reads nothing would pass everything. Likewise, told by FLOW_MEDIA that the
-server has videos, it refuses an empty list: no item of it would be checked.
+server has videos, it refuses an empty list: no item of it would be checked. Only a server on
+this machine is asked: http://127.0.0.1:<port>, localhost or [::1].
 """
 
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -31,13 +33,25 @@ def checks(contract):
         yield path, {**answer, "components": contract["components"]}
 
 
+def server(url):
+    """The address `url` gives, made again from a host known here and a number."""
+    for host in ("127.0.0.1", "localhost", "[::1]"):
+        # The server has no TLS, and this asks this very machine.
+        start = f"http://{host}:"  # NOSONAR
+        port = re.fullmatch(re.escape(start) + "([0-9]{1,5})/?", url)
+        if port:
+            return f"{start}{int(port[1])}"
+    raise SystemExit(f"{url!r} is not http://127.0.0.1:<port>: only this machine is asked")
+
+
 def main(argv):
     if len(argv) != 2:
         raise SystemExit("usage: tools/conformance.py <url>")
+    address = server(argv[1])
     contract = yaml.safe_load((ROOT / "contract" / "openapi.yaml").read_text(encoding="utf-8"))
     driven = 0
     for path, schema in checks(contract):
-        with urllib.request.urlopen(argv[1].rstrip("/") + path, timeout=10) as response:
+        with urllib.request.urlopen(address + path, timeout=10) as response:
             answer = json.load(response)
         jsonschema.validate(answer, schema)
         if path == "/videos" and os.environ.get("FLOW_MEDIA") and not answer["videos"]:

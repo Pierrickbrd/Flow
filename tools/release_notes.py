@@ -7,7 +7,8 @@ binaries that call themselves 1.0.0, or a release page with no word of what chan
 
     python3 tools/release_notes.py [<tag>]
 
-With a tag, refuses one that is not `v` followed by VERSION. Prints the CHANGELOG section of
+With a tag, refuses one that is not `v` followed by VERSION. Refuses a contract that gives the
+API another version: the server, the application and the API share one. Prints the CHANGELOG section of
 that version, without its heading, and refuses a section that is missing, empty or still
 marked as unreleased.
 """
@@ -25,6 +26,13 @@ def version(root=ROOT):
     if not SEMVER.match(value):
         raise SystemExit(f"VERSION holds {value!r}, which is not MAJOR.MINOR.PATCH")
     return value
+
+
+def contract_version(root=ROOT):
+    """The version the API announces, or None when the contract gives none."""
+    text = (root / "contract" / "openapi.yaml").read_text(encoding="utf-8")
+    found = re.search(r"^ {2}version: (\S+)$", text, re.M)
+    return found and found.group(1)
 
 
 def section(changelog, wanted):
@@ -61,6 +69,8 @@ def main(argv, root=ROOT):
     current = version(root)
     if len(argv) == 2 and argv[1] != f"v{current}":
         raise SystemExit(f"tag {argv[1]} does not match VERSION {current}")
+    if contract_version(root) != current:
+        raise SystemExit(f"contract/openapi.yaml does not say version {current}")
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     return notes(changelog, current)
 

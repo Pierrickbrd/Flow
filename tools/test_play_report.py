@@ -1,5 +1,6 @@
 import contextlib
 import io
+import re
 import tempfile
 import unittest
 import wave
@@ -61,6 +62,15 @@ class Report(unittest.TestCase):
             for name in ("b.MKV", "a.mp4", "notes.txt"):
                 (Path(folder) / name).touch()
             self.assertEqual(["a.mp4", "b.MKV"], [p.name for p in play_report.files([folder])])
+
+    def test_the_three_lists_of_extensions_are_the_same(self):
+        # A file the server lists and the application passes over, or the reverse, says nothing.
+        root = Path(play_report.__file__).parent.parent
+        server = (root / "server/src/library.rs").read_text(encoding="utf-8")
+        server = server.split("const EXTENSIONS", 1)[1].split("];", 1)[0]
+        desktop = (root / "desktop/src/player.cpp").read_text(encoding="utf-8")
+        self.assertEqual(play_report.VIDEO, {f".{e}" for e in re.findall(r'"(\w+)"', server)})
+        self.assertEqual(play_report.VIDEO, set(re.findall(r'u"\*(\.\w+)"_s', desktop)))
 
     def test_a_bar_in_a_name_does_not_break_the_table(self):
         row = dict.fromkeys(["video", "audio", "subtitles", "decoder", "problem"], "")

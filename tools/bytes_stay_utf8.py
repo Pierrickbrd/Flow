@@ -28,8 +28,7 @@ SUFFIXES = {".h", ".cpp", ".qml"}
 # straight past QLatin1String("é") — which is the case that matters most.
 #
 # `_L1` too, and it has to be spelled out: there is no "Latin1" inside it, so the pattern
-# above sails straight past `u"é"_L1`. That door used to be closed by a deleted operator in
-# Ascii.h; the file is gone, and this line is what stands in its place.
+# above sails straight past `"é"_L1`.
 ANY = re.compile(r"\w*Latin1\w*|(?<![\w])_L1\b")
 
 

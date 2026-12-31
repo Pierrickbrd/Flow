@@ -84,7 +84,7 @@ class ListsWhatTheBinaryLinks(unittest.TestCase):
         self.assertIn("a compile-time macro, nothing of it is linked", index)
 
     def test_the_licence_of_the_code_a_crate_bundles_travels_too(self):
-        # `libwebp-sys` holds libwebp (BSD) in `vendor/COPYING`, and its own folder holds none.
+        # Such a crate holds the licence in `vendor/COPYING`, and none in its own folder.
         with tempfile.TemporaryDirectory() as folder:
             meta = graph(folder)
             meta["packages"][4] = package(folder + "/w", "d", files=("vendor/COPYING", "vendor/main.c"))

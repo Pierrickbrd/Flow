@@ -36,7 +36,7 @@ tests/opens.sh build/flow-desktop           # linking is not opening
 
 # the tools, from the repository root
 python3 -m unittest discover -s tools -p 'test_*.py'
-python3 tools/conformance.py http://127.0.0.1:8482   # every answer against the contract (needs pyyaml, jsonschema)
+python3 tools/conformance.py http://127.0.0.1:8482   # every answer against the contract (needs tools/requirements.txt)
 # give it the same FLOW_MEDIA as the server: it then refuses an empty list
 tools/play_report.py <folder of videos>              # what libmpv makes of each, without showing or playing
 ```
@@ -68,8 +68,8 @@ and every package is named after it.
 
 To release `X.Y.Z`:
 
-1. On `release/X.Y.Z`, write `X.Y.Z` in `VERSION` and in `server/Cargo.toml` (then
-   `cargo update -p flow-server`), and date the `## X.Y.Z` section of `CHANGELOG.md`. Merge
+1. On `release/X.Y.Z`, write `X.Y.Z` in `VERSION`, in `contract/openapi.yaml` and in
+   `server/Cargo.toml` (then `cargo update -p flow-server`), and date the `## X.Y.Z` section of `CHANGELOG.md`. Merge
    it into `main` through a pull request.
 2. `python3 tools/release_notes.py vX.Y.Z` must print that section.
 3. Tag the merge, `git tag -a vX.Y.Z -m "Flow X.Y.Z"`, and push the tag. The `release`
@@ -82,6 +82,6 @@ The `release` workflow can also be run by hand: it builds everything and publish
 
 ## Analysis
 
-SonarCloud analyses `main` and pull requests once the project exists there: the workflow
-skips it until the repository variable `SONAR_ENABLED` is `true` and the secret `SONAR_TOKEN`
-is set.
+SonarCloud analyses `main` and pull requests, with the coverage the tests wrote down. It takes
+the repository variable `SONAR_ENABLED` at `true` and the secret `SONAR_TOKEN`; Dependabot's
+pull requests have no access to the secret and are not analysed.

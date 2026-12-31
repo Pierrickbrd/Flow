@@ -9,8 +9,10 @@ import bytes_stay_utf8
 import nothing_talks_to_the_console as console
 
 
-def tree(files):
-    folder = pathlib.Path(tempfile.mkdtemp())
+def tree(test, files):
+    scratch = tempfile.TemporaryDirectory()
+    test.addCleanup(scratch.cleanup)
+    folder = pathlib.Path(scratch.name)
     for name, text in files.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(text, encoding="utf-8")
@@ -19,7 +21,7 @@ def tree(files):
 
 class TalksToTheConsole(unittest.TestCase):
     def blocks(self, files):
-        root = tree(files)
+        root = tree(self, files)
         return [console.Block(b.name, root / b.where.relative_to(console.ROOT), b.suffixes,
                               b.speaks, b.spared) for b in console.BLOCKS]
 
@@ -50,7 +52,7 @@ class TalksToTheConsole(unittest.TestCase):
 
 class RefusesLatin1(unittest.TestCase):
     def run_over(self, text):
-        root = tree({"desktop/src/a.cpp": text, "desktop/qml/a.qml": "Item {}"})
+        root = tree(self, {"desktop/src/a.cpp": text, "desktop/qml/a.qml": "Item {}"})
         places = [root / "desktop" / "src", root / "desktop" / "qml"]
         with mock.patch.object(bytes_stay_utf8, "LOOKED_AT", places), \
                 mock.patch.object(bytes_stay_utf8, "ROOT", root):

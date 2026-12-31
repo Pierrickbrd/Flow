@@ -16,8 +16,9 @@ use tokio::{
 
 pub struct Limits {
     /// For the headers of a request to arrive, those of a next one on a kept connection
-    /// included. hyper starts it once the last answer has left its buffer: a paused player
-    /// is not cut.
+    /// included. hyper starts it once the last answer has left its buffer.
+    // shortcut: what has left it may still sit in the system's own, a few megabytes at most: a
+    // player paused that close to the end is cut in the end. To lift if one is seen to be.
     pub header_timeout: Duration,
     /// At once. The others wait.
     pub connections: usize,
@@ -31,8 +32,27 @@ pub trait Accept {
 
 impl Accept for TcpListener {
     async fn accept(&self) -> io::Result<TcpStream> {
-        TcpListener::accept(self).await.map(|(stream, _)| stream)
+        let (stream, _) = TcpListener::accept(self).await?;
+        // Otherwise a small answer waits 40 ms, its body for the caller to acknowledge its
+        // headers: at each jump in a film. Refused, it is only slower.
+        let _ = stream.set_nodelay(true);
+        Ok(stream)
     }
+}
+
+/// Whether an accept failed for that caller alone, gone or out of reach (Linux reports there
+/// what the network said of it): the next one may be there already. Not every such error is
+/// here: one left out only costs a pause.
+fn is_the_callers(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkDown
+            | io::ErrorKind::NetworkUnreachable
+    )
 }
 
 /// Answers on the connections `listener` accepts until `stop`, then lets those under way end.
@@ -54,8 +74,7 @@ pub async fn serve(
             let place = places.clone().acquire_owned().await.expect("never closed");
             let stream = match listener.accept().await {
                 Ok(stream) => stream,
-                // That caller left; the next one may be there already.
-                Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => continue,
+                Err(error) if is_the_callers(error.kind()) => continue,
                 // Out of file descriptors, most likely: connections have to end first.
                 Err(error) => {
                     log(&format!("cannot accept a connection: {error}"));
