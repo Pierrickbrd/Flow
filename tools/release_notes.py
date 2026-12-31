@@ -31,7 +31,7 @@ def version(root=ROOT):
 def contract_version(root=ROOT):
     """The version the API announces, or None when the contract gives none."""
     text = (root / "contract" / "openapi.yaml").read_text(encoding="utf-8")
-    found = re.search(r"^  version: (\S+)$", text, re.M)
+    found = re.search(r"^ {2}version: (\S+)$", text, re.M)
     return found and found.group(1)
 
 

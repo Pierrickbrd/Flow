@@ -36,9 +36,10 @@ def checks(contract):
 def server(url):
     """The address `url` gives, made again from a host known here and a number."""
     for host in ("127.0.0.1", "localhost", "[::1]"):
-        port = re.fullmatch(rf"http://{re.escape(host)}:([0-9]{{1,5}})/?", url)
+        start = f"http://{host}:"  # NOSONAR: the server has no TLS, and this asks this very machine
+        port = re.fullmatch(re.escape(start) + "([0-9]{1,5})/?", url)
         if port:
-            return f"http://{host}:{int(port[1])}"
+            return f"{start}{int(port[1])}"
     raise SystemExit(f"{url!r} is not http://127.0.0.1:<port>: only this machine is asked")
 
 
