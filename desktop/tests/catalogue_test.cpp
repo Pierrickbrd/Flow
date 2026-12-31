@@ -1,4 +1,5 @@
 #include "catalogue.h"
+#include "fileserver.h"
 
 #include <QNetworkProxy>
 #include <QPointer>
@@ -17,16 +18,9 @@ using namespace std::chrono_literals;
 
 namespace {
 
-QByteArray answer(const QByteArray &body, const QByteArray &status = "200 OK",
-                  const QByteArray &headers = {})
-{
-    return "HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Length: "
-        + QByteArray::number(body.size()) + "\r\n" + headers + "\r\n" + body;
-}
-
 QByteArray listing(const QByteArray &name)
 {
-    return answer(R"({"videos":[{"id":"0123456789abcdef","name":")" + name
+    return httpResponse(R"({"videos":[{"id":"0123456789abcdef","name":")" + name
                   + R"(","folder":"Films","size":1}],"skipped":[]})");
 }
 
@@ -80,7 +74,7 @@ private slots:
 
     void the_videos_the_server_lists_are_given()
     {
-        FakeServer server(answer(
+        FakeServer server(httpResponse(
             R"({"videos":[{"id":"0123456789abcdef","name":"Amélie","folder":"","size":1},)"
             R"({"id":"fedcba9876543210","name":"千と千尋","folder":"Animés","size":2}],)"
             R"("skipped":["Perdu"]})"));
@@ -109,7 +103,7 @@ private slots:
 
     void a_field_it_does_not_know_is_passed_over()
     {
-        FakeServer server(answer(
+        FakeServer server(httpResponse(
             R"({"videos":[{"id":"0123456789abcdef","name":"a","folder":"","size":1,"new":[]}],)"
             R"("new":true})"));
         qputenv("FLOW_SERVER", server.address());
@@ -122,10 +116,10 @@ private slots:
 
     void an_answer_that_is_not_json_is_said()
     {
-        const QString unreadable = u"The server's answer cannot be read."_s;
-        QCOMPARE(errorFor(answer("<html>")), unreadable);
-        QCOMPARE(errorFor(answer("[]")), unreadable);
-        QCOMPARE(errorFor(answer(R"({"videos":{}})")), unreadable);
+        const QString unreadable = u"La réponse du serveur est illisible."_s;
+        QCOMPARE(errorFor(httpResponse("<html>")), unreadable);
+        QCOMPARE(errorFor(httpResponse("[]")), unreadable);
+        QCOMPARE(errorFor(httpResponse(R"({"videos":{}})")), unreadable);
     }
 
     void a_server_that_is_not_there_is_said()
@@ -137,7 +131,7 @@ private slots:
         Catalogue catalogue;
         catalogue.reload();
         QTRY_VERIFY(!catalogue.loading());
-        QVERIFY2(catalogue.error().startsWith(u"The server cannot be reached"_s),
+        QVERIFY2(catalogue.error().startsWith(u"Le serveur est injoignable"_s),
                  qPrintable(catalogue.error()));
     }
 
@@ -151,7 +145,7 @@ private slots:
         server.sockets[0]->write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{");
         server.sockets[0]->disconnectFromHost();
         QTRY_VERIFY(!catalogue.loading());
-        QVERIFY2(catalogue.error().startsWith(u"The server cannot be reached"_s),
+        QVERIFY2(catalogue.error().startsWith(u"Le serveur est injoignable"_s),
                  qPrintable(catalogue.error()));
     }
 
@@ -162,7 +156,7 @@ private slots:
         Catalogue catalogue(nullptr, 100ms);
         catalogue.reload();
         QTRY_VERIFY(!catalogue.loading());
-        QCOMPARE(catalogue.error(), u"The server did not answer in time."_s);
+        QCOMPARE(catalogue.error(), u"Le serveur n’a pas répondu à temps."_s);
     }
 
     void a_server_that_trickles_is_given_up()
@@ -180,34 +174,35 @@ private slots:
         });
         trickle.start(20);
         QTRY_VERIFY_WITH_TIMEOUT(!catalogue.loading(), 10000);
-        QCOMPARE(catalogue.error(), u"The server did not answer in time."_s);
+        QCOMPARE(catalogue.error(), u"Le serveur n’a pas répondu à temps."_s);
     }
 
     void a_503_says_what_the_server_said()
     {
-        for (const char *status : {"503 Service Unavailable", "500 Internal Server Error"}) {
-            QCOMPARE(errorFor(answer(R"({"error":"the media folder cannot be read"})", status)),
-                     u"the media folder cannot be read"_s);
-        }
-        QCOMPARE(errorFor(answer("oops", "502 Bad Gateway")), u"The server answered 502."_s);
-        QCOMPARE(errorFor(answer(R"({"error":")" + QByteArray(1000, 'a') + R"("})",
-                                 "503 Service Unavailable")),
+        const QByteArray why = R"({"error":"the media folder cannot be read"})";
+        QCOMPARE(errorFor(httpResponse(why, "503 Service Unavailable")),
+                 u"Le serveur ne peut pas lire ses vidéos : the media folder cannot be read"_s);
+        QCOMPARE(errorFor(httpResponse(why, "500 Internal Server Error")),
+                 u"the media folder cannot be read"_s);
+        QCOMPARE(errorFor(httpResponse("oops", "502 Bad Gateway")), u"Le serveur a répondu 502."_s);
+        QCOMPARE(errorFor(httpResponse(R"({"error":")" + QByteArray(1000, 'a') + R"("})",
+                                 "500 Internal Server Error")),
                  QString(300, u'a'));
         // The cut does not leave half of a character: the 300th unit opens a pair.
         const QByteArray astride = "{\"error\":\"" + QByteArray(299, 'a') + "😀b\"}";
-        QCOMPARE(errorFor(answer(astride, "503 Service Unavailable")), QString(299, u'a'));
+        QCOMPARE(errorFor(httpResponse(astride, "500 Internal Server Error")), QString(299, u'a'));
     }
 
     void a_403_says_which_names_the_server_answers_to()
     {
-        QCOMPARE(errorFor(answer(R"({"error":"this request is refused"})", "403 Forbidden")),
-                 u"The server refused the request: it answers to localhost or an IP address, "
-                 u"not to another name."_s);
+        QCOMPARE(errorFor(httpResponse(R"({"error":"this request is refused"})", "403 Forbidden")),
+                 u"Le serveur a refusé la demande : il répond à localhost ou à une adresse IP, "
+                 u"pas à un autre nom."_s);
     }
 
     void the_next_answer_clears_the_error()
     {
-        FakeServer server(answer("", "500 Internal Server Error"));
+        FakeServer server(httpResponse("", "500 Internal Server Error"));
         qputenv("FLOW_SERVER", server.address());
         Catalogue catalogue;
         catalogue.reload();
@@ -257,9 +252,9 @@ private slots:
     void a_redirect_is_not_followed()
     {
         FakeServer elsewhere(listing("stranger"));
-        QCOMPARE(errorFor(answer("", "302 Found",
+        QCOMPARE(errorFor(httpResponse("", "302 Found",
                                  "Location: " + elsewhere.address() + "/videos\r\n")),
-                 u"The server answered 302."_s);
+                 u"Le serveur a répondu 302."_s);
         QCOMPARE(elsewhere.requests.size(), 0);
     }
 
@@ -285,7 +280,7 @@ private slots:
             Catalogue catalogue;
             QVERIFY2(catalogue.server().isEmpty(), address);
             QCOMPARE(catalogue.error(),
-                     u"FLOW_SERVER must be http:// or https://, a host and at most a port."_s);
+                     u"FLOW_SERVER doit être http:// ou https://, un hôte et au plus un port."_s);
             catalogue.reload();
             QVERIFY(!catalogue.loading());
             QVERIFY(!catalogue.error().isEmpty());
@@ -301,7 +296,7 @@ private slots:
         for (const QString &id : wrong)
             QCOMPARE(Catalogue().fileUrl(id), QUrl());
 
-        FakeServer server(answer(R"({"videos":[{"id":"av://x","name":"a","folder":""},)"
+        FakeServer server(httpResponse(R"({"videos":[{"id":"av://x","name":"a","folder":""},)"
                                  R"({"name":"b"},1,)"
                                  R"({"id":"0123456789abcdef","name":"c","folder":""}]})"));
         qputenv("FLOW_SERVER", server.address());
@@ -314,7 +309,7 @@ private slots:
 
     void what_is_not_a_name_is_left_out()
     {
-        FakeServer server(answer(R"({"videos":[{"id":"0123456789abcdef"},)"
+        FakeServer server(httpResponse(R"({"videos":[{"id":"0123456789abcdef"},)"
                                  R"({"id":"0123456789abcdef","name":1},)"
                                  R"({"id":"0123456789abcdef","name":"c"}],)"
                                  R"("skipped":[1,null,"a",{}]})"));
@@ -376,13 +371,13 @@ private slots:
         // The limit, and what the system's own buffers hold.
         QVERIFY2(sent < 64, qPrintable(QString::number(sent)));
         QTRY_VERIFY(!catalogue.loading());
-        QCOMPARE(catalogue.error(), u"The server's answer is too big."_s);
+        QCOMPARE(catalogue.error(), u"La réponse du serveur est trop grosse."_s);
     }
 
     void an_answer_too_big_is_refused()
     {
         const QByteArray body = R"({"videos":[]})" + QByteArray(8 * 1024 * 1024, ' ');
-        QCOMPARE(errorFor(answer(body)), u"The server's answer is too big."_s);
+        QCOMPARE(errorFor(httpResponse(body)), u"La réponse du serveur est trop grosse."_s);
     }
 };
 

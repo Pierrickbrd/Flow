@@ -42,12 +42,12 @@ Catalogue::Catalogue(QObject *parent, std::chrono::milliseconds timeout)
     m_deadline.setInterval(timeout);
     connect(&m_deadline, &QTimer::timeout, this, [this] {
         drop();
-        finish({}, {}, tr("The server did not answer in time."));
+        finish({}, {}, tr("Le serveur n’a pas répondu à temps."));
     });
     const QString address = qEnvironmentVariable("FLOW_SERVER");
     m_server = serverFrom(address.isEmpty() ? u"http://127.0.0.1:8482"_s : address);
     if (m_server.isEmpty())
-        m_error = tr("FLOW_SERVER must be http:// or https://, a host and at most a port.");
+        m_error = tr("FLOW_SERVER doit être http:// ou https://, un hôte et au plus un port.");
     // The server is on this network: a proxy would only see what is asked of it.
     m_network.setProxy(QNetworkProxy::NoProxy);
 }
@@ -73,7 +73,7 @@ void Catalogue::reload()
     connect(m_reply, &QNetworkReply::readyRead, this, [this] {
         if (m_reply->bytesAvailable() > maxAnswer) {
             drop();
-            finish({}, {}, tr("The server's answer is too big."));
+            finish({}, {}, tr("La réponse du serveur est trop grosse."));
         }
     });
     connect(m_reply, &QNetworkReply::finished, this, &Catalogue::read);
@@ -103,21 +103,25 @@ void Catalogue::read()
 
     if (status == 403)
         return finish({}, {},
-                      tr("The server refused the request: it answers to localhost or an IP "
-                         "address, not to another name."));
+                      tr("Le serveur a refusé la demande : il répond à localhost ou à une adresse "
+                         "IP, pas à un autre nom."));
     const QJsonObject answer = QJsonDocument::fromJson(body).object();
     if (status != 0 && status != 200) {
         // Cut: it goes on the screen.
         QString said = answer.value(u"error"_s).toString().left(300);
         if (!said.isEmpty() && said.back().isHighSurrogate())
             said.chop(1);
-        return finish({}, {}, said.isEmpty() ? tr("The server answered %1.").arg(status) : said);
+        if (said.isEmpty())
+            said = tr("Le serveur a répondu %1.").arg(status);
+        else if (status == 503)
+            said = tr("Le serveur ne peut pas lire ses vidéos : %1").arg(said);
+        return finish({}, {}, said);
     }
     if (failure != QNetworkReply::NoError)
-        return finish({}, {}, tr("The server cannot be reached: %1").arg(cause));
+        return finish({}, {}, tr("Le serveur est injoignable : %1").arg(cause));
     const QJsonValue listed = answer.value(u"videos"_s);
     if (!listed.isArray())
-        return finish({}, {}, tr("The server's answer cannot be read."));
+        return finish({}, {}, tr("La réponse du serveur est illisible."));
 
     QVariantList videos;
     const QJsonArray entries = listed.toArray();

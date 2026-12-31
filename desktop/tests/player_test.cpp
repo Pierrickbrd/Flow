@@ -1,3 +1,4 @@
+#include "fileserver.h"
 #include "player.h"
 
 #include <mpv/client.h>
@@ -8,8 +9,6 @@
 #include <QFile>
 #include <QScopeGuard>
 #include <QSignalSpy>
-#include <QTcpServer>
-#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
@@ -20,61 +19,6 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-
-// For what a loaded machine may take its time over; nothing waits that long when all is well.
-constexpr int patience = 60000;
-
-// Serves one file by ranges, as the Flow server does, and keeps the first line of each request.
-class FileServer : public QTcpServer
-{
-public:
-    explicit FileServer(const QByteArray &file) : cut(file.size()), m_file(file)
-    {
-        listen(QHostAddress::LocalHost);
-        connect(this, &QTcpServer::newConnection, this, [this] {
-            QTcpSocket *socket = nextPendingConnection();
-            connect(socket, &QTcpSocket::readyRead, this, [this, socket] { answer(socket); });
-        });
-    }
-
-    QUrl url(const QString &path = u"/film"_s) const
-    {
-        return u"http://127.0.0.1:%1%2"_s.arg(serverPort()).arg(path);
-    }
-
-    // Nothing from there on is ever sent: the connection drops instead.
-    qsizetype cut;
-    // Sent in place of the file when it is not empty.
-    QByteArray refusal;
-    QList<QByteArray> requests;
-
-private:
-    void answer(QTcpSocket *socket)
-    {
-        QByteArray request = socket->property("request").toByteArray() + socket->readAll();
-        socket->setProperty("request", request);
-        if (!request.endsWith("\r\n\r\n"))
-            return;
-        requests.append(request.left(request.indexOf('\r')));
-        const QByteArray range = "\r\nRange: bytes=";
-        const qsizetype at = request.indexOf(range) + range.size();
-        const qsizetype from =
-            request.contains(range) ? request.mid(at, request.indexOf('-', at) - at).toLongLong() : 0;
-        if (!refusal.isEmpty()) {
-            socket->write(refusal);
-        } else if (from < cut) {
-            socket->write("HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\n"
-                          "Connection: close\r\nContent-Length: "
-                          + QByteArray::number(m_file.size() - from) + "\r\nContent-Range: bytes "
-                          + QByteArray::number(from) + '-' + QByteArray::number(m_file.size() - 1)
-                          + '/' + QByteArray::number(m_file.size()) + "\r\n\r\n");
-            socket->write(m_file.mid(from, cut - from));
-        }
-        socket->disconnectFromHost();
-    }
-
-    QByteArray m_file;
-};
 
 // Sees what mpv says without the player being told: its events wait, unread, as they do when the
 // interface is busy.
@@ -167,7 +111,7 @@ private slots:
     void a_server_cut_in_the_middle_is_said()
     {
         FileServer server(silence());
-        server.cut = server.cut / 10;
+        server.cut = silence().size() / 10;
         Player player;
         mute(player);
         // FFmpeg would try again for eleven seconds.
@@ -175,7 +119,7 @@ private slots:
                               nullptr};
         QCOMPARE(mpv_command(player.handle().get(), once), 0);
         player.stream(server.url(), u"Amélie"_s);
-        QTRY_COMPARE_WITH_TIMEOUT(player.error(), u"Amélie: the connection to the server was lost"_s,
+        QTRY_COMPARE_WITH_TIMEOUT(player.error(), u"Amélie : la connexion au serveur est perdue"_s,
                                   patience);
         QVERIFY(player.position() > 1);
         QVERIFY(player.position() < 5);
@@ -254,6 +198,28 @@ private slots:
         QVERIFY(player.position() < 29);
     }
 
+    void a_served_video_replayed_goes_on_from_where_it_stood()
+    {
+        FileServer server(silence());
+        Player player;
+        mute(player);
+        player.stream(server.url(), u"Amélie"_s, 20);
+        QTRY_VERIFY_WITH_TIMEOUT(player.settled(), patience);
+        player.seek(25);
+        QTRY_VERIFY_WITH_TIMEOUT(player.position() >= 25, patience);
+        player.togglePause();
+        QTRY_VERIFY_WITH_TIMEOUT(player.paused(), patience);
+        player.replay();
+        // Again before it plays: the position, unknown by then, is not lost.
+        QVERIFY(!player.settled());
+        player.replay();
+        QTRY_VERIFY_WITH_TIMEOUT(player.settled(), patience);
+        // A packet of this file early at most.
+        QVERIFY(player.position() >= 24);
+        QVERIFY(player.paused());
+        QCOMPARE(player.files(), QStringList{u"Amélie"_s});
+    }
+
     void a_local_file_after_that_starts_at_the_beginning()
     {
         FileServer server(silence());
@@ -270,11 +236,14 @@ private slots:
     void a_server_that_refuses_is_said_with_the_title()
     {
         FileServer server({});
-        server.refusal = "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+        server.refusal = httpResponse({}, "404 Not Found");
         Player player;
         mute(player);
         player.stream(server.url(), u"Amélie"_s);
-        QTRY_VERIFY_WITH_TIMEOUT(player.error().startsWith(u"Amélie: "_s), patience);
+        QTRY_COMPARE_WITH_TIMEOUT(player.error(),
+                                  u"Amélie : le serveur ne l’envoie pas : il est arrêté, ou le "
+                                  u"fichier n’est plus là"_s,
+                                  patience);
         QVERIFY(!player.settled());
     }
 
@@ -286,7 +255,7 @@ private slots:
         for (const QUrl &url : {QUrl::fromLocalFile(file), QUrl(file), QUrl(u"http:///film"_s),
                                 QUrl(u"av://lavfi:testsrc"_s), QUrl()}) {
             player.stream(url, u"Amélie"_s);
-            QCOMPARE(player.error(), u"Amélie: not the address of a video"_s);
+            QCOMPARE(player.error(), u"Amélie : ce n’est pas l’adresse d’une vidéo"_s);
             QCOMPARE(player.files(), QStringList());
         }
     }
@@ -431,7 +400,7 @@ private slots:
         if (!active)
             QSKIP("this mpv cannot say, nor deinterlace on its own");
         mpv_free(active);
-        QTRY_VERIFY(player.info().contains(u"Deinterlaced: yes"_s));
+        QTRY_VERIFY(player.info().contains(u"Désentrelacé : yes"_s));
     }
 
     void a_folder_gives_its_videos_and_one_steps_through_them()
@@ -449,7 +418,7 @@ private slots:
         QTRY_COMPARE(player.current(), 0);
         player.step(1);
         QTRY_COMPARE(player.current(), 1);
-        QTRY_VERIFY(player.info().contains(u"Audio: pcm"_s));
+        QTRY_VERIFY(player.info().contains(u"Audio : pcm"_s));
         player.step(1);
         player.step(-1);
         QTRY_COMPARE(player.current(), 0);
@@ -473,7 +442,7 @@ private slots:
         player.open({good, bad, good});
         QTRY_VERIFY(player.duration() > 29);
         player.step(1);
-        QTRY_VERIFY(player.error().startsWith(u"bad.mkv: "_s));
+        QTRY_VERIFY(player.error().startsWith(u"bad.mkv : "_s));
         QCOMPARE(player.current(), 1);
         QCOMPARE(player.duration(), 0.0);
     }
@@ -507,12 +476,12 @@ private slots:
         Player player;
         mute(player);
         player.open({film});
-        QTRY_VERIFY(player.info().contains(u"track 1"_s));
-        QTRY_VERIFY(player.info().contains(u"Subtitles: track 1"_s));
+        QTRY_VERIFY(player.info().contains(u"piste 1"_s));
+        QTRY_VERIFY(player.info().contains(u"Sous-titres : piste 1"_s));
         player.nextAudio();
-        QTRY_VERIFY(player.info().contains(u"track no"_s));
+        QTRY_VERIFY(player.info().contains(u"piste no"_s));
         player.nextSubtitles();
-        QTRY_VERIFY(player.info().contains(u"Subtitles: track no"_s));
+        QTRY_VERIFY(player.info().contains(u"Sous-titres : piste no"_s));
     }
 
     void a_film_beside_a_pair_of_vobsub_files_has_their_subtitles()
@@ -528,7 +497,7 @@ private slots:
         Player player;
         mute(player);
         player.open({film});
-        QTRY_VERIFY_WITH_TIMEOUT(player.info().contains(u"Subtitles: track 1"_s), patience);
+        QTRY_VERIFY_WITH_TIMEOUT(player.info().contains(u"Sous-titres : piste 1"_s), patience);
     }
 
     void outside_the_list_nothing_moves()

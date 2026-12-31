@@ -32,6 +32,7 @@ sudo apt-get install $(grep -Ev '^(#|$)' packaging/ubuntu/client-build.txt)
 cd desktop
 cmake -S . -B build -G Ninja && cmake --build build
 ctest --test-dir build --output-on-failure
+cmake --build build --target all_qmllint    # it succeeds even with warnings: read them
 tests/opens.sh build/flow-desktop           # linking is not opening
 
 # the tools, from the repository root

@@ -243,6 +243,14 @@ jobs:
             -DCMAKE_CXX_FLAGS="--coverage -O0" -DCMAKE_EXE_LINKER_FLAGS="--coverage"
           cmake --build desktop/coverage
           xvfb-run -a ctest --test-dir desktop/coverage --output-on-failure
+      # Its target succeeds whatever it finds: what it says is read instead. The types it reads
+      # come with QtQml's own package, which nothing above asks for.
+      - name: qmllint says nothing
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends qml6-module-qtqml
+          cmake --build desktop/coverage --target all_qmllint 2>&1 | tee qmllint.txt
+          ! grep -E "Warning:|Error:" qmllint.txt
       - name: coverage, C++, written down
         working-directory: desktop/coverage
         run: |

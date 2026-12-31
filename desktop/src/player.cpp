@@ -45,7 +45,7 @@ Player::Player(QObject *parent) : QObject(parent)
     mpv_handle *mpv = mpv_create();
     // GCOVR_EXCL_START: only without memory, the locale having just been set
     if (!mpv) {
-        setError(u"mpv cannot start"_s);
+        setError(u"mpv ne peut pas démarrer"_s);
         return;
     }
     // GCOVR_EXCL_STOP
@@ -135,7 +135,7 @@ void Player::open(const QStringList &paths)
         m_files.append(QFileInfo(path).fileName());
     emit filesChanged();
     if (m_paths.isEmpty())
-        setError(tr("No video there"));
+        setError(tr("Aucune vidéo à cet endroit"));
     else
         play(0);
 }
@@ -145,7 +145,7 @@ void Player::stream(const QUrl &url, const QString &title, double startAt)
     stop();
     // mpv opens much more than http: files, devices, pictures it makes up.
     if ((url.scheme() != u"http"_s && url.scheme() != u"https"_s) || url.host().isEmpty()) {
-        setError(tr("%1: not the address of a video").arg(title));
+        setError(tr("%1 : ce n’est pas l’adresse d’une vidéo").arg(title));
         return;
     }
     m_paths.append(url.toString(QUrl::FullyEncoded));
@@ -184,6 +184,15 @@ void Player::play(int index)
     command({u"set"_s, u"pause"_s, u"no"_s});
 }
 
+void Player::replay()
+{
+    // After an error the pause is mpv's, at the end of what had arrived: nobody asked for it.
+    const bool paused = m_paused && m_error.isEmpty();
+    play(m_current);
+    if (paused)
+        togglePause();
+}
+
 void Player::step(int by)
 {
     play(m_current + by);
@@ -206,17 +215,17 @@ QString Player::info() const
         return text.isEmpty() ? u"-"_s : text;
     };
     return QStringList{
-        tr("Video: %1 %2x%3, %4 / %5")
+        tr("Vidéo : %1 %2x%3, %4 / %5")
             .arg(get("video-format"), get("width"), get("height"),
                  get("video-params/primaries"), get("video-params/gamma")),
-        tr("Decoder: %1").arg(get("hwdec-current")),
-        tr("Deinterlaced: %1").arg(get("deinterlace-active")),
-        tr("Audio: %1, %2 channels, track %3")
+        tr("Décodeur : %1").arg(get("hwdec-current")),
+        tr("Désentrelacé : %1").arg(get("deinterlace-active")),
+        tr("Audio : %1, %2 canaux, piste %3")
             .arg(get("audio-codec-name"), get("audio-params/channel-count"),
                  get("aid")),
-        tr("Subtitles: track %1").arg(get("sid")),
-        tr("Dropped frames: %1").arg(get("frame-drop-count")),
-        tr("Player: %1").arg(get("mpv-version")),
+        tr("Sous-titres : piste %1").arg(get("sid")),
+        tr("Images perdues : %1").arg(get("frame-drop-count")),
+        tr("Lecteur : %1").arg(get("mpv-version")),
     }
         .join(u'\n');
 }
@@ -261,6 +270,7 @@ void Player::forget()
     mpv_unobserve_property(m_mpv.get(), m_request);
     ++m_request;
     setStage(Stage::None);
+    setWaiting(false, false);
     setTimes(0, 0);
 }
 
@@ -271,6 +281,8 @@ void Player::observeTimes()
     mpv_observe_property(m_mpv.get(), m_request, "duration", MPV_FORMAT_DOUBLE);
     mpv_observe_property(m_mpv.get(), m_request, "time-pos", MPV_FORMAT_DOUBLE);
     mpv_observe_property(m_mpv.get(), m_request, "eof-reached", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_mpv.get(), m_request, "paused-for-cache", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_mpv.get(), m_request, "seeking", MPV_FORMAT_FLAG);
 }
 
 void Player::setStage(Stage stage)
@@ -279,6 +291,15 @@ void Player::setStage(Stage stage)
     m_stage = stage;
     if (settled() != before)
         emit settledChanged();
+}
+
+void Player::setWaiting(bool stalled, bool seeking)
+{
+    const bool before = waiting();
+    m_stalled = stalled;
+    m_seeking = seeking;
+    if (waiting() != before)
+        emit waitingChanged();
 }
 
 void Player::setTimes(double position, double duration)
@@ -323,9 +344,13 @@ void Player::readFileEvent(const mpv_event &event)
     } else if (event.event_id == MPV_EVENT_END_FILE && m_stage >= Started) {
         const auto *end = static_cast<mpv_event_end_file *>(event.data);
         forget();
-        if (end->reason == MPV_END_FILE_REASON_ERROR)
-            setError(u"%1: %2"_s.arg(m_files.value(m_current),
-                                     QString::fromUtf8(mpv_error_string(end->error))));
+        if (end->reason != MPV_END_FILE_REASON_ERROR)
+            return;
+        // mpv's "loading failed" says nothing to anyone.
+        const QString why = m_served && end->error == MPV_ERROR_LOADING_FAILED
+            ? tr("le serveur ne l’envoie pas : il est arrêté, ou le fichier n’est plus là")
+            : tr("lecture impossible (%1)").arg(QString::fromUtf8(mpv_error_string(end->error)));
+        setError(u"%1 : %2"_s.arg(m_files.value(m_current), why));
     }
 }
 
@@ -352,15 +377,22 @@ void Player::readProperty(const mpv_event &event)
         emit durationChanged();
     } else if (qstrcmp(property->name, "time-pos") == 0) {
         m_position = number();
+        // For replay(): a video without sound ends with its renderer, and its position with it.
+        if (m_served && property->data)
+            m_startAt = m_position;
         // Said once the position is there to read.
         setStage(Stage::Settled);
         emit positionChanged();
+    } else if (qstrcmp(property->name, "paused-for-cache") == 0) {
+        setWaiting(set, m_seeking);
+    } else if (qstrcmp(property->name, "seeking") == 0) {
+        setWaiting(m_stalled, set);
     } else if (!set) {
         // Playing again, from what had arrived before the cut.
         setError({});
     } else if (m_served && m_position < m_duration - cutMargin) {
         // mpv takes a connection that drops for the end of the file.
-        setError(tr("%1: the connection to the server was lost").arg(m_files.value(m_current)));
+        setError(tr("%1 : la connexion au serveur est perdue").arg(m_files.value(m_current)));
     } else {
         // The end of a file leads to the next; the last one stays on its last picture.
         step(1);
