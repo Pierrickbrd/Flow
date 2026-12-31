@@ -24,17 +24,26 @@ class Conformance(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "usage"):
             conformance.main(["x"])
 
+    def test_only_a_server_on_this_machine_is_asked(self):
+        for url in ("http://127.0.0.1:8482", "http://localhost:1/", "http://[::1]:65535"):
+            self.assertEqual(conformance.server(url), url.rstrip("/"))
+        for url in ("http://example.org:8482", "https://127.0.0.1:8482", "file:///etc/passwd",
+                    "http://127.0.0.1:8482@example.org", "http://127.0.0.1", "8482",
+                    "http://127.0.0.1:8482/?x=", "http://127x0.0.1:8482"):
+            with self.assertRaisesRegex(SystemExit, "this machine"):
+                conformance.server(url)
+
     def driven(self, videos, environment):
         answers = {"/health": {"status": "ok", "version": "0.1.0"},
                    "/videos": {"videos": videos, "skipped": []}}
 
         def answer(url, **_):
-            return io.BytesIO(json.dumps(answers[url.removeprefix("http://server")]).encode())
+            return io.BytesIO(json.dumps(answers[url.removeprefix("http://127.0.0.1:8482")]).encode())
 
         with mock.patch("urllib.request.urlopen", answer), \
                 mock.patch.dict(os.environ, environment, clear=True), \
                 contextlib.redirect_stdout(io.StringIO()) as printed:
-            conformance.main(["conformance", "http://server/"])
+            conformance.main(["conformance", "http://127.0.0.1:8482/"])
         return printed.getvalue()
 
     def test_a_server_without_media_may_list_nothing(self):
