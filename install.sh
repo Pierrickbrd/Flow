@@ -70,9 +70,10 @@ need_value() {
 # The service runs as its own account, which cannot open a port below 1024. The port, then
 # where it comes from, to start the message with.
 check_port() {
+    local value=$1 from=$2
     # Quoted: a value kept in a file may hold anything, and would reach the terminal.
-    [[ $1 =~ ^[1-9][0-9]{3,4}$ ]] && (( $1 >= 1024 && $1 <= 65535 )) \
-        || fail "$2 : port non valide, il faut 1024 à 65535 : ${1@Q}"
+    [[ $value =~ ^[1-9][0-9]{3,4}$ ]] && (( value >= 1024 && value <= 65535 )) \
+        || fail "$from : port non valide, il faut 1024 à 65535 : ${value@Q}"
 }
 
 parse_arguments() {
