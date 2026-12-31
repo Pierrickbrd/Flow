@@ -1,6 +1,10 @@
 //! What the server is told through its environment.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::{
+    ffi::OsString,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+};
 
 pub const DEFAULT_PORT: u16 = 8482;
 
@@ -24,4 +28,20 @@ pub fn address(lookup: impl Fn(&str) -> Option<String>) -> Result<SocketAddr, St
         None => DEFAULT_PORT,
     };
     Ok(SocketAddr::new(host, port))
+}
+
+/// The folder of videos, `FLOW_MEDIA`. Absolute, so that it does not depend on where the
+/// server was started from.
+pub fn media(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Option<PathBuf>, String> {
+    let Some(path) = lookup("FLOW_MEDIA").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if path.is_absolute() {
+        Ok(Some(path))
+    } else {
+        Err(format!(
+            "FLOW_MEDIA is not an absolute path: {}",
+            path.display()
+        ))
+    }
 }

@@ -1,7 +1,20 @@
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::Arc, thread, time::Duration};
 
-use flow_server::{VERSION, api, config};
+use flow_server::{
+    VERSION, api, config,
+    library::Library,
+    serve::{self, Limits},
+};
 use tokio::signal::unix::{SignalKind, signal};
+
+/// How long the answers under way are given once the server is asked to stop.
+const GRACE: Duration = Duration::from_secs(3);
+
+const LIMITS: Limits = Limits {
+    header_timeout: Duration::from_secs(10),
+    connections: 256,
+    accept_pause: Duration::from_secs(1),
+};
 
 const USAGE: &str = "usage: flow-server serve | --version";
 
@@ -27,20 +40,37 @@ async fn main() -> ExitCode {
     }
 }
 
+fn log(line: &str) {
+    eprintln!("flow-server: {line}");
+}
+
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
-    let address = config::address(|name| std::env::var(name).ok())?;
+    // Lossy rather than `var`, which would take a value that is not UTF-8 for no value at all:
+    // here it is refused. A folder's name, though, is taken as bytes.
+    let told =
+        |name: &str| std::env::var_os(name).map(|value| value.to_string_lossy().into_owned());
+    let address = config::address(told)?;
+    let app = api::App {
+        library: Arc::new(Library::new(config::media(|name| std::env::var_os(name))?)),
+        log,
+    };
     // Listened for before the socket is open, so that a stop can never arrive unheard.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("flow-server {VERSION} listens on http://{address}");
-    axum::serve(listener, api::router())
-        .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = terminate.recv() => {}
-                _ = interrupt.recv() => {}
-            }
-        })
-        .await?;
+    let stop = async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        // A player keeps its connection for the whole film. A thread of its own rather
+        // than a timeout on the server: it also outlasts a read stuck on a dead disk.
+        thread::spawn(|| {
+            thread::sleep(GRACE);
+            std::process::exit(0);
+        });
+    };
+    serve::serve(listener, api::router(app), LIMITS, log, stop).await;
     Ok(())
 }

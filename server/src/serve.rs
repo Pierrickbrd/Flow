@@ -1,0 +1,83 @@
+//! The connections: who is accepted, and how long one may say nothing.
+
+use std::{future::Future, io, sync::Arc, time::Duration};
+
+use axum::Router;
+use hyper::server::conn::http1;
+use hyper_util::{
+    rt::{TokioIo, TokioTimer},
+    server::graceful::GracefulShutdown,
+    service::TowerToHyperService,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::Semaphore,
+};
+
+pub struct Limits {
+    /// For the headers of a request to arrive, those of a next one on a kept connection
+    /// included. hyper starts it once the last answer has left its buffer: a paused player
+    /// is not cut.
+    pub header_timeout: Duration,
+    /// At once. The others wait.
+    pub connections: usize,
+    /// After a failed accept.
+    pub accept_pause: Duration,
+}
+
+pub trait Accept {
+    fn accept(&self) -> impl Future<Output = io::Result<TcpStream>> + Send;
+}
+
+impl Accept for TcpListener {
+    async fn accept(&self) -> io::Result<TcpStream> {
+        TcpListener::accept(self).await.map(|(stream, _)| stream)
+    }
+}
+
+/// Answers on the connections `listener` accepts until `stop`, then lets those under way end.
+pub async fn serve(
+    listener: impl Accept,
+    router: Router,
+    limits: Limits,
+    log: fn(&str),
+    stop: impl Future<Output = ()>,
+) {
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new())
+        .header_read_timeout(limits.header_timeout);
+    let places = Arc::new(Semaphore::new(limits.connections));
+    let connections = GracefulShutdown::new();
+    let accepting = async {
+        loop {
+            // Before accepting: a connection too many stays in the system's queue.
+            let place = places.clone().acquire_owned().await.expect("never closed");
+            let stream = match listener.accept().await {
+                Ok(stream) => stream,
+                // That caller left; the next one may be there already.
+                Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => continue,
+                // Out of file descriptors, most likely: connections have to end first.
+                Err(error) => {
+                    log(&format!("cannot accept a connection: {error}"));
+                    tokio::time::sleep(limits.accept_pause).await;
+                    continue;
+                }
+            };
+            let connection = connections.watch(http.serve_connection(
+                TokioIo::new(stream),
+                TowerToHyperService::new(router.clone()),
+            ));
+            tokio::spawn(async move {
+                let _place = place;
+                // A caller that goes or says nothing for too long is no news.
+                let _ = connection.await;
+            });
+        }
+    };
+    tokio::select! {
+        () = accepting => {}
+        () = stop => {}
+    }
+    drop(listener);
+    connections.shutdown().await;
+}

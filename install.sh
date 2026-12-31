@@ -21,6 +21,7 @@ packages_dir=""
 with_dependencies=1
 host=""
 port=""
+media=""
 
 usage() {
     cat <<'EOF'
@@ -37,7 +38,8 @@ Commands:
 
 Options:
   --host ADDRESS   address the server binds (default: 127.0.0.1)
-  --port PORT      server port (default: 8482)
+  --port PORT      server port, 1024 to 65535 (default: 8482)
+  --media DIR      folder of videos the server serves, as an absolute path
   --packages DIR   install the flow-server and flow-desktop packages in DIR
                    instead of downloading or building them
   --no-deps        do not install the packages a build needs
@@ -65,6 +67,15 @@ need_value() {
     [[ -n ${2:-} ]] || fail "$1 attend une valeur."
 }
 
+# The service runs as its own account, which cannot open a port below 1024. The port, then
+# where it comes from, to start the message with.
+check_port() {
+    local value=$1 from=$2
+    # Quoted: a value kept in a file may hold anything, and would reach the terminal.
+    [[ $value =~ ^[1-9][0-9]{3,4}$ ]] && (( value >= 1024 && value <= 65535 )) \
+        || fail "$from : port non valide, il faut 1024 à 65535 : ${value@Q}"
+}
+
 parse_arguments() {
     while (($#)); do
         case $1 in
@@ -74,6 +85,7 @@ parse_arguments() {
             update) updating=1 ;;
             --host) need_value "$@"; host=$2; shift ;;
             --port) need_value "$@"; port=$2; shift ;;
+            --media) need_value "$@"; media=$2; shift ;;
             --packages) need_value "$@"; packages_dir=$2; shift ;;
             --no-deps) with_dependencies=0 ;;
             version|--version)
@@ -85,8 +97,9 @@ parse_arguments() {
         shift
     done
     [[ -n "$component" ]] || { usage >&2; exit 2; }
-    [[ -z "$port" || "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( ${port:-1} <= 65535 )) || fail "port non valide : $port"
+    [[ -z "$port" ]] || check_port "$port" --port
     [[ -z "$host" || "$host" =~ ^[0-9A-Fa-f.:]+$ ]] || fail "--host attend une adresse IP : $host"
+    [[ -z "$media" || $component != client ]] || fail "--media ne concerne que le serveur."
 }
 
 # The latest release's packages for this machine, each checked against the sums published
@@ -152,17 +165,72 @@ existing_value() {
     sed -n "s/^$1=//p" "$FLOW_ENV" | tail -n1
 }
 
-render_server_env() {
-    printf '# Flow server settings, written by install.sh.\nFLOW_HOST=%s\nFLOW_PORT=%s\n' "$1" "$2"
+# The media folder is written into two files systemd reads, and they are written as root.
+# Its name, then where it comes from, to start the message with.
+check_media_name() {
+    local name=$1 from=$2
+    # systemd skips a line it cannot decode, once the unit before it has been overwritten.
+    # To UTF-32: to UTF-8, glibc lets through code points above U+10FFFF.
+    printf '%s' "$name" | iconv -f UTF-8 -t UTF-32 >/dev/null 2>&1 || fail "$from : le chemin n’est pas en UTF-8."
+    # Not repeated in the message: it would reach the terminal.
+    [[ $name != *[[:cntrl:]]* ]] || fail "$from : un caractère de contrôle est refusé."
+    [[ $name != *[\"\'\\%:]* && $name != " "* && $name != *" " ]] \
+        || fail "$from : guillemets, \\, %, : et espaces au bord sont refusés : $name"
 }
 
+# The folder to serve, given or kept from an earlier installation, as its real path: a link
+# into /home must get the unit of a folder in /home.
+choose_media() {
+    local from=--media
+    if [[ -z $media ]]; then
+        media=$(existing_value FLOW_MEDIA)
+        from="FLOW_MEDIA ($FLOW_ENV)"
+    fi
+    [[ -n $media ]] || return 0
+    check_media_name "$media" "$from"
+    [[ $media == /* && -d $media ]] || fail "$from : il faut le chemin absolu d’un dossier existant : $media"
+    # NUL-ended: a command substitution would drop a newline at the end of the target.
+    IFS= read -r -d '' media < <(realpath -ze -- "$media") || fail "$from : chemin illisible."
+    check_media_name "$media" "$from"
+    case $media in
+        /tmp|/tmp/*|/var/tmp|/var/tmp/*|/dev|/dev/*)
+            fail "$from : le service a ses propres /tmp, /var/tmp et /dev (PrivateTmp, PrivateDevices) : $media" ;;
+        *) ;;
+    esac
+    # A whole home too, which holds keys and passwords; a folder inside one is fine.
+    if [[ $media =~ ^(/|/home|/root|/run/user|/(home|run/user)/[^/]+)$ ]]; then
+        fail "$from : $media est trop large ; donnez le dossier des vidéos avec --media."
+    fi
+}
+
+# A port kept from an earlier installation is judged like a given one.
+choose_port() {
+    [[ -z $port ]] || return 0
+    port=$(existing_value FLOW_PORT)
+    [[ -z $port ]] || check_port "$port" "FLOW_PORT ($FLOW_ENV)"
+}
+
+render_server_env() {
+    printf '# Flow server settings, written by install.sh.\nFLOW_HOST=%s\nFLOW_PORT=%s\n' "$1" "$2"
+    [[ -z ${3:-} ]] || printf 'FLOW_MEDIA=%s\n' "$3"
+}
+
+# $1: the media folder as choose_media left it, if any. Quoted, for its spaces.
 render_server_unit() {
+    local folder=${1:-} requires="" home=ProtectHome=yes
+    [[ -z $folder ]] || requires="RequiresMountsFor=\"$folder\""
+    # Those are hidden from the service: it is shown the media folder there, and nothing else.
+    case $folder in
+        /home/*|/root/*|/run/user/*) home=$'ProtectHome=tmpfs\n'"BindReadOnlyPaths=\"$folder\"" ;;
+        *) ;;
+    esac
     cat <<EOF
 [Unit]
 Description=Flow — serveur de films et de séries
 Documentation=https://github.com/Pierrickbrd/Flow
 After=network-online.target
 Wants=network-online.target
+$requires
 
 [Service]
 Type=exec
@@ -174,12 +242,16 @@ Restart=on-failure
 RestartSec=5s
 
 NoNewPrivileges=yes
+CapabilityBoundingSet=
 ProtectSystem=strict
-ProtectHome=yes
+$home
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+SystemCallArchitectures=native
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
@@ -197,30 +269,52 @@ WantedBy=multi-user.target
 EOF
 }
 
-check_health() {
-    local asked=$1 number=$2
+# Where this machine reaches a server bound to $1, port $2.
+server_url() {
+    local asked=$1
     case "$asked" in
         0.0.0.0) asked=127.0.0.1 ;;
         ::) asked=::1 ;;
     esac
     [[ "$asked" != *:* ]] || asked="[$asked]"
+    printf 'http://%s:%s' "$asked" "$2" # NOSONAR: the server has no TLS, and this asks this very machine
+}
+
+check_health() {
+    local url
+    url=$(server_url "$1" "$2")
     for _ in $(seq 1 40); do
-        curl -fsS "http://$asked:$number/health" >/dev/null 2>&1 && return 0
+        curl -fsS "$url/health" >/dev/null 2>&1 && return 0
         sleep 0.25
     done
     fail "le service est installé mais /health ne répond pas ; consultez journalctl -u flow-server."
 }
 
+# The only proof that the service, in its sandbox and as its own account, reads the folder.
+check_videos() {
+    local url answer
+    url=$(server_url "$1" "$2")
+    # A dead network mount would otherwise hold the installer for ever.
+    answer=$(curl -sS --fail-with-body --max-time 120 "$url/videos" 2>&1) \
+        || fail "le service est installé avec le dossier $media, mais ne le lit pas : $answer
+Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou relancez avec --media."
+    # Not a failure: one subfolder closed to this account must not refuse a good installation.
+    if [[ $answer == *'"skipped":["'* ]]; then
+        answer=${answer##*'"skipped":'}
+        printf 'Flow : attention, le compte %s ne peut pas lire ces sous-dossiers de %s : %s\n' \
+            "$FLOW_USER" "$media" "${answer%\}}" >&2
+    fi
+}
+
 install_server() {
     host=${host:-$(existing_value FLOW_HOST)}
-    port=${port:-$(existing_value FLOW_PORT)}
     host=${host:-127.0.0.1}
     port=${port:-8482}
     install_package flow-server
     id -u "$FLOW_USER" >/dev/null 2>&1 \
         || as_root useradd --system --no-create-home --shell /usr/sbin/nologin "$FLOW_USER"
-    render_server_env "$host" "$port" > "$FLOW_TMP/server.env"
-    render_server_unit > "$FLOW_TMP/flow-server.service"
+    render_server_env "$host" "$port" "$media" > "$FLOW_TMP/server.env"
+    render_server_unit "$media" > "$FLOW_TMP/flow-server.service"
     as_root install -D -m 0644 "$FLOW_TMP/server.env" "$FLOW_ENV"
     as_root install -D -m 0644 "$FLOW_TMP/flow-server.service" "$FLOW_UNIT"
     if [[ -d /run/systemd/system ]]; then
@@ -228,6 +322,7 @@ install_server() {
         as_root systemctl enable flow-server.service
         as_root systemctl restart flow-server.service
         check_health "$host" "$port"
+        [[ -z $media ]] || check_videos "$host" "$port"
         printf 'Flow : serveur démarré sur http://%s:%s\n' "$host" "$port"
     else
         printf 'Flow : pas de systemd ici ; lancez « flow-server serve » vous-même.\n'
@@ -238,6 +333,11 @@ main() {
     FLOW_VERSION=$(tr -d '[:space:]' < "$FLOW_ROOT/VERSION" 2>/dev/null || true)
     parse_arguments "$@"
     command -v apt-get >/dev/null || fail "cette version s’installe avec apt (Debian, Ubuntu)."
+    # Before a long build: a port or a folder refused stops everything with nothing changed.
+    if [[ $component != client ]]; then
+        choose_port
+        choose_media
+    fi
     FLOW_TMP=$(mktemp -d /tmp/flow-install.XXXXXX)
     trap 'rm -rf -- "$FLOW_TMP"' EXIT
     obtain_packages

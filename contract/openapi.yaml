@@ -4,6 +4,9 @@ info:
   description: >
     What the Flow server answers and the Flow application reads. This file is the only thing
     that couples the two: each is built by its own toolchain and checked against it.
+    Every request, to any path, is answered 403 unless its Host is `localhost` or an IP
+    address, with or without a port, it has no Origin, and its Sec-Fetch-Site is absent,
+    `none` or `same-origin`. Every answer carries `Cross-Origin-Resource-Policy: same-origin`.
   version: 0.1.0
 paths:
   /health:
@@ -17,7 +20,110 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+        "403":
+          $ref: "#/components/responses/Refused"
+  /videos:
+    get:
+      summary: The videos of the media folder, read from the disk at each request
+      operationId: videos
+      responses:
+        "200":
+          description: The videos, none when the server was given no media folder
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Videos"
+        "403":
+          $ref: "#/components/responses/Refused"
+        "500":
+          description: The server failed while reading
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: >
+            The media folder cannot be read, is empty as an unmounted disk is, or does not
+            answer within 30 seconds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /videos/{id}/file:
+    get:
+      summary: The file of a video, whole or in part
+      operationId: videoFile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Range
+          description: One range of bytes
+          in: header
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The whole file
+          content:
+            "*/*": {}
+        "206":
+          description: The part asked for
+          headers:
+            Content-Range:
+              schema:
+                type: string
+          content:
+            "*/*": {}
+        "304":
+          description: Not changed since the validator sent with If-None-Match or If-Modified-Since
+        "400":
+          description: The identifier is not UTF-8 once decoded
+          content:
+            text/plain: {}
+        "403":
+          $ref: "#/components/responses/Refused"
+        "404":
+          description: No video has this identifier, every folder having been read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: If-Match or If-Unmodified-Since does not hold
+        "416":
+          description: >
+            The range is not within the file (a suffix longer than the file included), cannot
+            be read, or is one of several. Nothing or a line of text, not JSON
+          headers:
+            Content-Range:
+              schema:
+                type: string
+        "500":
+          description: The server failed while reading
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: >
+            The media folder or the file cannot be read, or the folder is empty or does not
+            answer within 30 seconds, or no video listed has this identifier while a
+            subfolder cannot be read: it may be there
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
+  responses:
+    Refused:
+      description: The request comes from a web page, or by a name that is not an address
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   schemas:
     Health:
       type: object
@@ -27,4 +133,42 @@ components:
           type: string
           const: ok
         version:
+          type: string
+    Videos:
+      type: object
+      required: [videos, skipped]
+      properties:
+        videos:
+          description: Sorted by folder then name
+          type: array
+          items:
+            $ref: "#/components/schemas/Video"
+        skipped:
+          description: The subfolders that could not be read, relative to the media folder
+          type: array
+          items:
+            type: string
+    Video:
+      type: object
+      required: [id, name, folder, size]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        name:
+          description: The file name without its extension
+          type: string
+        folder:
+          description: Relative to the media folder, empty at its root
+          type: string
+        size:
+          description: In bytes
+          type: integer
+          minimum: 0
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
           type: string

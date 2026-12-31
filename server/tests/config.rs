@@ -1,4 +1,6 @@
-use flow_server::config::{DEFAULT_PORT, address};
+use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+use flow_server::config::{DEFAULT_PORT, address, media};
 
 fn told<'a>(pairs: &'a [(&str, &str)]) -> impl Fn(&str) -> Option<String> + 'a {
     move |name| {
@@ -35,4 +37,23 @@ fn a_value_it_cannot_read_is_refused_by_name() {
 
         assert!(refused.contains(name), "{refused}");
     }
+}
+
+#[test]
+fn a_media_folder_that_is_not_absolute_is_refused() {
+    for value in ["films", ""] {
+        let refused = media(|_| Some(value.into())).unwrap_err();
+
+        assert!(refused.contains("FLOW_MEDIA"), "{refused}");
+    }
+    assert_eq!(media(|_| None), Ok(None));
+}
+
+#[test]
+fn a_media_folder_is_taken_byte_for_byte() {
+    let folder = OsString::from_vec(b"/films/caf\xe9".to_vec());
+
+    let read = media(|name| (name == "FLOW_MEDIA").then(|| folder.clone()));
+
+    assert_eq!(read, Ok(Some(folder.into())));
 }
