@@ -249,7 +249,7 @@ jobs:
           now = int(time.time())
           with database:
               database.execute("INSERT INTO works VALUES ('movie-7', 'films', ?, ?)",
-                               ('{"title": "A film"}', now))
+                               ('{"title": "A film", "year": 2001, "genres": ["Drame"]}', now))
               database.execute("INSERT INTO works VALUES ('tv-9', 'series', ?, ?)",
                                ('{"title": "A show", "seasons": [{"number": 1, "episodes": [{"number": 1}]}]}', now))
               database.execute("INSERT INTO matches VALUES ('movie', 'A film', 2001, 0, 'movie-7', 0, 0, 0)")

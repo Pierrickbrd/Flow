@@ -1,11 +1,14 @@
-//! What a title page shows of the files of its work, and what its button takes up.
+//! What a title page shows of the files of its work, what its button takes up, and the grids.
 
 use std::{collections::HashMap, path::PathBuf};
 
 use flow_server::{
     document::{Category, Document, Episode, Season},
     markers::{Key, Progress},
-    view::{self, File, Left, Resume},
+    view::{
+        self, File, Left, Resume,
+        grid::{self, Asked, Sort, Work},
+    },
 };
 use serde_json::{Value, json};
 
@@ -18,6 +21,7 @@ fn file(path: &str) -> File {
     File {
         id: path.to_owned(),
         path: PathBuf::from(path),
+        modified: 0,
         left: None,
     }
 }
@@ -428,5 +432,178 @@ fn a_series_has_no_state_of_its_own() {
     assert_eq!(
         (&page["seasons"], &page["resume"]),
         (&json!([]), &Value::Null)
+    );
+}
+
+fn work(id: &str, title: &str, files: Vec<File>) -> Work {
+    Work {
+        id: id.to_owned(),
+        category: Category::Series,
+        document: Document {
+            title: title.to_owned(),
+            ..Document::default()
+        },
+        files,
+    }
+}
+
+/// What a grid says of one work: when it was added, if it is seen, its episodes and those seen.
+fn counted(id: &str, files: Vec<File>) -> Value {
+    let works = vec![work(id, "Salt Road", files)];
+    let grid = grid::grid(works, &HashMap::new(), &Asked::default());
+    let shown = serde_json::to_value(&grid[0]).unwrap();
+    let of = |name: &str| shown.get(name).cloned();
+    json!([of("seen"), of("episodes"), of("seenEpisodes")])
+}
+
+#[test]
+fn a_series_is_seen_once_every_episode_on_the_disk_is() {
+    let (first, second) = ("Salt Road S01E01.mkv", "Salt Road S01E02.mkv");
+    let special = "Salt Road S00E01.mkv";
+    for (files, expected) in [
+        (
+            vec![left(first, SEEN, 1), file(second)],
+            json!([false, 2, 1]),
+        ),
+        (
+            vec![left(first, SEEN, 1), left(second, SEEN, 2)],
+            json!([true, 2, 2]),
+        ),
+        // Two files of one episode, and one file of two.
+        (
+            vec![left(first, SEEN, 1), file("4k/Salt Road S01E01.mkv")],
+            json!([true, 1, 1]),
+        ),
+        (
+            vec![left("Salt Road S01E01-E02.mkv", SEEN, 1)],
+            json!([true, 2, 2]),
+        ),
+        // Specials count only when there is nothing else.
+        (
+            vec![left(first, SEEN, 1), file(special)],
+            json!([true, 1, 1]),
+        ),
+        (vec![file(special)], json!([false, 1, 0])),
+        (vec![left(special, SEEN, 1)], json!([true, 1, 1])),
+    ] {
+        assert_eq!(counted("tv-9", files.clone()), expected, "{files:?}");
+    }
+}
+
+#[test]
+fn an_episode_that_is_not_on_the_disk_keeps_no_series_from_being_seen() {
+    let mut work = work(
+        "tv-9",
+        "Salt Road",
+        vec![left("Salt Road S01E01.mkv", SEEN, 1)],
+    );
+    work.document.seasons = series(&[(1, 3)]).seasons;
+
+    let grid = grid::grid(vec![work], &HashMap::new(), &Asked::default());
+
+    assert!(grid[0].seen);
+}
+
+#[test]
+fn a_film_is_seen_as_its_video_is_and_has_no_episodes() {
+    let film = "Low Tide (2001).mkv";
+    assert_eq!(
+        counted("movie-7", vec![left(film, SEEN, 1)]),
+        json!([true, null, null])
+    );
+    assert_eq!(
+        counted("movie-7", vec![left(film, 600.0, 1)]),
+        json!([false, null, null])
+    );
+}
+
+/// Four works, given in no order: title, year, and the dates of their files.
+fn shelf() -> Vec<Work> {
+    let dated = |path: &str, modified| File {
+        modified,
+        ..file(path)
+    };
+    let mut works = vec![
+        work("movie-4", "Éden", vec![dated("a (2001).mkv", 20)]),
+        work("movie-3", "zoo", vec![dated("b (2001).mkv", 20)]),
+        work(
+            "movie-2",
+            "Anvil",
+            vec![dated("c (2001).mkv", 30), dated("d (2001).mkv", 10)],
+        ),
+        work("movie-1", "eden", vec![left("e (2001).mkv", SEEN, 1)]),
+    ];
+    for (work, year) in works
+        .iter_mut()
+        .zip([Some(1990), None, Some(1980), Some(2002)])
+    {
+        work.document.year = year;
+    }
+    works[0].document.genres = vec!["Drame".into(), "Étrange".into()];
+    works[1].document.genres = vec!["Zombies".into(), "Drame".into()];
+    works
+}
+
+fn shown(asked: &Asked) -> Vec<String> {
+    let grid = grid::grid(shelf(), &HashMap::new(), asked);
+    grid.into_iter().map(|work| work.id).collect()
+}
+
+#[test]
+fn a_grid_is_sorted_by_title_or_the_newest_first() {
+    let sorted = |sort| {
+        shown(&Asked {
+            sort,
+            ..Asked::default()
+        })
+    };
+    assert_eq!(
+        sorted(Sort::Title),
+        ["movie-2", "movie-1", "movie-4", "movie-3"]
+    );
+    // By the newest file of each, then by title.
+    assert_eq!(
+        sorted(Sort::Added),
+        ["movie-2", "movie-4", "movie-3", "movie-1"]
+    );
+    // Without a year, last.
+    assert_eq!(
+        sorted(Sort::Year),
+        ["movie-1", "movie-4", "movie-2", "movie-3"]
+    );
+}
+
+#[test]
+fn a_grid_holds_only_what_is_asked() {
+    let genre = |genre: &str| {
+        shown(&Asked {
+            genre: Some(genre.to_owned()),
+            ..Asked::default()
+        })
+    };
+    assert_eq!(genre("Drame"), ["movie-4", "movie-3"]);
+    assert_eq!(genre("drame"), [""; 0]);
+    let of_1990 = Asked {
+        year: Some(1990),
+        ..Asked::default()
+    };
+    assert_eq!(shown(&of_1990), ["movie-4"]);
+    let unseen = Asked {
+        unseen: true,
+        ..Asked::default()
+    };
+    assert_eq!(shown(&unseen), ["movie-2", "movie-4", "movie-3"]);
+}
+
+#[test]
+fn the_filters_are_the_genres_by_name_and_the_newest_years_first_each_once() {
+    let mut works = shelf();
+    works[1].document.year = Some(1990);
+
+    let filters = serde_json::to_value(grid::filters(works)).unwrap();
+
+    assert_eq!(
+        filters,
+        json!({"genres": ["Drame", "Étrange", "Zombies"], "years": [2002, 1990, 1980]})
     );
 }

@@ -102,6 +102,7 @@ pub fn router(app: App) -> Router {
         )
         .route("/search", get(correct::search))
         .route("/works", get(works::list))
+        .route("/works/filters", get(works::filters))
         .route("/works/{id}", get(works::one))
         .route("/images/{name}", get(works::image))
         // Last, so that it stands before every route and the 404 of those there are not.

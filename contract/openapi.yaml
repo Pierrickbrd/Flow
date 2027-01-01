@@ -329,9 +329,38 @@ paths:
     get:
       summary: The works the videos were recognised as
       description: >
-        Those of the videos there were at the last `/videos`, sorted by title. None until TMDB,
-        asked after a list, has answered, and none without a token. The disk is not read.
+        Those of the videos there were at the last `/videos`, sorted by title unless asked
+        otherwise. None until TMDB, asked after a list, has answered, and none without a token.
+        The disk is not read. Only the works that suit every parameter given are listed, which
+        may be none.
       operationId: works
+      parameters:
+        - $ref: "#/components/parameters/Category"
+        - name: genre
+          description: One of `/works/filters`, as it is written there
+          in: query
+          schema:
+            type: string
+        - name: year
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: unseen
+          description: True for those that are not `seen`
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: sort
+          description: >
+            `added` and `year` give the newest first, then by title; a work without a year comes
+            last
+          in: query
+          schema:
+            type: string
+            enum: [title, added, year]
+            default: title
       responses:
         "200":
           description: The works
@@ -339,6 +368,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Works"
+        "400":
+          $ref: "#/components/responses/BadQuery"
+        "403":
+          $ref: "#/components/responses/Refused"
+        "500":
+          $ref: "#/components/responses/Failed"
+        "503":
+          $ref: "#/components/responses/NoDatabase"
+  /works/filters:
+    get:
+      summary: The genres and the years of the works `/works` lists
+      operationId: workFilters
+      parameters:
+        - $ref: "#/components/parameters/Category"
+      responses:
+        "200":
+          description: Those of the category, or of all
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Filters"
+        "400":
+          $ref: "#/components/responses/BadQuery"
         "403":
           $ref: "#/components/responses/Refused"
         "500":
@@ -429,7 +481,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 components:
+  parameters:
+    Category:
+      name: category
+      in: query
+      schema:
+        type: string
+        enum: [films, series, animes]
   responses:
+    BadQuery:
+      description: A parameter that is unknown, given twice, or has a value it cannot have
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Failed:
       description: The server failed while reading
       content:
@@ -580,9 +645,31 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WorkSummary"
+    Filters:
+      type: object
+      required: [genres, years]
+      additionalProperties: false
+      properties:
+        genres:
+          description: By name, each once
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+        years:
+          description: The newest first, each once
+          type: array
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
     WorkSummary:
       type: object
-      required: [id, category, title, originalTitle, originalLanguage, year, poster]
+      required: [id, category, title, originalTitle, originalLanguage, year, poster, genres,
+                 runtime, added, seen]
+      dependentRequired:
+        episodes: [seenEpisodes]
+        seenEpisodes: [episodes]
       additionalProperties: false
       properties:
         id:
@@ -602,6 +689,31 @@ components:
           type: [integer, "null"]
         poster:
           $ref: "#/components/schemas/Image"
+        genres:
+          description: In French
+          type: array
+          items:
+            type: string
+        runtime:
+          description: Of a film, in minutes
+          type: [integer, "null"]
+          minimum: 1
+        added:
+          description: The date of its newest file on the disk, in seconds since 1970
+          type: integer
+        seen:
+          description: >
+            Whether the film, or every episode that is on the disk, is seen. The specials do not
+            count, unless there is nothing else
+          type: boolean
+        episodes:
+          description: >
+            Of a series only, as `seenEpisodes`: how many are on the disk, counted as for `seen`
+          type: integer
+          minimum: 1
+        seenEpisodes:
+          type: integer
+          minimum: 0
     Work:
       type: object
       required: [id, category, title, originalTitle, originalLanguage, year, overview, genres,

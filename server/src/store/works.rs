@@ -61,13 +61,20 @@ fn name_in(row: &Row) -> rusqlite::Result<Option<Name>> {
 const VERSION: u32 = 1;
 
 /// The column `document`.
-#[derive(Deserialize, Serialize)]
-struct Kept<D> {
+#[derive(Serialize)]
+struct Kept<'a> {
+    version: u32,
+    #[serde(flatten)]
+    document: &'a Document,
+}
+
+/// What `Kept` adds to the document. Read apart: to read a flattened field holds the whole in
+/// memory first, and a grid reads thousands.
+#[derive(Deserialize)]
+struct Written {
     /// That of the server that wrote it, 0 before there was one.
     #[serde(default)]
     version: u32,
-    #[serde(flatten)]
-    document: D,
 }
 
 /// A work as it is kept.
@@ -284,23 +291,27 @@ impl Store {
 
     /// None also for what cannot be read back.
     pub fn work(&self, id: &str) -> Result<Option<Stored>, StoreError> {
-        let found: Option<(String, String, i64)> = self
-            .database()
-            .query_row(
-                "SELECT category, document, fetched_at FROM works WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        Ok(found.and_then(|(category, document, fetched_at)| {
-            let kept: Kept<Document> = serde_json::from_str(&document).ok()?;
-            Some(Stored {
-                category: Category::parse(&category)?,
-                document: kept.document,
-                is_current: kept.version >= VERSION,
-                fetched_at,
-            })
-        }))
+        let database = self.database();
+        let mut query = database
+            .prepare_cached("SELECT category, document, fetched_at FROM works WHERE id = ?1")?;
+        let found = query.query_row([id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get(2)?,
+            ))
+        });
+        Ok(found
+            .optional()?
+            .and_then(|(category, document, fetched_at)| {
+                let written: Written = serde_json::from_str(&document).ok()?;
+                Some(Stored {
+                    category: Category::parse(&category)?,
+                    document: serde_json::from_str(&document).ok()?,
+                    is_current: written.version >= VERSION,
+                    fetched_at,
+                })
+            }))
     }
 
     pub fn save_work(

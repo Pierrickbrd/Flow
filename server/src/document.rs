@@ -19,7 +19,8 @@ const GENRES: usize = 20;
 const CREATORS: usize = 20;
 const ANIMATION: u64 = 16;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
 pub enum Category {
     Films,
     Series,

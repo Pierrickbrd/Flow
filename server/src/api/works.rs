@@ -1,59 +1,104 @@
 //! The works and their images: read from the database and the images folder, TMDB is never
 //! asked from here.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use axum::{
     Json,
-    extract::{self, Request, State},
+    extract::{self, Query, Request, State, rejection::QueryRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde_json::{Value, json};
+use serde::Deserialize;
 
-use super::{App, WAIT, no_such, send, stored};
+use super::{App, WAIT, failure, no_such, send, stored};
 use crate::{
-    document::{Category, Document},
-    matching::folded,
+    document::Category,
     store::{Store, StoreError, Stored},
-    view::{self, File, Page},
+    view::{
+        self, File, Page,
+        grid::{self, Asked, Work},
+    },
 };
 
-/// The works of the videos there are, sorted by title.
-pub(super) async fn list(State(app): State<App>) -> Response {
-    match stored(&app, of_the_videos).await {
-        Ok(works) => Json(json!({"works": works})).into_response(),
+/// The works of the videos there are, those asked for.
+pub(super) async fn list(
+    State(app): State<App>,
+    asked: Result<Query<Asked>, QueryRejection>,
+) -> Response {
+    let Ok(Query(asked)) = asked else {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "works are asked by category, genre, year, unseen=true and sort=title, added or year",
+        );
+    };
+    let shown = move |store: &Store| {
+        let works = present(store, asked.category)?;
+        Ok(grid::grid(works, &store.credits()?, &asked))
+    };
+    match stored(&app, shown).await {
+        Ok(works) => Json(BTreeMap::from([("works", works)])).into_response(),
         Err(answer) => answer,
     }
 }
 
-fn of_the_videos(store: &Store) -> Result<Vec<Value>, StoreError> {
-    let paths = store.present_paths()?;
-    let videos = store.works_of(paths.iter().map(|path| path.as_path()))?;
-    let ids: BTreeSet<String> = videos.into_iter().flatten().map(|(id, _)| id).collect();
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Within {
+    category: Option<Category>,
+}
+
+pub(super) async fn filters(
+    State(app): State<App>,
+    within: Result<Query<Within>, QueryRejection>,
+) -> Response {
+    let Ok(Query(Within { category })) = within else {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "filters are asked by category=films, series or animes, or for all",
+        );
+    };
+    let found = move |store: &Store| Ok(grid::filters(present(store, category)?));
+    match stored(&app, found).await {
+        Ok(filters) => Json(filters).into_response(),
+        Err(answer) => answer,
+    }
+}
+
+/// The works of the videos there are, each read once; those of another category are not read.
+fn present(store: &Store, asked: Option<Category>) -> Result<Vec<Work>, StoreError> {
+    let suits = |_: &str, category| asked.is_none_or(|asked| asked == category);
     let mut works = Vec::new();
-    for id in ids {
+    for (id, files) in files_by_work(store, suits)? {
         if let Some(Stored {
             category, document, ..
         }) = store.work(&id)?
         {
-            works.push((id, category, document));
+            works.push(Work {
+                id,
+                category,
+                document,
+                files,
+            });
         }
     }
-    works.sort_by_cached_key(|(id, _, document)| (folded(&document.title), id.clone()));
-    Ok(works.into_iter().map(summary).collect())
+    Ok(works)
 }
 
-fn summary((id, category, document): (String, Category, Document)) -> Value {
-    json!({
-        "id": id,
-        "category": category.as_str(),
-        "title": document.title,
-        "originalTitle": document.original_title,
-        "originalLanguage": document.original_language,
-        "year": document.year,
-        "poster": document.poster,
-    })
+/// The videos there are, by work, of the works that suit.
+fn files_by_work(
+    store: &Store,
+    suits: impl Fn(&str, Category) -> bool,
+) -> Result<BTreeMap<String, Vec<File>>, StoreError> {
+    let files = store.files()?;
+    let works = store.works_of(files.iter().map(|file| file.path.as_path()))?;
+    let mut by_work: BTreeMap<String, Vec<File>> = BTreeMap::new();
+    for (file, work) in files.into_iter().zip(works) {
+        if let Some((id, _)) = work.filter(|(id, category)| suits(id, *category)) {
+            by_work.entry(id).or_default().push(file);
+        }
+    }
+    Ok(by_work)
 }
 
 pub(super) async fn one(
@@ -74,14 +119,8 @@ fn whole(store: &Store, id: String) -> Result<Option<Page>, StoreError> {
     else {
         return Ok(None);
     };
-    let files = store.files()?;
-    let works = store.works_of(files.iter().map(|file| file.path.as_path()))?;
-    let files: Vec<File> = files
-        .into_iter()
-        .zip(works)
-        .filter(|(_, work)| work.as_ref().is_some_and(|(work, _)| *work == id))
-        .map(|(file, _)| file)
-        .collect();
+    let mut files = files_by_work(store, |work, _| work == id)?;
+    let files = files.remove(&id).unwrap_or_default();
     let credits = store.credits()?;
     Ok(Some(view::page(id, category, document, &files, &credits)))
 }

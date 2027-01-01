@@ -410,7 +410,7 @@ impl Store {
     pub fn files(&self) -> Result<Vec<File>, StoreError> {
         let database = self.database();
         let mut query = database.prepare(
-            "SELECT id, path, updated_at, position, duration
+            "SELECT id, path, updated_at, position, duration, modified
              FROM videos LEFT JOIN progress ON video_id = id AND profile_id = ?1
              WHERE present = 1",
         )?;
@@ -429,6 +429,7 @@ impl Store {
             Ok(File {
                 id: row.get(0)?,
                 path: path(row.get(1)?),
+                modified: row.get(5)?,
                 left,
             })
         })?;

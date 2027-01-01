@@ -38,6 +38,7 @@ class Conformance(unittest.TestCase):
         answers = {"/health": {"status": "ok", "version": "0.1.0"},
                    "/videos": {"videos": videos, "skipped": []},
                    "/works": {"works": list(works)},
+                   "/works/filters": {"genres": ["Drame"], "years": [2001]},
                    **dict(more)}
 
         def answer(url, **_):
@@ -50,20 +51,21 @@ class Conformance(unittest.TestCase):
         return printed.getvalue()
 
     def test_a_server_without_media_may_list_nothing(self):
-        self.assertIn("3 route(s)", self.driven([], {}))
+        self.assertIn("4 route(s)", self.driven([], {}))
 
     def test_a_server_given_media_must_list_something(self):
         media = {"FLOW_MEDIA": "/srv/films"}
         with self.assertRaisesRegex(SystemExit, "lists nothing"):
             self.driven([], media)
         video = {"id": "0123456789abcdef", "name": "A film", "folder": "", "size": 0}
-        self.assertIn("3 route(s)", self.driven([video], media))
+        self.assertIn("4 route(s)", self.driven([video], media))
 
     def test_the_first_film_and_the_first_series_listed_are_asked_for_whole(self):
-        summary = {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
-                   "originalLanguage": "", "year": None, "poster": None}
-        whole = {**summary, "overview": "", "genres": [], "cast": [], "backdrop": None,
-                 "logo": None, "imdbId": None, "seasons": [], "rating": 7.8, "runtime": 97, "endYear": None,
+        common = {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
+                  "originalLanguage": "", "year": None, "poster": None, "genres": [], "runtime": 97}
+        summary = {**common, "added": 1000, "seen": False}
+        whole = {**common, "overview": "", "cast": [], "backdrop": None,
+                 "logo": None, "imdbId": None, "seasons": [], "rating": 7.8, "endYear": None,
                  "creators": ["Ana"], "certification": None, "resume": None}
         state = {"video": "0123456789abcdef", "progress": {"position": 60, "duration": 600}, "seen": False}
         episode = {"number": 1, "title": "", "overview": "", "still": None, "runtime": None,
@@ -71,9 +73,11 @@ class Conformance(unittest.TestCase):
         resume = {"video": state["video"], "season": 1, "episode": 1, "position": 60}
         series = {**whole, "id": "tv-9", "resume": resume,
                   "seasons": [{"number": 1, "title": "", "episodes": [episode]}]}
-        listed = [summary, {**summary, "id": "movie-8"}, {**summary, "id": "tv-9"}]
+        listed = [summary, {**summary, "id": "movie-8"}, {**summary, "id": "tv-9", "episodes": 2, "seenEpisodes": 1}]
         more = {"/works/movie-7": {**whole, **state}, "/works/tv-9": series}
-        self.assertIn("5 route(s)", self.driven([], {}, listed, more))
+        self.assertIn("6 route(s)", self.driven([], {}, listed, more))
+        with self.assertRaisesRegex(Exception, "dependency"):
+            self.driven([], {}, [{**summary, "episodes": 2}], more)
         del episode["seen"]
         with self.assertRaisesRegex(Exception, "required"):
             self.driven([], {}, listed, more)

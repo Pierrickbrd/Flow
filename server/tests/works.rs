@@ -1,11 +1,12 @@
 //! The works and their images, as the routes give them.
 
 use std::{
+    fs::File,
     sync::{
         Arc,
         mpsc::{Receiver, sync_channel},
     },
-    time::SystemTime,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -146,6 +147,12 @@ async fn each_video_of_a_kept_work_says_its_category_and_its_work() {
 #[tokio::test]
 async fn the_works_of_the_videos_are_listed_by_title() {
     let setup = two_works().await;
+    for (file, date) in [(EPISODE, 2000), ("Low Tide (2001).mkv", 1000)] {
+        let file = File::options().write(true).open(setup.media.0.join(file));
+        let date = UNIX_EPOCH + Duration::from_secs(date);
+        file.unwrap().set_modified(date).unwrap();
+    }
+    setup.read("/videos").await;
 
     let (status, body) = setup.read("/works").await;
 
@@ -154,9 +161,12 @@ async fn the_works_of_the_videos_are_listed_by_title() {
         body,
         json!({"works": [
             {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
-             "originalLanguage": "", "year": null, "poster": null},
+             "originalLanguage": "", "year": null, "poster": null, "genres": [],
+             "runtime": null, "added": 1000, "seen": false},
             {"id": "tv-9", "category": "animes", "title": "Salt Road", "originalTitle": "塩の道",
-             "originalLanguage": "ja", "year": 2002, "poster": "salt.jpg"},
+             "originalLanguage": "ja", "year": 2002, "poster": "salt.jpg",
+             "genres": [], "runtime": null, "added": 2000, "seen": false, "episodes": 1,
+             "seenEpisodes": 0},
         ]})
     );
 }
@@ -173,6 +183,111 @@ async fn titles_are_sorted_without_case_or_accents() {
     let works = body["works"].as_array().unwrap();
     let titles: Vec<_> = works.iter().map(|work| &work["title"]).collect();
     assert_eq!(titles, ["Éden", "zoo"]);
+}
+
+/// The identifiers of the works this answers.
+async fn listed(setup: &Setup, uri: &str) -> Vec<String> {
+    let (status, body) = setup.read(uri).await;
+    assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+    let works = body["works"].as_array().unwrap().iter();
+    works
+        .map(|work| work["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_works_are_chosen_and_sorted_as_asked() {
+    let setup = two_works().await;
+    setup.kept(
+        "movie-7",
+        Category::Films,
+        json!({"title": "Low Tide", "release_date": "2001-05-01",
+               "genres": [{"id": 1, "name": "Science-Fiction & Fantastique"}]}),
+    );
+    let film = setup.video("Low Tide (2001)").await["id"].clone();
+    let seen = Progress {
+        position: 3500.0,
+        duration: 3600.0,
+        age: 0,
+    };
+    let now = SystemTime::now();
+    setup.store.keep(film.as_str().unwrap(), seen, now).unwrap();
+
+    for (query, expected) in [
+        ("sort=title", &["movie-7", "tv-9"][..]),
+        ("sort=year", &["tv-9", "movie-7"]),
+        ("category=films", &["movie-7"]),
+        ("category=animes&sort=added", &["tv-9"]),
+        ("category=series", &[]),
+        ("genre=Science-Fiction%20%26%20Fantastique", &["movie-7"]),
+        ("year=2002", &["tv-9"]),
+        ("unseen=true", &["tv-9"]),
+        ("unseen=false", &["movie-7", "tv-9"]),
+        ("category=films&unseen=true", &[]),
+    ] {
+        assert_eq!(listed(&setup, &format!("/works?{query}")).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn the_filters_are_those_of_the_works_there_are_in_a_category() {
+    let setup = two_works().await;
+    setup.kept(
+        "movie-7",
+        Category::Films,
+        json!({"title": "Low Tide", "release_date": "2001-05-01",
+               "genres": [{"id": 1, "name": "Drame"}]}),
+    );
+    // No video leads to it.
+    setup.kept(
+        "movie-8",
+        Category::Films,
+        json!({"title": "Gone", "genres": [{"id": 2, "name": "Crime"}]}),
+    );
+
+    for (uri, genres, years) in [
+        ("/works/filters", json!(["Drame"]), json!([2002, 2001])),
+        (
+            "/works/filters?category=films",
+            json!(["Drame"]),
+            json!([2001]),
+        ),
+        ("/works/filters?category=series", json!([]), json!([])),
+    ] {
+        let (status, body) = setup.read(uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(body, json!({"genres": genres, "years": years}), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_query_that_is_not_one_is_refused() {
+    let setup = two_works().await;
+
+    for query in [
+        "category=movies",
+        "category=",
+        "year=recent",
+        "year=-1",
+        "unseen=yes",
+        "sort=rating",
+        "page=2",
+        "sort=title&sort=year",
+        "genre=a&genre=b",
+    ] {
+        let (status, body) = setup.read(&format!("/works?{query}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        assert!(body["error"].is_string(), "{query}");
+    }
+    for query in [
+        "category=movies",
+        "sort=title",
+        "category=films&category=films",
+    ] {
+        let (status, body) = setup.read(&format!("/works/filters?{query}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        assert!(body["error"].is_string(), "{query}");
+    }
 }
 
 #[tokio::test]
@@ -273,7 +388,7 @@ async fn a_database_that_fails_is_a_503() {
     let database = rusqlite::Connection::open(setup.data.0.join("flow.db")).unwrap();
     database.execute_batch("DROP TABLE works").unwrap();
 
-    for uri in ["/videos", "/works", "/works/tv-9"] {
+    for uri in ["/videos", "/works", "/works/filters", "/works/tv-9"] {
         let (status, _, _) = setup.get(uri).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
     }

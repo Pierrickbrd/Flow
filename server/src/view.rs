@@ -1,6 +1,8 @@
 //! What the screens show of the works, from what is kept and what is on the disk: the rules,
 //! apart from what is asked and read.
 
+pub mod grid;
+
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -25,6 +27,8 @@ pub struct File {
     pub id: String,
     /// Relative to the media folder.
     pub path: PathBuf,
+    /// The date of the file, in seconds since 1970.
+    pub modified: i64,
     pub left: Option<Left>,
 }
 
