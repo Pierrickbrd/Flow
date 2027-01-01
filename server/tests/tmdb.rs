@@ -188,6 +188,9 @@ fn a_proxy_of_the_environment_is_not_used_to_reach_a_plain_address() {
         .unwrap();
 
     assert!(run.status.success(), "{run:?}");
+    // A name that matches nothing would succeed as well, having run nothing.
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(said.contains("1 passed"), "{said}");
 }
 
 #[test]
@@ -275,6 +278,8 @@ fn a_file_that_holds_no_token_is_told_apart_from_no_file() {
         "\u{feff}marked",
         "caf\u{e9}",
         &"a".repeat(5000),
+        // Cut where the reading stops, what is left of it would pass for a token.
+        &format!("{}invented-cut-short", " ".repeat(4090)),
     ] {
         fs::write(&file, unusable).unwrap();
 

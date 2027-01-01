@@ -56,10 +56,14 @@ pub fn written_token(data: &Path) -> io::Result<Option<Token>> {
         opened => opened?,
     };
     let mut written = String::new();
-    // Cut short there, it is too long to be a token.
     file.take(TOKEN_BYTES as u64).read_to_string(&mut written)?;
+    // Filling the buffer, it may have been cut: once trimmed, a part could pass for a token.
+    let whole = Some(&written).filter(|written| written.len() < TOKEN_BYTES);
     let refused = || io::Error::new(io::ErrorKind::InvalidData, "tmdb-token holds no token");
-    Token::read(&written).map(Some).ok_or_else(refused)
+    whole
+        .and_then(|written| Token::read(written))
+        .map(Some)
+        .ok_or_else(refused)
 }
 
 fn built_token() -> Option<Token> {
