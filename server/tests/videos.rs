@@ -137,6 +137,43 @@ async fn the_videos_are_listed_as_the_contract_says() {
 }
 
 #[tokio::test]
+async fn each_video_says_what_its_name_was_recognised_as() {
+    let folder = Folder::new();
+    for path in [
+        "Nowhere (1999).mkv",
+        "Tide/Season 1/Tide - S01E02-E03 - Low water.mkv",
+        "Tide/Specials/Tide - S00E02.mkv",
+        "Tide (2004)/Season 2/Tide - S02E01.mkv",
+        "untold.mkv",
+    ] {
+        folder.file(path);
+    }
+
+    let (_, body) = videos(Some(folder.0.clone())).await;
+
+    let mut told: Vec<Value> = read(&body)["videos"].as_array().unwrap().clone();
+    for video in &mut told {
+        let video = video.as_object_mut().unwrap();
+        for field in ["id", "folder", "size"] {
+            video.remove(field);
+        }
+    }
+    assert_eq!(
+        told,
+        [
+            json!({"name": "Nowhere (1999)", "kind": "film", "title": "Nowhere", "year": 1999}),
+            json!({"name": "untold"}),
+            json!({"name": "Tide - S02E01", "kind": "episode", "series": "Tide", "year": 2004,
+                   "season": 2, "episode": 1}),
+            json!({"name": "Tide - S01E02-E03 - Low water", "kind": "episode", "series": "Tide",
+                   "season": 1, "episode": 2, "lastEpisode": 3, "title": "Low water"}),
+            json!({"name": "Tide - S00E02", "kind": "episode", "series": "Tide", "season": 0,
+                   "episode": 2}),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn without_a_media_folder_the_list_is_empty() {
     let (status, body) = videos(None).await;
 

@@ -8,7 +8,10 @@ use std::{
 
 use serde::{Serialize, Serializer};
 
-use crate::store::Progress;
+use crate::{
+    names::{self, Recognized},
+    store::Progress,
+};
 
 /// What the player opens: `desktop/src/player.cpp`.
 const EXTENSIONS: [&str; 10] = [
@@ -26,8 +29,9 @@ pub struct Video {
     /// Where it was left: not on the disk, filled in by the route that lists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<Progress>,
-    /// Relative to the root. Never sent: the application has no business with the disk.
-    #[serde(skip)]
+    /// Relative to the root. Never sent, the application having no business with the disk:
+    /// only what it says of the video is.
+    #[serde(flatten, serialize_with = "recognized")]
     pub path: PathBuf,
     /// In whole seconds: a copy to another file system may not keep more.
     #[serde(skip)]
@@ -215,6 +219,54 @@ fn text(path: &Path) -> String {
 
 fn texts<S: Serializer>(paths: &[PathBuf], out: S) -> Result<S::Ok, S::Error> {
     out.collect_seq(paths.iter().map(|path| path.to_string_lossy()))
+}
+
+/// The fields of `names::recognize`, none for a name it cannot read.
+#[derive(Default, Serialize)]
+struct Facts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    series: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    year: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    season: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    episode: Option<u32>,
+    #[serde(rename = "lastEpisode", skip_serializing_if = "Option::is_none")]
+    last_episode: Option<u32>,
+}
+
+fn recognized<S: Serializer>(path: &Path, out: S) -> Result<S::Ok, S::Error> {
+    let facts = match names::recognize(path) {
+        Recognized::Film { title, year } => Facts {
+            kind: Some("film"),
+            title: Some(title),
+            year: Some(year),
+            ..Facts::default()
+        },
+        Recognized::Episode {
+            series,
+            year,
+            season,
+            first,
+            last,
+            title,
+        } => Facts {
+            kind: Some("episode"),
+            series: Some(series),
+            title,
+            year,
+            season: Some(season),
+            episode: Some(first),
+            last_episode: (last != first).then_some(last),
+        },
+        Recognized::Unknown => Facts::default(),
+    };
+    facts.serialize(out)
 }
 
 /// Whether this has the shape `identifier` gives: nothing else can name a video.

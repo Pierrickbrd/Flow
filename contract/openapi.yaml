@@ -255,6 +255,32 @@ components:
           description: In bytes
           type: integer
           minimum: 0
+        kind:
+          description: >
+            What the name was recognised as. A film has a title and a year; an episode a series,
+            a season and an episode. Absent, as the fields below, when it was not recognised
+          type: string
+          enum: [film, episode]
+        title:
+          description: Of the film, or of the episode when its name gives one
+          type: string
+        series:
+          type: string
+        year:
+          description: Of the film, or of the series when known
+          type: integer
+        season:
+          description: 0 for the specials
+          type: integer
+          minimum: 0
+        episode:
+          description: Its number, the first when the file holds several
+          type: integer
+          minimum: 0
+        lastEpisode:
+          description: The last, when the file holds several
+          type: integer
+          minimum: 0
         progress:
           description: Where it was left, when it can be taken up again
           $ref: "#/components/schemas/Progress"

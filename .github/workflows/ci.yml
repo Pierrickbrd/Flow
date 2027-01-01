@@ -208,7 +208,9 @@ jobs:
         run: |
           export FLOW_MEDIA="$RUNNER_TEMP/media" FLOW_DATA="$RUNNER_TEMP/data"
           mkdir "$FLOW_MEDIA"
-          touch "$FLOW_MEDIA/A film.mkv"
+          # One of each the contract describes: a film, a double episode, a name not recognised.
+          touch "$FLOW_MEDIA/A film (2001).mkv" "$FLOW_MEDIA/A show - S01E01-E02 - A title.mkv" \
+            "$FLOW_MEDIA/untold.mkv"
           server/target/release/flow-server serve &
           for _ in $(seq 60); do curl -sf http://127.0.0.1:8482/health && break; sleep 1; done
           # A position first: `progress` is only in the list once there is one.
