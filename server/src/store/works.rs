@@ -291,27 +291,29 @@ impl Store {
 
     /// None also for what cannot be read back.
     pub fn work(&self, id: &str) -> Result<Option<Stored>, StoreError> {
-        let database = self.database();
-        let mut query = database
-            .prepare_cached("SELECT category, document, fetched_at FROM works WHERE id = ?1")?;
-        let found = query.query_row([id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get(2)?,
-            ))
-        });
-        Ok(found
-            .optional()?
-            .and_then(|(category, document, fetched_at)| {
-                let written: Written = serde_json::from_str(&document).ok()?;
-                Some(Stored {
-                    category: Category::parse(&category)?,
-                    document: serde_json::from_str(&document).ok()?,
-                    is_current: written.version >= VERSION,
-                    fetched_at,
-                })
-            }))
+        // The database is free again before the document, which may be long, is read.
+        let found = {
+            let database = self.database();
+            let mut query = database
+                .prepare_cached("SELECT category, document, fetched_at FROM works WHERE id = ?1")?;
+            let row = query.query_row([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get(2)?,
+                ))
+            });
+            row.optional()?
+        };
+        Ok(found.and_then(|(category, document, fetched_at)| {
+            let written: Written = serde_json::from_str(&document).ok()?;
+            Some(Stored {
+                category: Category::parse(&category)?,
+                document: serde_json::from_str(&document).ok()?,
+                is_current: written.version >= VERSION,
+                fetched_at,
+            })
+        }))
     }
 
     pub fn save_work(
