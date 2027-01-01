@@ -45,6 +45,8 @@ struct Setup {
     data: Folder,
     media: Folder,
     tmdb: Fake,
+    /// Where `tmdb` answers.
+    address: String,
     first: Fake,
     second: Fake,
     enricher: Enricher,
@@ -76,6 +78,7 @@ impl Setup {
             json!({"name": "Salt Road", "external_ids": {"imdb_id": "tt0000009"}}),
         );
         std::fs::write(data.0.join("tmdb-token"), "invented").unwrap();
+        let address = base.api.clone();
         let client = Tmdb::new(token(&data.0).unwrap(), base);
         let mut enricher = Enricher::new(store, Images::new(&data.0), Some(client), log);
         let (first, one) = Fake::start();
@@ -90,6 +93,7 @@ impl Setup {
             data,
             media,
             tmdb,
+            address,
             first,
             second,
             enricher,
@@ -514,4 +518,73 @@ fn a_request_that_times_out_is_of_its_video_alone() {
     assert!(
         LOGGED.with_borrow(|lines| lines.contains(&"TheIntroDB did not answer in time".into()))
     );
+}
+
+#[test]
+fn woken_between_two_markers_it_starts_over() {
+    let mut setup = Setup::new(&[FILM, EPISODE]);
+    // One stand-in for all, to see in which order they are asked.
+    let fake = setup.tmdb.clone();
+    let (_, other) = Fake::start();
+    fake.film(8, "High Tide", 2002);
+    fake.raw(OF_FILM, "late 200 OK", "{}");
+    setup.enricher.credits = Some(Credits::new(credits::Base {
+        theintrodb: setup.address.clone(),
+        introdb: other.api,
+        gap: Duration::ZERO,
+        timeout: Duration::from_secs(10),
+    }));
+    let store = setup.enricher.store.clone();
+    let media = setup.media;
+    let mut asked = Vec::new();
+    let mut until = |sought: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !asked.iter().any(|one| one == sought) {
+            assert!(Instant::now() < deadline, "{sought}");
+            std::thread::sleep(Duration::from_millis(10));
+            asked.extend(fake.asked());
+        }
+        asked.clone()
+    };
+
+    let wake = setup.enricher.spawn();
+    until(OF_FILM);
+    media.file("High Tide (2002).mkv");
+    let mut listing = Library::new(Some(media.0.clone())).videos().unwrap();
+    store.remember(&mut listing).unwrap();
+    wake.send(()).unwrap();
+    let asked = until(OF_EPISODE);
+
+    let at = |sought: &str| asked.iter().position(|one| one == sought).unwrap();
+    assert!(at("movie/8") < at(OF_EPISODE), "{asked:?}");
+}
+
+#[test]
+fn a_wake_does_not_cut_the_markers_of_a_pass_that_failed() {
+    let setup = Setup::new(&[FILM, EPISODE]);
+    setup.pass(NOW);
+    setup.tmdb.raw(
+        "search/movie?query=High%20Tide&primary_release_year=2002",
+        "503 Service Unavailable",
+        "",
+    );
+    setup.media.file("High Tide (2002).mkv");
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    setup.enricher.store.remember(&mut listing).unwrap();
+    let database = Connection::open(setup.data.0.join("flow.db")).unwrap();
+    database.execute_batch("DELETE FROM markers").unwrap();
+
+    // Already waiting when the pass reaches the markers.
+    let (wake, wakes) = std::sync::mpsc::sync_channel(1);
+    wake.send(()).unwrap();
+    let wake = RefCell::new(Some(wake));
+    let kept = RefCell::new(Vec::new());
+    setup.enricher.run(wakes, |_| {
+        if kept.borrow().is_empty() {
+            *kept.borrow_mut() = setup.kept();
+        }
+        wake.borrow_mut().take();
+    });
+
+    assert_eq!(kept.into_inner().len(), 2);
 }

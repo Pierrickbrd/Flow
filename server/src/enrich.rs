@@ -3,13 +3,14 @@
 //! for it.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     ops::Bound::{Excluded, Unbounded},
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
-        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -80,17 +81,28 @@ impl Enricher {
         wake
     }
 
-    /// A pass at once, then at each wake, until nobody can wake it.
+    /// A pass at once, then at each wake, until nobody can wake it. A wake that comes during
+    /// one has it start over, from between two images or two markers: what it was woken for,
+    /// a correction or a new film, does not wait for the others. So does a failure, once the
+    /// pause has passed.
     pub fn run(&self, wakes: Receiver<()>, pause: impl Fn(Duration)) {
         loop {
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
             let now = now.map_or(0, |now| now.as_secs().cast_signed());
+            let woken = Cell::new(false);
+            let waiting = || {
+                woken.set(woken.get() || wakes.try_recv().is_ok());
+                woken.get()
+            };
             // A panic, said by its hook, must not end every later pass.
-            let passed = catch_unwind(AssertUnwindSafe(|| self.pass(now)));
-            if let Err(wait) = passed.unwrap_or(Err(PAUSE)) {
+            let passed = catch_unwind(AssertUnwindSafe(|| self.pass_unless(now, &waiting)));
+            let over = if let Err(wait) = passed.unwrap_or(Err(PAUSE)) {
                 pause(wait);
-            }
-            if wakes.recv_timeout(DAY) == Err(RecvTimeoutError::Disconnected) {
+                wakes.try_recv() == Err(TryRecvError::Disconnected)
+            } else {
+                !woken.get() && wakes.recv_timeout(DAY) == Err(RecvTimeoutError::Disconnected)
+            };
+            if over {
                 return;
             }
         }
@@ -99,13 +111,18 @@ impl Enricher {
     /// Every name the list has seen, once. An error stops it, and says how long not to start
     /// over; what was done stays done.
     pub fn pass(&self, now: i64) -> Result<(), Duration> {
-        self.complete(now).map_err(|error| {
+        self.pass_unless(now, &|| false)
+    }
+
+    /// `pass`, left once `woken` says so.
+    fn pass_unless(&self, now: i64, woken: &dyn Fn() -> bool) -> Result<(), Duration> {
+        self.complete(now, woken).map_err(|error| {
             (self.log)(&format!("the works could not be completed: {error}"));
             wait_after(&error)
         })
     }
 
-    fn complete(&self, now: i64) -> Result<(), StoreError> {
+    fn complete(&self, now: i64, woken: &dyn Fn() -> bool) -> Result<(), StoreError> {
         // `now` is that of the start: what comes late in a long pass counts the time since.
         let started = Instant::now();
         self.store.drop_works_before(oldest_kept(now))?;
@@ -120,19 +137,27 @@ impl Enricher {
         let completed = self
             .tmdb
             .as_ref()
-            .map_or(Ok(()), |tmdb| self.complete_works(tmdb, now));
-        let marked = self.complete_markers(now, started);
+            .map_or(Ok(()), |tmdb| self.complete_works(tmdb, now, woken));
+        // A pass that failed is not started over for a wake: the markers go on to their end,
+        // or a failure that lasts would leave only a few of them at each pause.
+        let stop = || completed.is_ok() && woken();
+        let marked = self.complete_markers(now, started, &stop);
         completed.and(marked)
     }
 
-    fn complete_works(&self, tmdb: &Tmdb, now: i64) -> Result<(), StoreError> {
+    fn complete_works(
+        &self,
+        tmdb: &Tmdb,
+        now: i64,
+        woken: &dyn Fn() -> bool,
+    ) -> Result<(), StoreError> {
         let named = self.complete_names(tmdb, now);
         // Even after a name that failed, or one that always does would leave them waiting;
         // not when TMDB asks to wait.
         let told_to_wait = named
             .as_ref()
             .is_err_and(|error| matches!(error.downcast_ref(), Some(tmdb::Error::Busy(_))));
-        if !told_to_wait && let Err(images) = self.fetch_images(tmdb, now) {
+        if !told_to_wait && let Err(images) = self.fetch_images(tmdb, now, woken) {
             let Err(names) = named else {
                 return Err(images);
             };
@@ -148,7 +173,12 @@ impl Enricher {
     }
 
     /// Asks where the credits start of each film and episode there is whose work is kept.
-    fn complete_markers(&self, now: i64, started: Instant) -> Result<(), StoreError> {
+    fn complete_markers(
+        &self,
+        now: i64,
+        started: Instant,
+        woken: &dyn Fn() -> bool,
+    ) -> Result<(), StoreError> {
         let Some(credits) = &self.credits else {
             return Ok(());
         };
@@ -175,7 +205,12 @@ impl Enricher {
                     let week = WEEK.as_secs().cast_signed();
                     self.store.date_marker(&key, now - MARKER_AGE + week)?;
                 }
-                Found::Unasked => {}
+                // Nothing was asked: to stop here would start over at this same one.
+                Found::Unasked => continue,
+            }
+            // After one, so that a pass always gets somewhere.
+            if woken() {
+                break;
             }
         }
         Ok(())
@@ -209,7 +244,12 @@ impl Enricher {
     }
 
     /// Those that are not on the disk, or have been for too long.
-    fn fetch_images(&self, tmdb: &Tmdb, now: i64) -> Result<(), StoreError> {
+    fn fetch_images(
+        &self,
+        tmdb: &Tmdb,
+        now: i64,
+        woken: &dyn Fn() -> bool,
+    ) -> Result<(), StoreError> {
         let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
         let mut stalled = self
             .stalled_image
@@ -241,6 +281,9 @@ impl Enricher {
                     *stalled = Some(name.clone());
                     return Err(error.into());
                 }
+            }
+            if woken() {
+                break;
             }
         }
         Ok(())

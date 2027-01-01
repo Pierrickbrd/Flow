@@ -939,3 +939,71 @@ fn a_second_identifier_takes_back_what_the_title_was_given_by_the_first() {
             .contains(&"search/tv?query=Salt%20Road".to_owned())
     );
 }
+
+#[test]
+fn after_a_failure_it_starts_over_once_the_pause_has_passed() {
+    let setup = Setup::new(&["Low Tide (2001).mkv"]);
+    setup.fake.raw(
+        "search/movie?query=Low%20Tide&primary_release_year=2001",
+        "503 Service Unavailable",
+        "",
+    );
+    let (wake, wakes) = sync_channel(1);
+    let wake = RefCell::new(Some(wake));
+    let pauses = RefCell::new(Vec::new());
+
+    // Nothing wakes it: it is the second pause that lets go of the sender.
+    setup.enricher.run(wakes, |wait| {
+        pauses.borrow_mut().push(wait);
+        if pauses.borrow().len() == 2 {
+            wake.borrow_mut().take();
+        }
+    });
+
+    assert_eq!(pauses.into_inner(), [FIVE_MINUTES; 2]);
+}
+
+/// Lists "High Tide (2002)" and wakes the pass while it waits for `slow`, then gives all that
+/// was asked once `last` is.
+fn listed_meanwhile(setup: Setup, slow: &str, last: &str) -> Vec<String> {
+    setup.fake.film(8, "High Tide", 2002);
+    let fake = setup.fake.clone();
+    let store = setup.enricher.store.clone();
+    let mut asked = Vec::new();
+    let mut until = |sought: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !asked.iter().any(|one| one == sought) {
+            assert!(std::time::Instant::now() < deadline, "{sought}");
+            thread::sleep(Duration::from_millis(10));
+            asked.extend(fake.asked());
+        }
+        asked.clone()
+    };
+    let wake = setup.enricher.spawn();
+    until(slow);
+    setup.media.file("High Tide (2002).mkv");
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    store.remember(&mut listing).unwrap();
+    wake.send(()).unwrap();
+    until(last)
+}
+
+#[test]
+fn woken_between_two_images_it_starts_over() {
+    let setup = illustrated();
+    // The first of the names, in the order they are asked in.
+    let first = *IMAGES
+        .iter()
+        .min_by_key(|asked| asked.rsplit('/').next())
+        .unwrap();
+    let last = *IMAGES
+        .iter()
+        .max_by_key(|asked| asked.rsplit('/').next())
+        .unwrap();
+    setup.fake.raw(first, "late 200 OK", first);
+
+    let asked = listed_meanwhile(setup, first, last);
+
+    let at = |sought: &str| asked.iter().position(|one| one == sought).unwrap();
+    assert!(at("movie/8") < at(last), "{asked:?}");
+}
