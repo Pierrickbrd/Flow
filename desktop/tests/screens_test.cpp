@@ -191,7 +191,7 @@ private slots:
                  int(Qt::PlainText));
         QVERIFY(screens.showing(u"Films"_s));
         QVERIFY(screens.showing(u"Sombre"_s));
-        QVERIFY(screens.showing(u"Dossiers illisibles (2) : Perdu, Illisible"_s));
+        QVERIFY(screens.showing(u"Dossiers illisibles ou vides (2) : Perdu, Illisible"_s));
         QVERIFY(!screens.showing(back));
         QVERIFY(!screens.showing(loading));
     }

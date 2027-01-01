@@ -38,7 +38,7 @@ public:
     QUrl server() const { return m_server; }
     // Each video with its id, its name and its folder.
     QVariantList videos() const { return m_videos; }
-    // The folders the server could not read.
+    // The folders the server could not read, or that held videos and are now empty.
     QStringList skipped() const { return m_skipped; }
     QString error() const { return m_error; }
     bool loading() const { return m_reply != nullptr; }
@@ -49,7 +49,8 @@ public:
 
     Q_INVOKABLE void reload();
     // The list again once every position has left, without a word: a failure keeps what is there.
-    // While a position cannot be sent, the list is not asked for.
+    // While a position cannot be sent, the list is not asked for, unless the server answered 503:
+    // that video may be away for long.
     Q_INVOKABLE void refresh();
     // Sends what waits, a position the server could not take included.
     Q_INVOKABLE void send();
@@ -76,6 +77,7 @@ private:
     };
 
     void ask();
+    void next();
     void sent(const QString &id, const Told &told);
     void read();
     void drop();
@@ -89,6 +91,8 @@ private:
     QNetworkReply *m_put = nullptr;
     // By identifier, what to send next.
     QHash<QString, Told> m_waiting;
+    // Answered 503: sent again by refresh() or send(), not with the next position kept.
+    QHash<QString, Told> m_refused;
     // A list is wanted once the positions have left; and the one asked for is that one.
     bool m_stale = false;
     bool m_quiet = false;

@@ -84,6 +84,15 @@ qint64 sinceBoot()
     return qint64(now.tv_sec) * 1000 + now.tv_nsec / 1'000'000;
 }
 
+// Notes where a video was left as the server would: past its share, it is seen.
+void note(QVariantMap &progress, const QString &id, double position, double duration)
+{
+    if (position <= duration * seenPast)
+        progress.insert(id, QVariantMap{{u"position"_s, position}, {u"duration"_s, duration}});
+    else
+        progress.remove(id);
+}
+
 // Why the list did not come, in words for the screen; empty when it did, and then `answer` is
 // what it said.
 QString failureOf(QNetworkReply &reply, QJsonObject &answer)
@@ -164,10 +173,7 @@ void Catalogue::keep(const QString &id, double position, double duration)
         return;
     // As the server will have it: a video chosen again may not wait for the list.
     const QVariantMap before = m_progress;
-    if (at <= duration * seenPast)
-        m_progress.insert(id, QVariantMap{{u"position"_s, at}, {u"duration"_s, duration}});
-    else
-        m_progress.remove(id);
+    note(m_progress, id, at, duration);
     if (m_progress != before)
         emit progressChanged();
     // A list being read again may not know this position yet: asked anew once it has left.
@@ -177,18 +183,28 @@ void Catalogue::keep(const QString &id, double position, double duration)
         emit loadingChanged();
     }
     m_waiting.insert(id, {at, duration, sinceBoot()});
+    m_refused.remove(id);
     if (m_put)
         return;
-    send();
+    // Not send(): what was answered 503 would be tried again every few seconds while a video
+    // plays, and ahead of this one when the window closes.
+    next();
     emit sendingChanged();
 }
 
-// Sends what waits, one request after the other, then asks for the list if it is wanted.
-// A position the server could not take waits for the next call: nothing is tried in a loop.
 void Catalogue::send()
 {
     if (m_put)
         return;
+    m_waiting.insert(m_refused);
+    m_refused.clear();
+    next();
+}
+
+// Sends what waits, one request after the other, then asks for the list if it is wanted.
+// A position the server could not take waits for the next order: nothing is tried in a loop.
+void Catalogue::next()
+{
     if (m_waiting.isEmpty()) {
         if (m_stale) {
             m_stale = false;
@@ -224,7 +240,15 @@ void Catalogue::sent(const QString &id, const Told &told)
     // A 4xx would be refused again, and the list says what the server has instead.
     if (failure == QNetworkReply::NoError || (status >= 400 && status < 500)) {
         m_resent = false;
-        send();
+        next();
+    } else if (status == 503) {
+        // The disk of this video is away, or its folder was emptied, and that may last: the
+        // others and the list do not wait for it.
+        m_resent = false;
+        m_failed = sinceBoot();
+        if (!m_waiting.contains(id))
+            m_refused.insert(id, told);
+        next();
     } else {
         if (!m_waiting.contains(id))
             m_waiting.insert(id, told);
@@ -234,7 +258,7 @@ void Catalogue::sent(const QString &id, const Told &told)
         // An idle connection closed by the server as this left on it: once more, and at once,
         // for the window may be waiting to close.
         if (failure == QNetworkReply::RemoteHostClosedError && !std::exchange(m_resent, true))
-            send();
+            next();
     }
     if (!m_put)
         emit sendingChanged();
@@ -296,6 +320,9 @@ void Catalogue::read()
         if (folder.isString())
             skipped.append(folder.toString());
     }
+    // The server has an older one, or none, of those it could not take.
+    for (auto told = m_refused.cbegin(); told != m_refused.cend(); ++told)
+        note(progress, told.key(), told->position, told->duration);
     if (m_progress != progress) {
         m_progress = progress;
         emit progressChanged();

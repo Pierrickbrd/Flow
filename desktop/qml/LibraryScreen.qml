@@ -87,7 +87,7 @@ FocusScope {
         elide: Text.ElideRight
         maximumLineCount: 1
         visible: catalogue.skipped.length > 0
-        text: qsTr("Dossiers illisibles (%1) : ").arg(catalogue.skipped.length) + Array.from(catalogue.skipped).join(", ")
+        text: qsTr("Dossiers illisibles ou vides (%1) : ").arg(catalogue.skipped.length) + Array.from(catalogue.skipped).join(", ")
         color: "#95a3a1"
         font.pixelSize: 14
     }

@@ -502,7 +502,7 @@ private slots:
         catalogue.keep(u"0000000000000001"_s, 40, 100);
         catalogue.refresh();
         QTRY_COMPARE(server.held.size(), 1);
-        server.held[0]->write(httpResponse({}, "503 Service Unavailable"));
+        server.held[0]->write(httpResponse({}, "500 Internal Server Error"));
         // Nothing is tried in a loop, and no list is read over what was not kept.
         QTRY_VERIFY(!catalogue.sending());
         QVERIFY(!catalogue.loading());
@@ -513,6 +513,97 @@ private slots:
         QCOMPARE(server.requests[1], "PUT /videos/0000000000000001/progress HTTP/1.1");
         QCOMPARE(unaged(server.bodies[1]), R"({"duration":100,"position":40})");
         QCOMPARE(server.requests[2], "GET /videos HTTP/1.1");
+    }
+
+    void a_position_answered_503_holds_back_neither_the_others_nor_the_list()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        const QString first = u"0000000000000001"_s;
+        catalogue.keep(first, 40, 100);
+        catalogue.keep(u"0000000000000002"_s, 50, 100);
+        catalogue.refresh();
+        // Its folder is empty, or its disk away: that may last.
+        const QByteArray away = httpResponse({}, "503 Service Unavailable");
+        QTRY_COMPARE(server.held.size(), 1);
+        server.held[0]->write(away);
+        QTRY_COMPARE(server.held.size(), 2);
+        QCOMPARE(server.requests[1], "PUT /videos/0000000000000002/progress HTTP/1.1");
+        server.held[1]->write(httpResponse({}, "204 No Content"));
+        QTRY_COMPARE(server.held.size(), 3);
+        QCOMPARE(server.requests[2], "GET /videos HTTP/1.1");
+        // What the server has is older than what it could not take.
+        server.held[2]->write(httpResponse(
+            R"({"videos":[{"id":"0000000000000001","name":"a",)"
+            R"("progress":{"position":30,"duration":100}}]})"));
+        QTRY_COMPARE(catalogue.videos().size(), 1);
+        QCOMPARE(catalogue.progress()[first].toMap()[u"position"_s], 40.0);
+        QVERIFY(!catalogue.sending());
+
+        // Kept for the next order, and again after it.
+        for (int i = 3; i < 7; i += 2) {
+            catalogue.refresh();
+            QTRY_COMPARE(server.held.size(), i + 1);
+            QCOMPARE(server.requests[i], "PUT /videos/0000000000000001/progress HTTP/1.1");
+            server.held[i]->write(away);
+            QTRY_COMPARE(server.held.size(), i + 2);
+            QCOMPARE(server.requests[i + 1], "GET /videos HTTP/1.1");
+        }
+    }
+
+    void a_position_answered_503_does_not_leave_with_the_next_one_kept()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        server.held[0]->write(httpResponse({}, "503 Service Unavailable"));
+        QTRY_VERIFY(!catalogue.sending());
+
+        // As the player tells it every few seconds.
+        server.silent = false;
+        for (int position : {50, 60}) {
+            catalogue.keep(u"0000000000000002"_s, position, 100);
+            QTRY_VERIFY(!catalogue.sending());
+        }
+        QCOMPARE(server.requests.size(), 3);
+        QCOMPARE(server.requests[1], "PUT /videos/0000000000000002/progress HTTP/1.1");
+        QCOMPARE(server.requests[2], "PUT /videos/0000000000000002/progress HTTP/1.1");
+
+        catalogue.send();
+        QTRY_COMPARE(server.requests.size(), 4);
+        QCOMPARE(server.requests[3], "PUT /videos/0000000000000001/progress HTTP/1.1");
+    }
+
+    void a_newer_position_replaces_one_answered_503()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        const QString id = u"0000000000000001"_s;
+        const QByteArray away = httpResponse({}, "503 Service Unavailable");
+        catalogue.keep(id, 40, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        // While the other is on its way: it leaves next, and is the one kept.
+        catalogue.keep(id, 50, 100);
+        server.held[0]->write(away);
+        QTRY_COMPARE(server.held.size(), 2);
+        QCOMPARE(unaged(server.bodies[1]), R"({"duration":100,"position":50})");
+        server.held[1]->write(away);
+        QTRY_VERIFY(!catalogue.sending());
+
+        server.silent = false;
+        catalogue.keep(id, 60, 100);
+        QTRY_VERIFY(!catalogue.sending());
+        QCOMPARE(server.bodies.size(), 3);
+        QCOMPARE(unaged(server.bodies[2]), R"({"duration":100,"position":60})");
+        catalogue.send();
+        QVERIFY(!catalogue.sending());
     }
 
     void a_position_that_waited_says_how_long()
@@ -527,7 +618,7 @@ private slots:
         QTRY_COMPARE(server.held.size(), 1);
         // Said of nothing that leaves at once.
         QVERIFY(!server.bodies[0].contains("age"));
-        server.held[0]->write(httpResponse({}, "503 Service Unavailable"));
+        server.held[0]->write(httpResponse({}, "500 Internal Server Error"));
         QTRY_VERIFY(!catalogue.sending());
         QTest::qWait(1100);
         server.silent = false;
