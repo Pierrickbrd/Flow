@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    matching::{Candidate, Kind},
+    matching::{Candidate, Held, Kind},
     tmdb::is_image_name,
 };
 
@@ -194,6 +194,16 @@ pub fn season_list(details: &Value) -> Vec<(u32, String)> {
         .filter_map(|season| Some((number(season, "season_number")?, text(season, "name"))))
         .take(SEASONS)
         .collect()
+}
+
+/// Whether a series has every season held, and as many episodes of it.
+pub fn has_seasons(details: &Value, held: &Held) -> bool {
+    held.iter().all(|(&season, &episode)| {
+        list(details, "seasons").iter().any(|its| {
+            number(its, "season_number") == Some(season)
+                && number(its, "episode_count").is_some_and(|count| count >= episode)
+        })
+    })
 }
 
 /// The results of a search, of films or of series.

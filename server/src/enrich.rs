@@ -18,12 +18,12 @@ use std::{
 
 use crate::{
     credits::{Credits, Found, Media},
-    document::{Category, Document, candidates, pages, season_list},
+    document::{Category, Document, candidates, has_seasons, pages, season_list},
     images::Images,
     markers::{self, Key, MARKER_AGE, key_of},
     matching::{
-        Choice, Kind, Match, Name, Step, choose, is_stale, next_step, oldest_kept, parse_work,
-        settled_names, work_id,
+        Choice, Held, Kind, Match, Name, Step, choose, held_by_name, is_stale, next_step,
+        oldest_kept, parse_work, settled_names, work_id,
     },
     store::{Store, StoreError},
     tmdb::{self, Tmdb},
@@ -37,6 +37,8 @@ const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// French first, which the titles are kept in; then English, which many files are named in.
 const LANGUAGES: [&str; 2] = [tmdb::FRENCH, "en-US"];
+/// More series of one title than this are not told apart by their seasons.
+const NAMESAKES: usize = 5;
 /// shortcut: a homonym past these pages of results, sorted by popularity, is not seen. To lift
 /// if one is taken for another.
 const PAGES: u32 = 5;
@@ -290,12 +292,11 @@ impl Enricher {
 
     fn complete_names(&self, tmdb: &Tmdb, now: i64) -> Result<(), StoreError> {
         let paths = self.store.present_paths()?;
-        let paths = paths.iter().map(PathBuf::as_path);
-        let names = settled_names(paths, &self.store.corrected()?);
-        let names: BTreeSet<Name> = names.into_iter().flatten().collect();
+        let found = settled_names(paths.iter().map(PathBuf::as_path), &self.store.corrected()?);
+        let names = held_by_name(&paths, found);
         // A second identifier under a title: what the first gave it no longer holds.
-        for name in &names {
-            if name.tmdb.is_some() && !name.is_alone(&names) {
+        for name in names.keys() {
+            if name.tmdb.is_some() && !name.is_alone(names.keys()) {
                 self.store.forget_copy(name)?;
                 self.store.mark_shared(name)?;
             }
@@ -306,10 +307,10 @@ impl Enricher {
         let wrapped = after.iter().flat_map(|after| names.range(..=after));
         let mut tried = BTreeSet::new();
         let mut last = after.clone();
-        for name in names.range((from, Unbounded)).chain(wrapped) {
+        for (name, _) in names.range((from, Unbounded)).chain(wrapped) {
             // A correction made meanwhile goes first: it does not wait for the other names.
             for (corrected, work) in self.store.awaiting()? {
-                if !names.contains(&corrected) || !tried.insert((corrected.clone(), work)) {
+                if !names.contains_key(&corrected) || !tried.insert((corrected.clone(), work)) {
                     continue;
                 }
                 if let Err(error) = self.attempt(tmdb, &corrected, &names, now) {
@@ -341,7 +342,7 @@ impl Enricher {
         &self,
         tmdb: &Tmdb,
         name: &Name,
-        names: &BTreeSet<Name>,
+        names: &BTreeMap<Name, Held>,
         now: i64,
     ) -> Result<(), StoreError> {
         let found = self.store.matched(name)?;
@@ -362,7 +363,7 @@ impl Enricher {
         tmdb: &Tmdb,
         name: &Name,
         existing: Option<&Match>,
-        names: &BTreeSet<Name>,
+        names: &BTreeMap<Name, Held>,
         now: i64,
     ) -> Result<(), StoreError> {
         let (work, searched) = match next_step(existing, now) {
@@ -371,7 +372,13 @@ impl Enricher {
             Step::Search => {
                 let id = match name.tmdb {
                     Some(id) => Some(id),
-                    None => search(tmdb, name)?,
+                    None => match search(tmdb, name)? {
+                        Choice::One(id) => Some(id),
+                        Choice::Doubt(ids) => names
+                            .get(name)
+                            .map_or(Ok(None), |held| tell_apart(tmdb, &ids, held))?,
+                        Choice::Nothing => None,
+                    },
                 };
                 (id.map(|id| work_id(name.kind, id)), true)
             }
@@ -393,7 +400,7 @@ impl Enricher {
             && !existing.is_some_and(|found| found.manual)
             && name.kind == Kind::Show
             && name.tmdb.is_some()
-            && name.is_alone(names)
+            && name.is_alone(names.keys())
         {
             self.store.save_copy(name, work, now)?;
         }
@@ -440,7 +447,7 @@ fn wait_after(error: &StoreError) -> Duration {
 
 /// In each language, with the year first, which TMDB then holds to; without it if that finds
 /// nothing, for a year one off. A doubt ends the search.
-fn search(tmdb: &Tmdb, name: &Name) -> Result<Option<u64>, tmdb::Error> {
+fn search(tmdb: &Tmdb, name: &Name) -> Result<Choice, tmdb::Error> {
     let years = [name.year, None];
     let years = &years[..1 + usize::from(name.year.is_some())];
     for language in LANGUAGES {
@@ -454,14 +461,31 @@ fn search(tmdb: &Tmdb, name: &Name) -> Result<Option<u64>, tmdb::Error> {
                     break;
                 }
             }
-            match choose(&name.title, name.year, &found) {
-                Choice::One(id) => return Ok(Some(id)),
-                Choice::Doubt => return Ok(None),
-                Choice::Nothing => {}
+            let choice = choose(&name.title, name.year, &found);
+            if choice != Choice::Nothing {
+                return Ok(choice);
             }
         }
     }
-    Ok(None)
+    Ok(Choice::Nothing)
+}
+
+/// Of several series of one title, the only one that has every season and episode held.
+fn tell_apart(tmdb: &Tmdb, ids: &[u64], held: &Held) -> Result<Option<u64>, tmdb::Error> {
+    // A film holds no season.
+    if held.is_empty() || ids.len() > NAMESAKES {
+        return Ok(None);
+    }
+    let mut left = Vec::new();
+    for &id in ids {
+        if found(tmdb.show(id))?.is_some_and(|details| has_seasons(&details, held)) {
+            left.push(id);
+        }
+    }
+    Ok(match left[..] {
+        [id] => Some(id),
+        _ => None,
+    })
 }
 
 /// `None` for what TMDB does not have.

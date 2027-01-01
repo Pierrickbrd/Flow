@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use unicode_normalization::UnicodeNormalization;
@@ -123,6 +123,25 @@ pub fn settled_names<'a>(
     names
 }
 
+/// The highest episode the files of a series hold of each of its seasons, specials apart.
+pub type Held = BTreeMap<u32, u32>;
+
+/// Each name, with what the files of that name hold: `names` is that of `paths`, in order.
+pub fn held_by_name(paths: &[PathBuf], names: Vec<Option<Name>>) -> BTreeMap<Name, Held> {
+    let mut held: BTreeMap<Name, Held> = BTreeMap::new();
+    for (path, name) in paths.iter().zip(names) {
+        let Some(name) = name else { continue };
+        let seasons = held.entry(name).or_default();
+        if let Recognized::Episode { season, last, .. } = names::recognize(path)
+            && season > 0
+        {
+            let highest = seasons.entry(season).or_default();
+            *highest = last.max(*highest);
+        }
+    }
+    held
+}
+
 /// Whether this is the identifier of a work of this kind, written as `work_id` writes it.
 pub fn is_work_of(kind: Kind, work: &str) -> bool {
     parse_work(work).is_some_and(|(its, id)| its == kind && work == work_id(its, id))
@@ -147,11 +166,11 @@ pub struct Candidate {
     pub year: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     One(u64),
-    /// Several could be it: none is taken.
-    Doubt,
+    /// Several could be it: these.
+    Doubt(Vec<u64>),
     Nothing,
 }
 
@@ -177,7 +196,7 @@ pub fn choose(title: &str, year: Option<u32>, candidates: &[Candidate]) -> Choic
     match ids[..] {
         [] => Choice::Nothing,
         [id] => Choice::One(id),
-        _ => Choice::Doubt,
+        _ => Choice::Doubt(ids),
     }
 }
 

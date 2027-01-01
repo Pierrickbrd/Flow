@@ -260,7 +260,8 @@ fn without_a_year_the_next_pages_are_read_and_may_raise_a_doubt() {
     setup.enricher.pass(NOW).unwrap();
 
     assert_eq!(setup.matched(Kind::Show, "Salt Road", None), Some(None));
-    assert_eq!(setup.fake.asked().len(), 2);
+    // Two pages, then the seasons of each of the two.
+    assert_eq!(setup.fake.asked().len(), 4);
 }
 
 #[test]
@@ -1206,4 +1207,67 @@ fn a_correction_that_always_fails_does_not_keep_every_name_waiting() {
     assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES));
 
     assert_eq!(setup.film("Alpha", 2000), work("movie-1"));
+}
+
+/// Two series of one title: the first has one season of 25, the second two seasons of 10 and 8.
+fn namesakes(files: &[&str]) -> Setup {
+    let setup = Setup::new(files);
+    let namesake = |id| json!({"id": id, "name": "Salt Road", "first_air_date": "2000-01-01"});
+    setup.fake.says(
+        "search/tv?query=Salt%20Road",
+        json!({"results": [namesake(8), namesake(9)]}),
+    );
+    let season = |number, count| json!({"season_number": number, "episode_count": count});
+    setup.fake.says(
+        "tv/8",
+        json!({"name": "Salt Road", "seasons": [season(1, 25)]}),
+    );
+    setup.fake.says(
+        "tv/9",
+        json!({"name": "Salt Road", "seasons": [season(0, 3), season(1, 10), season(2, 8)]}),
+    );
+    setup
+}
+
+#[test]
+fn of_two_series_of_one_title_the_one_that_has_the_seasons_and_episodes_held_is_taken() {
+    for (files, taken) in [
+        // Only one has a second season.
+        (
+            &["Salt Road S01E01.mkv", "Salt Road S02E08.mkv"][..],
+            work("tv-9"),
+        ),
+        // Only one goes as far as this episode, the last of a double one.
+        (&["Salt Road S01E10-E11.mkv"][..], work("tv-8")),
+        // Both could be it, and neither could.
+        (&["Salt Road S01E02.mkv"][..], Some(None)),
+        (&["Salt Road S03E01.mkv"][..], Some(None)),
+        // Specials are numbered every which way.
+        (&["Salt Road S00E01.mkv"][..], Some(None)),
+    ] {
+        let setup = namesakes(files);
+
+        setup.enricher.pass(NOW).unwrap();
+
+        assert_eq!(
+            setup.matched(Kind::Show, "Salt Road", None),
+            taken,
+            "{files:?}"
+        );
+    }
+}
+
+#[test]
+fn more_than_five_series_of_one_title_are_not_told_apart() {
+    let setup = Setup::new(&["Salt Road S01E01.mkv"]);
+    let namesake = |id| json!({"id": id, "name": "Salt Road"});
+    setup.fake.says(
+        "search/tv?query=Salt%20Road",
+        json!({"results": (1..=6).map(namesake).collect::<Vec<_>>()}),
+    );
+
+    setup.enricher.pass(NOW).unwrap();
+
+    assert_eq!(setup.matched(Kind::Show, "Salt Road", None), Some(None));
+    assert_eq!(setup.fake.asked(), ["search/tv?query=Salt%20Road"]);
 }

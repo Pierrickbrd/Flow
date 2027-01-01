@@ -46,6 +46,9 @@ the server, the application and the API share one version.
 - No route takes a corrected video back to automatic matching, and adding `[tmdbid-N]` to its name changes nothing
   unless two files of its title have been there.
 - A correction is not checked with TMDB: an identifier it does not know leaves the video without a work.
+- Series of one title with no year in their folder are told apart by the seasons and episodes held; when several
+  have them all, none is taken. Files numbered otherwise than TMDB can lead to the wrong one, and a season that
+  arrives later and settles the doubt is used within a week.
 - Titles are compared on their letters and digits only, which can rarely match the wrong work.
 - A marker made for another cut of a film is ignored, and the second service is then not asked.
 - An image TMDB refuses is not asked for again until the server restarts.

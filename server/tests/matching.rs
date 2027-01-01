@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::path::PathBuf;
 
 use flow_server::matching::{
-    Candidate, Choice, Kind, Match, Name, Step, choose, is_stale, name_of, names_of, next_step,
-    oldest_kept, parse_work, work_id,
+    Candidate, Choice, Kind, Match, Name, Step, choose, held_by_name, is_stale, name_of, names_of,
+    next_step, oldest_kept, parse_work, work_id,
 };
 
 const DAY: i64 = 24 * 3600;
@@ -43,9 +45,14 @@ fn the_title_and_the_year_decide_and_a_doubt_chooses_nothing() {
         ("The Amber Gate", Some(2010), &two_years, Choice::One(2)),
         ("The Amber Gate", Some(1991), &two_years, Choice::One(1)),
         ("The Amber Gate", Some(2000), &two_years, Choice::Nothing),
-        ("The Amber Gate", None, &two_years, Choice::Doubt),
-        ("Twin", Some(2000), &twins, Choice::Doubt),
-        ("Twin", Some(2001), &twins, Choice::Doubt),
+        (
+            "The Amber Gate",
+            None,
+            &two_years,
+            Choice::Doubt(vec![1, 2]),
+        ),
+        ("Twin", Some(2000), &twins, Choice::Doubt(vec![1, 2])),
+        ("Twin", Some(2001), &twins, Choice::Doubt(vec![1, 2])),
         ("Near", Some(2001), &neighbours, Choice::One(2)),
         ("Near", Some(2002), &neighbours, Choice::One(2)),
         ("Near", Some(2003), &neighbours, Choice::Nothing),
@@ -207,4 +214,24 @@ fn a_series_numbered_on_some_files_only_is_one_name() {
         named(&["Twin (2000) [tmdbid-1].mkv", "Twin (2000).mkv"]),
         [Some(1), None]
     );
+}
+
+#[test]
+fn the_highest_episode_of_each_season_is_held_whatever_the_order_and_specials_are_not() {
+    let paths: Vec<PathBuf> = [
+        "Salt Road S01E11-E12.mkv",
+        "Salt Road S01E02.mkv",
+        "Salt Road S02E01.mkv",
+        "Salt Road S00E40.mkv",
+        "holiday.mkv",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+
+    let names = names_of(paths.iter().map(PathBuf::as_path));
+    let held = held_by_name(&paths, names);
+
+    let seasons: Vec<_> = held.into_values().collect();
+    assert_eq!(seasons, [BTreeMap::from([(1, 12), (2, 1)])]);
 }
