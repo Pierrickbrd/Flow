@@ -64,8 +64,11 @@ static WALKS: Semaphore = Semaphore::const_new(WALKS_AT_ONCE);
 static LOOKS: Semaphore = Semaphore::const_new(8);
 /// For a free place and the reading together: a dead disk holds both for ever.
 const WAIT: Duration = Duration::from_secs(30);
-/// The database is used by one at a time: the others wait without holding a thread.
+/// The short uses of the database go one at a time: the others wait without holding a thread.
 static STORE: Semaphore = Semaphore::const_new(1);
+/// The readings of the whole library, one at a time too, apart: a position to keep and a video
+/// to open do not wait for one.
+static LIBRARY: Semaphore = Semaphore::const_new(1);
 /// Positions are kept in tasks of their own, which the limit on connections does not count:
 /// so many at once, the others are refused and told again later.
 static KEEPS: Semaphore = Semaphore::const_new(8);
@@ -166,7 +169,7 @@ async fn health() -> impl IntoResponse {
 async fn listed(app: &App) -> Result<Listing, Response> {
     let library = app.library.clone();
     let mut listing = blocking(&WALKS, &MEDIA, WAIT, app.log, move || library.videos()).await?;
-    let (listing, noted) = stored(app, move |store| {
+    let (listing, noted) = stored(&STORE, app, move |store| {
         let noted = store.remember(&mut listing);
         Ok((listing, noted))
     })
@@ -183,7 +186,7 @@ async fn listed(app: &App) -> Result<Listing, Response> {
 async fn find(app: &App, id: String) -> Result<Option<PathBuf>, Response> {
     let sought = id.clone();
     // A table that cannot be read is logged, and a reading of the folder does without it.
-    if let Ok(Some(path)) = stored(app, move |store| store.path(&sought)).await {
+    if let Ok(Some(path)) = stored(&STORE, app, move |store| store.path(&sought)).await {
         let found = at(app, path).await?;
         if found.is_some() {
             return Ok(found);
@@ -234,7 +237,7 @@ async fn videos(State(app): State<App>) -> Response {
         }
         Ok(listing)
     };
-    match stored(&app, complete).await {
+    match stored(&LIBRARY, &app, complete).await {
         Ok(listing) => Json(listing).into_response(),
         Err(answer) => answer,
     }
@@ -295,7 +298,8 @@ async fn find_and_keep(app: App, id: String, progress: Progress, arrived: System
         Ok(None) => return no_such_video(),
         Err(answer) => return answer,
     }
-    match stored(&app, move |store| store.keep(&id, progress, arrived)).await {
+    let kept = move |store: &Store| store.keep(&id, progress, arrived);
+    match stored(&STORE, &app, kept).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(answer) => answer,
     }
@@ -338,13 +342,15 @@ fn title_in(q: &str) -> Option<&str> {
 }
 
 /// The database writes to the disk and waits for it: off the asynchronous threads too.
+/// `places` is [`STORE`] or [`LIBRARY`].
 async fn stored<T: Send + 'static>(
+    places: &'static Semaphore,
     app: &App,
     work: impl FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
 ) -> Result<T, Response> {
     let store = app.store.clone();
     let work = move || work(&store).map_err(io::Error::other);
-    blocking(&STORE, &PROGRESS, WAIT, app.log, work).await
+    blocking(places, &PROGRESS, WAIT, app.log, work).await
 }
 
 /// The file of a `what`, whole or the part asked for. Its length is that of the file opened here, not of
@@ -587,10 +593,9 @@ mod tests {
         assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    // Here and not in tests/: only from inside can the walk be held back.
-    #[tokio::test]
-    async fn a_caller_gone_during_the_walk_still_has_its_progress_kept() {
-        let folder = std::env::temp_dir().join(format!("flow-test-left-{}", std::process::id()));
+    /// A server of one video, in a folder of this name, and the identifier of that video.
+    fn one_video(name: &str) -> (PathBuf, App, String) {
+        let folder = std::env::temp_dir().join(format!("flow-test-{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("media")).unwrap();
         fs::write(folder.join("media/a.mkv"), "film").unwrap();
         let library = Arc::new(Library::new(Some(folder.join("media"))));
@@ -603,17 +608,27 @@ mod tests {
             tmdb: None,
             log: unheard,
         };
-        let request = Request::builder()
+        (folder, app, id)
+    }
+
+    fn a_progress() -> Request {
+        Request::builder()
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(r#"{"position":100,"duration":1000}"#))
-            .unwrap();
+            .unwrap()
+    }
+
+    // Here and not in tests/: only from inside can the walk be held back.
+    #[tokio::test]
+    async fn a_caller_gone_during_the_walk_still_has_its_progress_kept() {
+        let (folder, app, id) = one_video("left");
         let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
 
         let asked = SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let keeping = keep(State(app.clone()), extract::Path(id.clone()), request);
+        let keeping = keep(State(app.clone()), extract::Path(id.clone()), a_progress());
         // Held two seconds: a write dated from then could not pass for one dated from the
         // arrival, which is within a second of `asked`.
         let gone = tokio::time::timeout(Duration::from_millis(2100), keeping).await;
@@ -636,6 +651,39 @@ mod tests {
             .query_row("SELECT updated_at FROM progress", [], |row| row.get(0))
             .unwrap();
         assert!(dated <= asked + 1, "{dated} > {asked} + 1");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    // Here and not in tests/: only from inside can a reading be held back.
+    #[tokio::test]
+    async fn neither_a_position_nor_a_file_waits_for_a_reading_of_the_library() {
+        let (folder, app, id) = one_video("library");
+        let mut listing = app.library.videos().unwrap();
+        app.store.remember(&mut listing).unwrap();
+        let routes = router(app.clone());
+        let get = |uri: &str| {
+            let request = Request::get(uri).header(header::HOST, "localhost");
+            let request = request.body(Body::empty()).unwrap();
+            tower::ServiceExt::oneshot(routes.clone(), request)
+        };
+        let _reading = LIBRARY.acquire().await.unwrap();
+
+        for uri in [
+            "/videos",
+            "/works",
+            "/works/filters",
+            "/works/tv-9",
+            "/home",
+        ] {
+            let held = tokio::time::timeout(Duration::from_millis(50), get(uri)).await;
+            assert!(held.is_err(), "{uri} was not held back");
+        }
+        let kept = keep(State(app), extract::Path(id.clone()), a_progress());
+        let kept = tokio::time::timeout(LONG / 6, kept).await.unwrap();
+        assert_eq!(kept.status(), StatusCode::NO_CONTENT);
+        let sent = get(&format!("/videos/{id}/file"));
+        let sent = tokio::time::timeout(LONG / 6, sent).await.unwrap().unwrap();
+        assert_eq!(sent.status(), StatusCode::OK);
         fs::remove_dir_all(folder).unwrap();
     }
 

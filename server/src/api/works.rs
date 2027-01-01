@@ -10,7 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{App, WAIT, failure, no_such, search::relayed, send, stored, title_in};
+use super::{App, LIBRARY, WAIT, failure, no_such, search::relayed, send, stored, title_in};
 use crate::{
     document::Category,
     store::{Store, StoreError, Stored},
@@ -49,7 +49,7 @@ pub(super) async fn list(
             files: grid::files(&alone, &asked),
         })
     };
-    match stored(&app, shown).await {
+    match stored(&LIBRARY, &app, shown).await {
         Ok(shown) => Json(shown).into_response(),
         Err(answer) => answer,
     }
@@ -84,7 +84,7 @@ pub(super) async fn within<T: Serialize + Send + 'static>(
             "this is asked by category=films, series or animes, or for all",
         );
     };
-    match stored(&app, move |store| read(store, category)).await {
+    match stored(&LIBRARY, &app, move |store| read(store, category)).await {
         Ok(found) => Json(found).into_response(),
         Err(answer) => answer,
     }
@@ -144,7 +144,7 @@ pub(super) async fn one(
     State(app): State<App>,
     extract::Path(id): extract::Path<String>,
 ) -> Response {
-    match stored(&app, move |store| whole(store, id)).await {
+    match stored(&LIBRARY, &app, move |store| whole(store, id)).await {
         Ok(Some(page)) => Json(page).into_response(),
         Ok(None) => no_such("work"),
         Err(answer) => answer,

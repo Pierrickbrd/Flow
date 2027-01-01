@@ -7,7 +7,7 @@ use axum::{
 };
 use serde_json::Value;
 
-use super::{App, BODY_WAIT, failure, find, no_such_video, object_in, stored};
+use super::{App, BODY_WAIT, STORE, failure, find, no_such_video, object_in, stored};
 use crate::{
     library::is_identifier,
     matching::{is_work_of, names_of},
@@ -49,7 +49,8 @@ pub(super) async fn work(
         Ok(None) => return no_such_video(),
         Err(answer) => return answer,
     }
-    match stored(&app, move |store| correct(store, &id, work.as_deref())).await {
+    let corrected = move |store: &Store| correct(store, &id, work.as_deref());
+    match stored(&STORE, &app, corrected).await {
         Ok(Corrected::Done) => {
             // The work is fetched now.
             app.wake();
