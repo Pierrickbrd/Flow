@@ -8,7 +8,8 @@ validated against the schema given for 200. It says how many it drove, and refus
 none: a check that reads nothing would pass everything. Likewise, told by FLOW_MEDIA that the
 server has videos, it refuses an empty list: no item of it would be checked. The first film
 and the first series listed are asked for whole, and a letter is sought among the works: no
-other route is driven with a parameter. Only a server on this machine is asked: http://127.0.0.1:<port>, localhost or [::1].
+other route is driven with a parameter. Only a server on this machine is asked:
+http://127.0.0.1:<port>, localhost or [::1].
 """
 
 import json

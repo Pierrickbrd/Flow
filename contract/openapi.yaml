@@ -969,7 +969,7 @@ components:
           description: >
             What to go on with: the last played of those not seen to their end, else the episode
             on the disk after the last one seen, else the first. Specials are only ever taken up
-            again. Null when there is nothing to play
+            again: null when nothing else is on the disk and none of them is left part way
           oneOf:
             - $ref: "#/components/schemas/Resume"
             - type: "null"
