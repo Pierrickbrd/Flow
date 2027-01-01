@@ -36,7 +36,7 @@ public:
 
     // FLOW_SERVER, or this machine's; empty when FLOW_SERVER is refused.
     QUrl server() const { return m_server; }
-    // Each video with its id, its name and its folder.
+    // Each video with its id, its name as shown and its folder, in the order shown.
     QVariantList videos() const { return m_videos; }
     // The folders the server could not read, or that held videos and are now empty.
     QStringList skipped() const { return m_skipped; }

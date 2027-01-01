@@ -1,5 +1,6 @@
 #include "catalogue.h"
 
+#include <QCollator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -8,8 +9,10 @@
 #include <QRegularExpression>
 #include <QTimer>
 
+#include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <tuple>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -91,6 +94,73 @@ void note(QVariantMap &progress, const QString &id, double position, double dura
         progress.insert(id, QVariantMap{{u"position"_s, position}, {u"duration"_s, duration}});
     else
         progress.remove(id);
+}
+
+// A line of the list: what it shows, and where it goes.
+struct Line {
+    // Of the film or of the series, else the file's name.
+    QString title;
+    int season = 0;
+    int episode = 0;
+    QString shown;
+};
+
+// A video as its name was recognised; its file name when it was not, or not in the types said.
+Line lineOf(const QJsonObject &video, const QString &name)
+{
+    const QString kind = video.value(u"kind"_s).toString();
+    const QString title = video.value(u"title"_s).toString();
+    if (kind == u"film"_s) {
+        const int year = video.value(u"year"_s).toInt(-1);
+        if (!title.isEmpty() && year >= 0) {
+            // A local: gcovr reads the condition as never taken with the string made in the braces.
+            const QString shown = u"%1 (%2)"_s.arg(title, QString::number(year));
+            return {title, 0, 0, shown};
+        }
+    } else if (kind == u"episode"_s) {
+        const QString series = video.value(u"series"_s).toString();
+        const int season = video.value(u"season"_s).toInt(-1);
+        const int episode = video.value(u"episode"_s).toInt(-1);
+        if (!series.isEmpty() && season >= 0 && episode >= 0) {
+            QString numbers = QString::number(episode);
+            if (const int last = video.value(u"lastEpisode"_s).toInt(-1); last > episode)
+                numbers += (season == 0 ? u"-%1"_s : u"-E%1"_s).arg(last);
+            QStringList parts{series,
+                              season == 0 ? Catalogue::tr("Hors série %1").arg(numbers)
+                                          : Catalogue::tr("S%1 E%2").arg(QString::number(season),
+                                                                          numbers)};
+            if (!title.isEmpty())
+                parts.append(title);
+            return {series, season, episode, parts.join(u" · "_s)};
+        }
+    }
+    return {name, 0, 0, name};
+}
+
+// Without its accents: the collator would keep "Lumerin" apart from "Lumérin". Only the accents of
+// alphabets: the mark that tells one kana from another is not one.
+QString unaccented(const QString &title)
+{
+    QString bare = title.normalized(QString::NormalizationForm_D);
+    bare.removeIf([](QChar c) { return c.unicode() >= 0x0300 && c.unicode() <= 0x036F; });
+    return bare;
+}
+
+// By title as the locale sorts, case and accents aside and numbers by their value, then season and episode.
+void sort(QList<std::pair<Line, QVariantMap>> &lines)
+{
+    QCollator collator;
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
+    std::ranges::stable_sort(lines, [&collator](const auto &left, const auto &right) {
+        const Line &a = left.first;
+        const Line &b = right.first;
+        if (const int titles = collator.compare(a.title, b.title); titles != 0)
+            return titles < 0;
+        if (std::tie(a.season, a.episode) != std::tie(b.season, b.episode))
+            return std::tie(a.season, a.episode) < std::tie(b.season, b.episode);
+        return collator.compare(a.shown, b.shown) < 0;
+    });
 }
 
 // Why the list did not come, in words for the screen; empty when it did, and then `answer` is
@@ -294,7 +364,7 @@ void Catalogue::read()
     if (!listed.isArray())
         return finish({}, {}, tr("La réponse du serveur est illisible."));
 
-    QVariantList videos;
+    QList<std::pair<Line, QVariantMap>> lines;
     QVariantMap progress;
     const QJsonArray entries = listed.toArray();
     // Branches left out below: gcovr cannot read a range-for over a QJsonArray.
@@ -304,9 +374,11 @@ void Catalogue::read()
         const QJsonValue name = video.value(u"name"_s);
         if (!isIdentifier(id) || !name.isString())
             continue;
-        videos.append(QVariantMap{{u"id"_s, id},
-                                  {u"name"_s, name.toString()},
-                                  {u"folder"_s, video.value(u"folder"_s).toString()}});
+        Line line = lineOf(video, name.toString());
+        line.title = unaccented(line.title);
+        lines.append({line, QVariantMap{{u"id"_s, id},
+                                        {u"name"_s, line.shown},
+                                        {u"folder"_s, video.value(u"folder"_s).toString()}}});
         // Apart from the videos: a new position must not make the list anew.
         const QJsonObject kept = video.value(u"progress"_s).toObject();
         const double position = kept.value(u"position"_s).toDouble();
@@ -314,6 +386,10 @@ void Catalogue::read()
         if (position > 0 && position < duration)
             progress.insert(id, QVariantMap{{u"position"_s, position}, {u"duration"_s, duration}});
     }
+    sort(lines);
+    QVariantList videos;
+    for (const auto &[line, video] : std::as_const(lines))
+        videos.append(video);
     QStringList skipped;
     const QJsonArray folders = answer.value(u"skipped"_s).toArray();
     for (const QJsonValue &folder : folders) { // GCOVR_EXCL_BR_LINE

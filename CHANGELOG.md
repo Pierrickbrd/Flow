@@ -15,6 +15,9 @@ the server, the application and the API share one version.
 - The position follows a video that is renamed, moved, or replaced by another file of the same film or episode, when
   only one file can be it. A folder that held videos and is now empty, as an unmounted disk is, is listed with those
   that cannot be read, and nothing in it is forgotten. Removing an empty folder that is not wanted clears it.
+- The server says what each video was recognised as from its file and folder names: a film with its year, or an
+  episode with its series, season and number. The application lists and plays it under that name, sorted by series or
+  film title, then season and episode; a name it cannot read is left as the file is called.
 - The application takes a video up five seconds before where it was left, and the list says how long is left.
 - The server closes a connection that says nothing for ten seconds, and serves 256 at once: the others wait.
 - When the disk does not answer, the server says so instead of waiting for ever: after thirty seconds for the list. A

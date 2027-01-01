@@ -82,6 +82,26 @@ private:
         return catalogue.videos().isEmpty() ? catalogue.error() : u"videos were given"_s;
     }
 
+    // The names listed for videos of these fields.
+    static QStringList shownFor(const QStringList &videos)
+    {
+        QStringList entries;
+        for (const QString &fields : videos) {
+            const QString id = QString::number(entries.size()).rightJustified(16, u'0');
+            entries.append(u"{\"id\":\"%1\",%2}"_s.arg(id, fields));
+        }
+        FakeServer server(httpResponse(
+            (u"{\"videos\":["_s + entries.join(u',') + u"]}"_s).toUtf8()));
+        qputenv("FLOW_SERVER", server.address());
+        Catalogue catalogue;
+        catalogue.reload();
+        [&] { QTRY_VERIFY(!catalogue.loading()); }();
+        QStringList names;
+        for (const QVariant &video : catalogue.videos())
+            names.append(video.toMap().value(u"name"_s).toString());
+        return names;
+    }
+
 private slots:
     void cleanup() { qunsetenv("FLOW_SERVER"); }
 
@@ -112,6 +132,57 @@ private slots:
         QCOMPARE(loading.size(), 2);
         QVERIFY(server.requests.first().startsWith("GET /videos HTTP/1.1\r\n"));
         QVERIFY(server.requests.first().contains("\r\nAccept-Encoding: identity\r\n"));
+    }
+
+    void what_was_recognised_is_shown_in_the_order_of_titles_seasons_and_episodes()
+    {
+        const QLocale before;
+        QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
+        const QStringList videos = {
+            uR"("name":"a","kind":"episode","series":"Zèbre","season":2,"episode":1)"_s,
+            uR"("name":"b","kind":"episode","series":"Zèbre","season":1,"episode":10)"_s,
+            uR"("name":"c","kind":"episode","series":"zèbre","season":1,"episode":2,"title":"%1")"_s,
+            uR"("name":"d","kind":"episode","series":"Zèbre","season":1,"episode":1,"lastEpisode":2)"_s,
+            uR"("name":"e","kind":"episode","series":"Zèbre","season":0,"episode":3,"title":"Noël")"_s,
+            uR"("name":"f","kind":"episode","series":"Zèbre","season":0,"episode":4,"lastEpisode":5)"_s,
+            uR"("name":"g","kind":"film","title":"Étoile","year":1999)"_s,
+            uR"("name":"h","kind":"film","title":"alpha %2","year":2000)"_s,
+            uR"("name":"Film 10")"_s,
+            uR"("name":"Film 2")"_s,
+            uR"("name":"Zoo","kind":"film","title":"Zoo","year":2001)"_s,
+            uR"("name":"Zoo","kind":"film","title":"Zoo","year":1990)"_s};
+        const QStringList shown = shownFor(videos);
+        QLocale::setDefault(before);
+        QCOMPARE(shown, QStringList({u"alpha %2 (2000)"_s, u"Étoile (1999)"_s, u"Film 2"_s,
+                                     u"Film 10"_s, u"Zèbre · Hors série 3 · Noël"_s,
+                                     u"Zèbre · Hors série 4-5"_s, u"Zèbre · S1 E1-E2"_s,
+                                     u"zèbre · S1 E2 · %1"_s, u"Zèbre · S1 E10"_s,
+                                     u"Zèbre · S2 E1"_s, u"Zoo (1990)"_s, u"Zoo (2001)"_s}));
+    }
+
+    void titles_that_differ_by_their_accents_are_one_in_the_order()
+    {
+        const QStringList videos = {
+            uR"("name":"a","kind":"episode","series":"Lumérin","season":1,"episode":1)"_s,
+            uR"("name":"b","kind":"episode","series":"Lumerin","season":1,"episode":2)"_s,
+            uR"("name":"c","kind":"episode","series":"Lumérin","season":1,"episode":3)"_s};
+        QCOMPARE(shownFor(videos), QStringList({u"Lumérin · S1 E1"_s, u"Lumerin · S1 E2"_s,
+                                                u"Lumérin · S1 E3"_s}));
+    }
+
+    void a_field_of_the_wrong_type_leaves_the_file_name()
+    {
+        const QStringList videos = {
+            uR"("name":"1","kind":7,"title":"T","year":2000)"_s,
+            uR"("name":"2","kind":"clip","title":"T","year":2000)"_s,
+            uR"("name":"3","kind":"film","title":3,"year":2000)"_s,
+            uR"("name":"4","kind":"film","title":"T","year":"2000")"_s,
+            uR"("name":"5","kind":"episode","series":[],"season":1,"episode":1)"_s,
+            uR"("name":"6","kind":"episode","series":"S","season":"1","episode":1)"_s,
+            uR"("name":"7","kind":"episode","series":"S","season":1,"episode":1.5)"_s,
+            uR"("name":"8","kind":"episode","series":"S","season":1,"episode":1,"title":4,"lastEpisode":"2")"_s};
+        QCOMPARE(shownFor(videos), QStringList({u"1"_s, u"2"_s, u"3"_s, u"4"_s, u"5"_s, u"6"_s,
+                                                u"7"_s, u"S · S1 E1"_s}));
     }
 
     void a_field_it_does_not_know_is_passed_over()
