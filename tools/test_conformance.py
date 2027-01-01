@@ -78,6 +78,10 @@ class Conformance(unittest.TestCase):
         listed = [summary, {**summary, "id": "movie-8"}, {**summary, "id": "tv-9", "episodes": 2, "seenEpisodes": 1}]
         more = {"/works/movie-7": {**whole, **state}, "/works/tv-9": series}
         self.assertIn("8 route(s)", self.driven([], {}, listed, more))
+        for others, valid in ((["fedcba9876543210"], True), (["extra.mkv"], False), ([], False)):
+            films = {**more, "/works/movie-7": {**whole, **state, "otherVideos": others}}
+            with contextlib.nullcontext() if valid else self.assertRaises(conformance.jsonschema.ValidationError):
+                self.driven([], {}, listed, films)
         with self.assertRaisesRegex(Exception, "dependency"):
             self.driven([], {}, [{**summary, "episodes": 2}], more)
         del episode["seen"]

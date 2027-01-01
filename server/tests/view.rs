@@ -286,6 +286,48 @@ fn of_two_files_of_an_episode_the_last_played_is_taken_whatever_their_order() {
 }
 
 #[test]
+fn the_other_files_of_an_episode_or_a_film_are_listed_by_path() {
+    let mut files = [
+        file("a/Salt Road S01E01.mkv"),
+        left("b/Salt Road S01E01-E02.mkv", 600.0, 1),
+        left("c/Salt Road S01E01.mkv", SEEN, 2),
+        file("d/Salt Road S01E03.mkv"),
+    ];
+    let mut film = [
+        left("Long (2001)/Long cd2.mkv", 600.0, 1),
+        file("Long (2001)/Long cd1.mkv"),
+        file("Long (2001)/extra.mkv"),
+    ];
+    for _ in 0..2 {
+        let series = page("tv-9", series(&[(1, 4)]), &files, &HashMap::new());
+        let episodes = series["seasons"][0]["episodes"].as_array().unwrap();
+        let shown = |e: &Value| json!([e["video"], e.get("otherVideos")]);
+        assert_eq!(
+            episodes.iter().map(shown).collect::<Vec<_>>(),
+            [
+                json!([
+                    "c/Salt Road S01E01.mkv",
+                    ["a/Salt Road S01E01.mkv", "b/Salt Road S01E01-E02.mkv"]
+                ]),
+                json!(["b/Salt Road S01E01-E02.mkv", null]),
+                json!(["d/Salt Road S01E03.mkv", null]),
+                json!([null, null]),
+            ]
+        );
+        let movie = page("movie-7", Document::default(), &film, &HashMap::new());
+        assert_eq!(
+            shown(&movie),
+            json!([
+                "Long (2001)/Long cd2.mkv",
+                ["Long (2001)/Long cd1.mkv", "Long (2001)/extra.mkv"]
+            ])
+        );
+        files.reverse();
+        film.reverse();
+    }
+}
+
+#[test]
 fn of_two_files_never_played_the_first_by_path_is_taken_whatever_their_order() {
     let mut files = [
         file("a/Salt Road S01E01.mkv"),
@@ -430,7 +472,7 @@ fn a_film_says_the_same_of_its_video() {
 fn a_series_has_no_state_of_its_own() {
     let page = page("tv-9", series(&[]), &[], &HashMap::new());
 
-    for name in ["video", "progress", "seen"] {
+    for name in ["video", "otherVideos", "progress", "seen"] {
         assert_eq!(page.get(name), None, "{name}");
     }
     assert_eq!(

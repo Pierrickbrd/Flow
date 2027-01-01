@@ -959,6 +959,8 @@ components:
         video:
           description: Of a film, absent for a series, as `progress` and `seen`
           $ref: "#/components/schemas/VideoOrNone"
+        otherVideos:
+          $ref: "#/components/schemas/OtherVideos"
         progress:
           $ref: "#/components/schemas/ProgressOrNone"
         seen:
@@ -996,6 +998,15 @@ components:
         else the first by path; a file of several episodes is that of each
       type: [string, "null"]
       pattern: "^[0-9a-f]{16}$"
+    OtherVideos:
+      description: >
+        The other files there are of this film or episode, by path: another version, a second
+        part, an extra beside it. Absent when there is none
+      type: array
+      minItems: 1
+      items:
+        type: string
+        pattern: "^[0-9a-f]{16}$"
     ProgressOrNone:
       description: Where the video was left, null when it was not started or is seen
       oneOf:
@@ -1043,6 +1054,8 @@ components:
           type: [string, "null"]
         video:
           $ref: "#/components/schemas/VideoOrNone"
+        otherVideos:
+          $ref: "#/components/schemas/OtherVideos"
         progress:
           $ref: "#/components/schemas/ProgressOrNone"
         seen:

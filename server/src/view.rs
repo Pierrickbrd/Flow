@@ -55,6 +55,9 @@ pub struct Left {
 pub struct State {
     /// None when it is not on the disk.
     pub video: Option<String>,
+    /// The other files there are of it, by path.
+    #[serde(rename = "otherVideos", skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<String>,
     /// Where to take it up again: None once seen.
     pub progress: Option<Progress>,
     pub seen: bool,
@@ -64,12 +67,23 @@ pub struct State {
 }
 
 impl State {
-    fn of(file: &File, work: &str, credits: &HashMap<Key, f64>) -> Self {
+    /// Of the first of `files`, those of one card; nothing when there is none.
+    fn of<'a>(
+        mut files: impl Iterator<Item = &'a File>,
+        work: &str,
+        credits: &HashMap<Key, f64>,
+    ) -> Self {
+        let Some(file) = files.next() else {
+            return Self::default();
+        };
+        let mut others: Vec<&File> = files.collect();
+        others.sort_by_key(|file| &file.path);
         // Asked only of what was started: of thousands, few were.
         let end = || credits.get(&key_of(&file.what, work)?).copied();
         let seen = file.left.is_some() && file.is_seen(end());
         Self {
             video: Some(file.id.clone()),
+            others: others.into_iter().map(|file| file.id.clone()).collect(),
             progress: file.left.map(|left| left.progress).filter(|_| !seen),
             seen,
             updated_at: file.left.map(|left| left.updated_at),
@@ -105,9 +119,8 @@ pub fn cards(
     let mut files: Vec<&File> = files.iter().collect();
     // Of several files for one card the last played is taken, else the first by path.
     files.sort_by_key(|file| (Reverse(file.left.map(|left| left.updated_at)), &file.path));
-    let state = |file: Option<&File>| file.map(|file| State::of(file, work, credits));
     if matches!(parse_work(work), Some((Kind::Movie, _))) {
-        let state = state(files.first().copied()).unwrap_or_default();
+        let state = State::of(files.into_iter(), work, credits);
         return vec![Card { place: None, state }];
     }
     let held = by_season(&files);
@@ -125,11 +138,11 @@ pub fn cards(
     });
     let places: BTreeSet<Place> = listed.chain(made_up).collect();
     let card = |(season, episode): Place| {
-        let mut files = held.get(&season).into_iter().flatten();
-        let file = files.find(|(first, last, _)| (*first..=*last).contains(&episode));
+        let files = held.get(&season).into_iter().flatten();
+        let its = files.filter(|(first, last, _)| (*first..=*last).contains(&episode));
         Card {
             place: Some((season, episode)),
-            state: state(file.map(|(.., file)| *file)).unwrap_or_default(),
+            state: State::of(its.map(|(.., file)| *file), work, credits),
         }
     };
     places.into_iter().map(card).collect()
