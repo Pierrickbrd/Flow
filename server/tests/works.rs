@@ -284,9 +284,11 @@ async fn a_query_that_is_not_one_is_refused() {
         "sort=title",
         "category=films&category=films",
     ] {
-        let (status, body) = setup.read(&format!("/works/filters?{query}")).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
-        assert!(body["error"].is_string(), "{query}");
+        for path in ["/works/filters", "/home"] {
+            let (status, body) = setup.read(&format!("{path}?{query}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}?{query}");
+            assert!(body["error"].is_string(), "{path}?{query}");
+        }
     }
 }
 
@@ -388,7 +390,13 @@ async fn a_database_that_fails_is_a_503() {
     let database = rusqlite::Connection::open(setup.data.0.join("flow.db")).unwrap();
     database.execute_batch("DROP TABLE works").unwrap();
 
-    for uri in ["/videos", "/works", "/works/filters", "/works/tv-9"] {
+    for uri in [
+        "/videos",
+        "/works",
+        "/works/filters",
+        "/works/tv-9",
+        "/home",
+    ] {
         let (status, _, _) = setup.get(uri).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
     }
@@ -486,4 +494,82 @@ async fn a_video_that_is_gone_is_not_on_the_page_of_its_work() {
         (&film["video"], &film["resume"]),
         (&Value::Null, &Value::Null)
     );
+}
+
+/// Every video of the folder left ten minutes in, the last of these the last played.
+async fn all_started(setup: &Setup) {
+    for (name, ago) in [
+        ("holiday", 30),
+        ("Low Tide (2001)", 20),
+        ("Salt Road S01E01", 10),
+    ] {
+        let id = setup.video(name).await["id"].clone();
+        let progress = Progress {
+            position: 600.0,
+            duration: 3600.0,
+            age: ago,
+        };
+        let id = id.as_str().unwrap();
+        setup.store.keep(id, progress, SystemTime::now()).unwrap();
+    }
+}
+
+fn titles(row: &Value) -> Vec<&str> {
+    let items = row.as_array().unwrap().iter();
+    items.map(|item| item["title"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn the_home_page_has_its_three_rows_of_everything_or_of_a_category() {
+    let setup = two_works().await;
+    setup.kept(
+        "movie-7",
+        Category::Films,
+        json!({"title": "Low Tide", "backdrop_path": "/tide.jpg"}),
+    );
+    all_started(&setup).await;
+
+    for (uri, featured, resume, recent) in [
+        (
+            "/home",
+            &["Low Tide"][..],
+            &["Salt Road", "Low Tide", "holiday"][..],
+            &["Low Tide", "Salt Road"][..],
+        ),
+        (
+            "/home?category=films",
+            &["Low Tide"],
+            &["Low Tide"],
+            &["Low Tide"],
+        ),
+        ("/home?category=animes", &[], &["Salt Road"], &["Salt Road"]),
+        ("/home?category=series", &[], &[], &[]),
+    ] {
+        let (status, body) = setup.read(uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        assert_eq!(titles(&body["featured"]), featured, "{uri}");
+        assert_eq!(titles(&body["resume"]), resume, "{uri}");
+        let mut added = titles(&body["recent"]);
+        added.sort();
+        assert_eq!(added, recent, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_video_whose_work_cannot_be_read_back_is_taken_up_by_its_name() {
+    let setup = two_works().await;
+    all_started(&setup).await;
+    let database = rusqlite::Connection::open(setup.data.0.join("flow.db")).unwrap();
+    database
+        .execute_batch("UPDATE works SET document = 'unreadable'")
+        .unwrap();
+
+    let (_, all) = setup.read("/home").await;
+    let (_, films) = setup.read("/home?category=films").await;
+
+    assert_eq!(
+        titles(&all["resume"]),
+        ["Salt Road S01E01", "Low Tide (2001)", "holiday"]
+    );
+    assert_eq!(films["resume"], json!([]));
 }

@@ -61,6 +61,12 @@ struct Numbered<'a> {
     after: &'a str,
 }
 
+/// The name of a file without its extension, for display only: what is not UTF-8 is replaced.
+pub fn bare(path: &Path) -> String {
+    let name = path.file_stem().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
 /// `relative` is the path below the media folder, with the extension.
 pub fn recognize(relative: &Path) -> Recognized {
     let name = readable(relative.file_stem().map(Path::new));

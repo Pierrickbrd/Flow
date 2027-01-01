@@ -101,8 +101,8 @@ impl Summary {
     /// `cards` are those of this work.
     pub fn of(work: Work, cards: &[Card]) -> Self {
         let document = work.document;
-        // A film counts as one episode here, and does not say so.
         let count = Count::of(cards);
+        // A film counts as one episode here, and does not say so.
         let is_film = cards.iter().all(|card| card.place.is_none());
         Self {
             id: work.id,
@@ -121,7 +121,7 @@ impl Summary {
     }
 }
 
-/// The works that suit what is asked, in the order asked; those that are equal in it by title.
+/// The works that suit what is asked, in the order asked.
 /// `credits` is where the end credits start, when known.
 pub fn grid(works: Vec<Work>, credits: &HashMap<Key, f64>, asked: &Asked) -> Vec<Summary> {
     let mut shown: Vec<Summary> = (works.into_iter())
@@ -132,13 +132,18 @@ pub fn grid(works: Vec<Work>, credits: &HashMap<Key, f64>, asked: &Asked) -> Vec
         })
         .filter(|work| !(asked.unseen && work.seen))
         .collect();
-    shown.sort_by_cached_key(|work| (folded(&work.title), work.id.clone()));
-    match asked.sort {
-        Sort::Title => {}
-        Sort::Added => shown.sort_by_key(|work| Reverse(work.added)),
-        Sort::Year => shown.sort_by_key(|work| Reverse(work.year)),
-    }
+    sort(&mut shown, asked.sort);
     shown
+}
+
+/// Those that are equal in this order are by title.
+pub(super) fn sort(works: &mut [Summary], order: Sort) {
+    works.sort_by_cached_key(|work| (folded(&work.title), work.id.clone()));
+    match order {
+        Sort::Title => {}
+        Sort::Added => works.sort_by_key(|work| Reverse(work.added)),
+        Sort::Year => works.sort_by_key(|work| Reverse(work.year)),
+    }
 }
 
 /// What a grid can be asked for.

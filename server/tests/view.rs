@@ -1,4 +1,5 @@
-//! What a title page shows of the files of its work, what its button takes up, and the grids.
+//! What a title page shows of the files of its work, what its button takes up, the grids and
+//! the home page.
 
 use std::{collections::HashMap, path::PathBuf};
 
@@ -8,6 +9,7 @@ use flow_server::{
     view::{
         self, File, Left, Resume,
         grid::{self, Asked, Sort, Work},
+        home::home,
     },
 };
 use serde_json::{Value, json};
@@ -605,5 +607,182 @@ fn the_filters_are_the_genres_by_name_and_the_newest_years_first_each_once() {
     assert_eq!(
         filters,
         json!({"genres": ["Drame", "Étrange", "Zombies"], "years": [2002, 1990, 1980]})
+    );
+}
+
+fn at_home(works: Vec<Work>, alone: &[File]) -> Value {
+    serde_json::to_value(home(works, alone, &HashMap::new())).unwrap()
+}
+
+/// This field of each item of a row.
+fn each(row: &Value, field: &str) -> Vec<Value> {
+    let items = row.as_array().unwrap().iter();
+    items.map(|item| item[field].clone()).collect()
+}
+
+#[test]
+fn what_was_started_is_taken_up_from_the_last_played_one_card_for_each_work() {
+    let works = vec![
+        work("movie-1", "Seen", vec![left("a (2001).mkv", SEEN, 9)]),
+        work("movie-2", "Never", vec![file("b (2001).mkv")]),
+        work("movie-3", "Older", vec![left("c (2001).mkv", 600.0, 2)]),
+        work(
+            "tv-9",
+            "Salt Road",
+            vec![
+                left("Salt Road S01E01.mkv", 600.0, 3),
+                left("Salt Road S01E02.mkv", 700.0, 5),
+            ],
+        ),
+        // Its next episode is not started: that is for another row.
+        work(
+            "tv-8",
+            "Next",
+            vec![left("Next S01E01.mkv", SEEN, 8), file("Next S01E02.mkv")],
+        ),
+    ];
+    let alone = [
+        left("trips/holiday.2003.mkv", 60.0, 4),
+        left("wedding.mkv", SEEN, 7),
+        file("garden.mkv"),
+    ];
+
+    let home = at_home(works, &alone);
+
+    assert_eq!(
+        each(&home["resume"], "title"),
+        ["Salt Road", "holiday.2003", "Older"]
+    );
+    assert_eq!(
+        home["resume"][1],
+        json!({"video": "trips/holiday.2003.mkv", "workId": null, "category": null,
+               "title": "holiday.2003", "season": null, "episode": null, "episodeTitle": null,
+               "image": null, "position": 60.0, "duration": HOUR})
+    );
+}
+
+#[test]
+fn a_card_to_take_up_has_the_image_of_its_episode_or_else_of_its_work() {
+    let taken_up = |id: &str, path: &str, still: Option<&str>, backdrop: Option<&str>| {
+        let mut work = work(id, "Salt Road", vec![left(path, 600.0, 1)]);
+        work.document.backdrop = backdrop.map(str::to_owned);
+        work.document.poster = Some("poster.jpg".into());
+        work.document.seasons = series(&[(1, 2), (2, 2)]).seasons;
+        let listed = &mut work.document.seasons[1].episodes[1];
+        listed.title = "The well".into();
+        listed.still = still.map(str::to_owned);
+        at_home(vec![work], &[])["resume"][0].clone()
+    };
+    let (listed, not_listed) = ("Salt Road S02E02.mkv", "Salt Road S02E07.mkv");
+
+    assert_eq!(
+        taken_up("tv-9", listed, Some("still.jpg"), Some("back.jpg")),
+        json!({"video": listed, "workId": "tv-9", "category": "series", "title": "Salt Road",
+               "season": 2, "episode": 2, "episodeTitle": "The well", "image": "still.jpg",
+               "position": 600.0, "duration": HOUR})
+    );
+    for (id, path, backdrop, title, image) in [
+        (
+            "tv-9",
+            listed,
+            Some("back.jpg"),
+            Some("The well"),
+            "back.jpg",
+        ),
+        ("tv-9", listed, None, Some("The well"), "poster.jpg"),
+        ("tv-9", not_listed, Some("back.jpg"), None, "back.jpg"),
+        (
+            "movie-7",
+            "Low Tide (2001).mkv",
+            Some("back.jpg"),
+            None,
+            "back.jpg",
+        ),
+    ] {
+        let card = taken_up(id, path, None, backdrop);
+        assert_eq!(
+            (&card["episodeTitle"], &card["image"]),
+            (&json!(title), &json!(image)),
+            "{path}"
+        );
+    }
+}
+
+/// Films numbered from 1, each added after the one before, the first `started` of them played
+/// in that order too.
+fn films(count: i64, started: i64) -> Vec<Work> {
+    let film = |number| {
+        let path = format!("{number} (2001).mkv");
+        let its = match number <= started {
+            true => left(&path, 600.0, number),
+            false => file(&path),
+        };
+        let mut film = work(
+            &format!("movie-{number}"),
+            &number.to_string(),
+            vec![File {
+                modified: number,
+                ..its
+            }],
+        );
+        film.document.backdrop = Some(format!("{number}.jpg"));
+        film
+    };
+    (1..=count).map(film).collect()
+}
+
+#[test]
+fn the_rows_hold_twenty_at_most_the_last_first() {
+    let home = at_home(films(50, 25), &[]);
+
+    let last = |from: i64| -> Vec<Value> {
+        let numbers = (from - 19..=from).rev();
+        numbers.map(|number| json!(number.to_string())).collect()
+    };
+    assert_eq!(each(&home["resume"], "title"), last(25));
+    assert_eq!(each(&home["recent"], "title"), last(50));
+}
+
+#[test]
+fn the_works_added_together_come_by_title() {
+    let works = ["zoo", "Éden"].map(|title| work(title, title, vec![file("a (2001).mkv")]));
+
+    let home = at_home(works.into(), &[]);
+
+    assert_eq!(each(&home["recent"], "title"), ["Éden", "zoo"]);
+}
+
+#[test]
+fn five_works_with_a_backdrop_are_featured_those_to_take_up_first_and_none_twice() {
+    let featured = |works| each(&at_home(works, &[])["featured"], "title");
+
+    assert_eq!(featured(films(50, 25)), ["25", "24", "23", "22", "21"]);
+    assert_eq!(featured(films(8, 2)), ["2", "1", "8", "7", "6"]);
+    assert_eq!(featured(films(3, 2)), ["2", "1", "3"]);
+    let mut works = films(4, 2);
+    works[1].document.backdrop = None;
+    works[3].document.backdrop = None;
+    assert_eq!(featured(works), ["1", "3"]);
+}
+
+#[test]
+fn a_featured_work_says_what_to_play_as_its_page_does() {
+    let mut work = work("tv-9", "Salt Road", vec![file("Salt Road S01E02.mkv")]);
+    work.document = Document {
+        year: Some(2002),
+        overview: "A road.".into(),
+        backdrop: Some("back.jpg".into()),
+        logo: Some("logo.png".into()),
+        ..work.document
+    };
+
+    let home = at_home(vec![work], &[]);
+
+    assert_eq!(
+        home["featured"],
+        json!([{"id": "tv-9", "category": "series", "title": "Salt Road", "year": 2002,
+                "overview": "A road.", "backdrop": "back.jpg", "logo": "logo.png",
+                "resume": {"video": "Salt Road S01E02.mkv", "season": 1, "episode": 2,
+                           "position": 0.0}}])
     );
 }

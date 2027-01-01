@@ -9,7 +9,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{App, WAIT, failure, no_such, send, stored};
 use crate::{
@@ -33,7 +33,7 @@ pub(super) async fn list(
         );
     };
     let shown = move |store: &Store| {
-        let works = present(store, asked.category)?;
+        let (works, _) = present(store, asked.category)?;
         Ok(grid::grid(works, &store.credits()?, &asked))
     };
     match stored(&app, shown).await {
@@ -50,26 +50,43 @@ pub(super) struct Within {
 
 pub(super) async fn filters(
     State(app): State<App>,
-    within: Result<Query<Within>, QueryRejection>,
+    asked: Result<Query<Within>, QueryRejection>,
 ) -> Response {
-    let Ok(Query(Within { category })) = within else {
+    within(app, asked, |store, category| {
+        let (works, _) = present(store, category)?;
+        Ok(grid::filters(works))
+    })
+    .await
+}
+
+/// What `read` finds in the category asked for, or in all.
+pub(super) async fn within<T: Serialize + Send + 'static>(
+    app: App,
+    asked: Result<Query<Within>, QueryRejection>,
+    read: fn(&Store, Option<Category>) -> Result<T, StoreError>,
+) -> Response {
+    let Ok(Query(Within { category })) = asked else {
         return failure(
             StatusCode::BAD_REQUEST,
-            "filters are asked by category=films, series or animes, or for all",
+            "this is asked by category=films, series or animes, or for all",
         );
     };
-    let found = move |store: &Store| Ok(grid::filters(present(store, category)?));
-    match stored(&app, found).await {
-        Ok(filters) => Json(filters).into_response(),
+    match stored(&app, move |store| read(store, category)).await {
+        Ok(found) => Json(found).into_response(),
         Err(answer) => answer,
     }
 }
 
-/// The works of the videos there are, each read once; those of another category are not read.
-fn present(store: &Store, asked: Option<Category>) -> Result<Vec<Work>, StoreError> {
+/// The works of the videos there are, each read once, and the videos that belong to none; those
+/// of another category are not read.
+pub(super) fn present(
+    store: &Store,
+    asked: Option<Category>,
+) -> Result<(Vec<Work>, Vec<File>), StoreError> {
     let suits = |_: &str, category| asked.is_none_or(|asked| asked == category);
+    let (by_work, mut alone) = files_by_work(store, suits)?;
     let mut works = Vec::new();
-    for (id, files) in files_by_work(store, suits)? {
+    for (id, files) in by_work {
         if let Some(Stored {
             category, document, ..
         }) = store.work(&id)?
@@ -80,25 +97,38 @@ fn present(store: &Store, asked: Option<Category>) -> Result<Vec<Work>, StoreErr
                 document,
                 files,
             });
+        } else {
+            alone.extend(files);
         }
     }
-    Ok(works)
+    // Without a work there is no category.
+    if asked.is_some() {
+        alone.clear();
+    }
+    Ok((works, alone))
 }
 
-/// The videos there are, by work, of the works that suit.
+type ByWork = BTreeMap<String, Vec<File>>;
+
+/// The videos there are, by work, of the works that suit; then those of no work.
 fn files_by_work(
     store: &Store,
     suits: impl Fn(&str, Category) -> bool,
-) -> Result<BTreeMap<String, Vec<File>>, StoreError> {
+) -> Result<(ByWork, Vec<File>), StoreError> {
     let files = store.files()?;
     let works = store.works_of(files.iter().map(|file| file.path.as_path()))?;
-    let mut by_work: BTreeMap<String, Vec<File>> = BTreeMap::new();
+    let mut by_work = ByWork::new();
+    let mut alone = Vec::new();
     for (file, work) in files.into_iter().zip(works) {
-        if let Some((id, _)) = work.filter(|(id, category)| suits(id, *category)) {
-            by_work.entry(id).or_default().push(file);
+        match work {
+            Some((id, category)) if suits(&id, category) => {
+                by_work.entry(id).or_default().push(file);
+            }
+            Some(_) => {}
+            None => alone.push(file),
         }
     }
-    Ok(by_work)
+    Ok((by_work, alone))
 }
 
 pub(super) async fn one(
@@ -119,7 +149,7 @@ fn whole(store: &Store, id: String) -> Result<Option<Page>, StoreError> {
     else {
         return Ok(None);
     };
-    let mut files = files_by_work(store, |work, _| work == id)?;
+    let (mut files, _) = files_by_work(store, |work, _| work == id)?;
     let files = files.remove(&id).unwrap_or_default();
     let credits = store.credits()?;
     Ok(Some(view::page(id, category, document, &files, &credits)))

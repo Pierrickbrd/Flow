@@ -2,6 +2,7 @@
 //! apart from what is asked and read.
 
 pub mod grid;
+pub mod home;
 
 use std::{
     cmp::Reverse,

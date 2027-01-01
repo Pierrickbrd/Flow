@@ -233,11 +233,14 @@ jobs:
             "$FLOW_MEDIA/untold.mkv"
           server/target/release/flow-server serve &
           for _ in $(seq 60); do curl -sf http://127.0.0.1:8482/health && break; sleep 1; done
-          # A position first: `progress` is only in the list once there is one.
-          id=$(curl -fsS http://127.0.0.1:8482/videos \
-            | python3 -c 'import json, sys; print(json.load(sys.stdin)["videos"][0]["id"])')
-          curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600,"age":0}' \
-            "http://127.0.0.1:8482/videos/$id/progress"
+          # Positions first: `progress` is only in the list once there is one, and /home shows a
+          # film, an episode and a video without a work each in its way.
+          ids=$(curl -fsS http://127.0.0.1:8482/videos \
+            | python3 -c 'import json, sys; print(*(v["id"] for v in json.load(sys.stdin)["videos"]))')
+          for id in $ids; do
+            curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600,"age":0}' \
+              "http://127.0.0.1:8482/videos/$id/progress"
+          done
           curl -fsS http://127.0.0.1:8482/videos | grep -F '"progress"'
           # A work for the film and one for the show, written as TMDB's answers would have left
           # them, so that /works/{id} is checked without a token or the internet. The marker of
@@ -249,7 +252,7 @@ jobs:
           now = int(time.time())
           with database:
               database.execute("INSERT INTO works VALUES ('movie-7', 'films', ?, ?)",
-                               ('{"title": "A film", "year": 2001, "genres": ["Drame"]}', now))
+                               ('{"title": "A film", "year": 2001, "genres": ["Drame"], "backdrop": "a.jpg"}', now))
               database.execute("INSERT INTO works VALUES ('tv-9', 'series', ?, ?)",
                                ('{"title": "A show", "seasons": [{"number": 1, "episodes": [{"number": 1}]}]}', now))
               database.execute("INSERT INTO matches VALUES ('movie', 'A film', 2001, 0, 'movie-7', 0, 0, 0)")
@@ -260,6 +263,9 @@ jobs:
           python3 tools/conformance.py http://127.0.0.1:8482 | tee conformance.txt
           grep -F 'GET /works/movie-7' conformance.txt
           grep -F 'GET /works/tv-9' conformance.txt
+          # An empty row would have been checked for nothing.
+          curl -fsS http://127.0.0.1:8482/home | python3 -c \
+            'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"featured": 1, "resume": 3, "recent": 2}'
 
   desktop:
     # What ships: the client built into its package on each Ubuntu supported, installed as a

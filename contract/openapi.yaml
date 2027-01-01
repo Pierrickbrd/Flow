@@ -325,6 +325,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /home:
+    get:
+      summary: The home page, or that of a category
+      description: >
+        What `/works` lists, in three rows, each empty when there is nothing for it. The disk is
+        not read.
+      operationId: home
+      parameters:
+        - $ref: "#/components/parameters/Category"
+      responses:
+        "200":
+          description: The rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Home"
+        "400":
+          $ref: "#/components/responses/BadQuery"
+        "403":
+          $ref: "#/components/responses/Refused"
+        "500":
+          $ref: "#/components/responses/Failed"
+        "503":
+          $ref: "#/components/responses/NoDatabase"
   /works:
     get:
       summary: The works the videos were recognised as
@@ -636,6 +660,100 @@ components:
       description: Of the film or of the series, as `/works/{id}` takes it
       type: string
       pattern: "^(movie|tv)-[0-9]+$"
+    Home:
+      type: object
+      required: [featured, resume, recent]
+      additionalProperties: false
+      properties:
+        featured:
+          description: >
+            Works to show large, each once: of those that have a backdrop, first those of
+            `resume`, then those of `recent`, in their order
+          type: array
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/Featured"
+        resume:
+          description: >
+            What was started and is not seen, the last played first: one video for each work,
+            and, unless a category is asked, the videos that belong to no work
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Started"
+        recent:
+          description: The works added last, the newest first, then by title
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/WorkSummary"
+    Featured:
+      type: object
+      required: [id, category, title, year, overview, backdrop, logo, resume]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: "#/components/schemas/WorkId"
+        category:
+          type: string
+          enum: [films, series, animes]
+        title:
+          type: string
+        year:
+          type: [integer, "null"]
+        overview:
+          description: In French, empty when there is none
+          type: string
+        backdrop:
+          description: The name to ask `/images/{name}` for
+          type: string
+        logo:
+          $ref: "#/components/schemas/Image"
+        resume:
+          description: That of `/works/{id}`
+          oneOf:
+            - $ref: "#/components/schemas/Resume"
+            - type: "null"
+    Started:
+      type: object
+      required: [video, workId, category, title, season, episode, episodeTitle, image, position,
+                 duration]
+      additionalProperties: false
+      properties:
+        video:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        workId:
+          description: Null, as `category`, for a video that belongs to no work
+          oneOf:
+            - $ref: "#/components/schemas/WorkId"
+            - type: "null"
+        category:
+          type: [string, "null"]
+          enum: [films, series, animes, null]
+        title:
+          description: Of the film or of the series, else the file name without its extension
+          type: string
+        season:
+          description: Null, as `episode`, for a film or without a work
+          type: [integer, "null"]
+          minimum: 0
+        episode:
+          type: [integer, "null"]
+          minimum: 0
+        episodeTitle:
+          description: Null also when TMDB gives none
+          type: [string, "null"]
+        image:
+          description: The still of the episode, else the backdrop of the work, else its poster
+          $ref: "#/components/schemas/Image"
+        position:
+          description: In seconds, as `duration`
+          type: number
+          minimum: 0
+        duration:
+          type: number
+          exclusiveMinimum: 0
     Works:
       type: object
       required: [works]

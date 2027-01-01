@@ -192,7 +192,7 @@ fn add(
         let metadata = entry.metadata()?;
         listing.videos.push(Video {
             id: identifier(relative),
-            name: text(Path::new(relative.file_stem().unwrap_or_default())),
+            name: names::bare(relative),
             folder: text(relative.parent().unwrap_or(Path::new(""))),
             size: metadata.len(),
             progress: None,

@@ -1,6 +1,7 @@
 //! The routes of `contract/openapi.yaml`.
 
 mod correct;
+mod home;
 mod works;
 
 use std::{
@@ -101,6 +102,7 @@ pub fn router(app: App) -> Router {
             put(correct::work).layer(DefaultBodyLimit::max(BODY_BYTES)),
         )
         .route("/search", get(correct::search))
+        .route("/home", get(home::page))
         .route("/works", get(works::list))
         .route("/works/filters", get(works::filters))
         .route("/works/{id}", get(works::one))

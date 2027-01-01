@@ -15,6 +15,8 @@ the server, the application and the API share one version.
   episodes TMDB does not list included, where each video was left, and what to go on with.
   The list can be asked by category, genre, year or what is not seen yet, and sorted by title, date added or year; it
   says how much of each work is seen, and `GET /works/filters` gives the genres and years there are.
+  `GET /home` gives the home page, or that of a category: what to take up again, what was added last, and a few works
+  to show large.
   A released server is to carry a token, masked but extractable; a file `tmdb-token` in the data folder
   replaces it. Nothing is kept more than 180 days without being fetched again.
 - A wrong match can be put right through the API (`GET /search`, `PUT /videos/{id}/work`), and stays put right.
