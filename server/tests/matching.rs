@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use flow_server::matching::{
-    Candidate, Choice, Kind, Match, Name, Step, choose, is_stale, name_of, next_step, oldest_kept,
-    parse_work, work_id,
+    Candidate, Choice, Kind, Match, Name, Step, choose, is_stale, name_of, names_of, next_step,
+    oldest_kept, parse_work, work_id,
 };
 
 const DAY: i64 = 24 * 3600;
@@ -35,6 +35,10 @@ fn the_title_and_the_year_decide_and_a_doubt_chooses_nothing() {
         candidate(4, "Salt : The Road", "?!", None),
         candidate(5, "L’Or d'Ana", "...", None),
     ];
+    let apostrophes = [
+        candidate(6, "Grey's Anatomy", "...", None),
+        candidate(7, "L'Amour", "...", None),
+    ];
     let cases: &[(&str, Option<u32>, &[Candidate], Choice)] = &[
         ("The Amber Gate", Some(2010), &two_years, Choice::One(2)),
         ("The Amber Gate", Some(1991), &two_years, Choice::One(1)),
@@ -54,6 +58,9 @@ fn the_title_and_the_year_decide_and_a_doubt_chooses_nothing() {
         ("salt: the road", None, &punctuated, Choice::One(4)),
         ("L'Or d’Ana", None, &punctuated, Choice::One(5)),
         ("***", None, &punctuated, Choice::Nothing),
+        // Letters and digits only: neither an apostrophe nor a space tells two titles apart.
+        ("Greys Anatomy", None, &apostrophes, Choice::One(6)),
+        ("L Amour", None, &apostrophes, Choice::One(7)),
     ];
 
     for (title, year, candidates, chosen) in cases {
@@ -166,4 +173,38 @@ fn a_work_is_refreshed_at_150_days_and_dropped_past_180() {
     assert!(!is_stale(DAY, 0));
     assert!(is_stale(DAY + 1, 0));
     assert_eq!(oldest_kept(180 * DAY + 1), 1);
+}
+
+#[test]
+fn a_series_numbered_on_some_files_only_is_one_name() {
+    let named = |paths: &[&str]| -> Vec<Option<u64>> {
+        let paths: Vec<_> = paths.iter().map(Path::new).collect();
+        let names = names_of(paths);
+        names
+            .into_iter()
+            .map(|name| name.and_then(|name| name.tmdb))
+            .collect()
+    };
+    assert_eq!(
+        named(&[
+            "Salt Road S01E01.mkv",
+            "Salt Road S01E02 [tmdbid-9].mkv",
+            "holiday.mkv"
+        ]),
+        [Some(9), Some(9), None]
+    );
+    // Two identifiers: which series the third is cannot be told.
+    assert_eq!(
+        named(&[
+            "Salt Road S01E01 [tmdbid-8].mkv",
+            "Salt Road S01E02 [tmdbid-9].mkv",
+            "Salt Road S01E03.mkv",
+        ]),
+        [Some(8), Some(9), None]
+    );
+    // Of films, the numbered one may well be the homonym of the other.
+    assert_eq!(
+        named(&["Twin (2000) [tmdbid-1].mkv", "Twin (2000).mkv"]),
+        [Some(1), None]
+    );
 }

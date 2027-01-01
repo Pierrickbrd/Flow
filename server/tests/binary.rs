@@ -202,7 +202,8 @@ fn it_stops_while_a_file_is_still_being_sent() {
         .videos
         .remove(0)
         .id;
-    let (child, port) = serving(Some(folder.0.as_os_str()));
+    let data = Folder::new();
+    let (child, port) = serving_over(&data, Some(folder.0.as_os_str()));
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     write!(
         stream,
@@ -218,6 +219,9 @@ fn it_stops_while_a_file_is_still_being_sent() {
     let taken = asked.elapsed();
     assert!(taken < Duration::from_secs(10), "{taken:?}");
     assert_eq!(&start, b"HTTP/1.1 200");
+    // Forced out, it still leaves everything in the database file.
+    let log = std::fs::metadata(data.0.join("flow.db-wal"));
+    assert_eq!(log.map_or(0, |log| log.len()), 0);
 }
 
 #[test]

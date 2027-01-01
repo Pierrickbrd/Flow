@@ -5,6 +5,7 @@ use std::{
     collections::BTreeSet,
     ops::Bound::{Excluded, Unbounded},
     panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
@@ -16,7 +17,7 @@ use std::{
 use crate::{
     document::{Category, Document, candidates, pages, season_list},
     matching::{
-        Choice, Kind, Name, Step, choose, is_stale, name_of, next_step, oldest_kept, parse_work,
+        Choice, Kind, Name, Step, choose, is_stale, names_of, next_step, oldest_kept, parse_work,
         work_id,
     },
     store::{Store, StoreError},
@@ -95,13 +96,14 @@ impl Enricher {
             return Ok(());
         };
         let paths = self.store.present_paths()?;
-        let names: BTreeSet<Name> = paths.iter().filter_map(|path| name_of(path)).collect();
+        let paths = paths.iter().map(PathBuf::as_path);
+        let names: BTreeSet<Name> = names_of(paths).into_iter().flatten().collect();
         let mut stalled = self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
         let after = stalled.take();
         let from = after.as_ref().map_or(Unbounded, Excluded);
         let wrapped = after.iter().flat_map(|after| names.range(..=after));
         for name in names.range((from, Unbounded)).chain(wrapped) {
-            match self.complete_one(tmdb, name, now) {
+            match self.complete_one(tmdb, name, &names, now) {
                 Ok(()) => {}
                 Err(error) if is_of_this_one(&error) => {
                     // Quoted: a title comes from a file's name, and may hold a newline.
@@ -117,7 +119,13 @@ impl Enricher {
         Ok(())
     }
 
-    fn complete_one(&self, tmdb: &Tmdb, name: &Name, now: i64) -> Result<(), StoreError> {
+    fn complete_one(
+        &self,
+        tmdb: &Tmdb,
+        name: &Name,
+        names: &BTreeSet<Name>,
+        now: i64,
+    ) -> Result<(), StoreError> {
         let existing = self.store.matched(name)?;
         let (work, searched) = match next_step(existing.as_ref(), now) {
             Step::Leave => return Ok(()),
@@ -135,9 +143,22 @@ impl Enricher {
         {
             self.store.save_match(name, None, now)?;
             self.store.note_failure(name, now)?;
-        } else if searched {
-            // After the work is kept: a match never leads to one that was not fetched.
+            return Ok(());
+        }
+        // After the work is kept: a match never leads to one that was not fetched.
+        if searched {
             self.store.save_match(name, work.as_deref(), now)?;
+        }
+        // The title of a series keeps the work its identifier gave: the one file that names
+        // it may leave.
+        if let Some(work) = &work
+            && is_the_only_series(name, names)
+        {
+            let untagged = Name {
+                tmdb: None,
+                ..name.clone()
+            };
+            self.store.save_match(&untagged, Some(work), now)?;
         }
         Ok(())
     }
@@ -169,6 +190,16 @@ impl Enricher {
         self.store.save_work(work, category, &document, now)?;
         Ok(true)
     }
+}
+
+/// A series named by an identifier, and no other of its title and year.
+fn is_the_only_series(name: &Name, names: &BTreeSet<Name>) -> bool {
+    name.kind == Kind::Show
+        && name.tmdb.is_some()
+        && !names.iter().any(|other| {
+            (other.kind, &other.title, other.year) == (name.kind, &name.title, name.year)
+                && other.tmdb != name.tmdb
+        })
 }
 
 /// In each language, with the year first, which TMDB then holds to; without it if that finds

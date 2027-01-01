@@ -654,3 +654,32 @@ fn spawned_it_passes_at_once_and_when_woken() {
 
     until("movie/8");
 }
+#[test]
+fn a_series_keeps_its_work_when_the_one_tagged_file_leaves() {
+    let setup = Setup::new(&["Salt Road S01E01 [tmdbid-9].mkv", "Salt Road S01E02.mkv"]);
+    setup.fake.says("tv/9", json!({"name": "Salt Road"}));
+    setup.enricher.pass(NOW).unwrap();
+    setup.fake.asked();
+
+    std::fs::remove_file(setup.media.0.join("Salt Road S01E01 [tmdbid-9].mkv")).unwrap();
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    setup.enricher.store.remember(&mut listing).unwrap();
+    setup.enricher.pass(NOW + 1).unwrap();
+
+    assert_eq!(setup.matched(Kind::Show, "Salt Road", None), work("tv-9"));
+    assert!(setup.fake.asked().is_empty());
+}
+
+#[test]
+fn two_series_told_apart_by_their_identifiers_leave_their_title_to_neither() {
+    let setup = Setup::new(&[
+        "Salt Road S01E01 [tmdbid-8].mkv",
+        "Salt Road S01E02 [tmdbid-9].mkv",
+    ]);
+    setup.fake.says("tv/8", json!({"name": "Salt Road"}));
+    setup.fake.says("tv/9", json!({"name": "Salt Road"}));
+
+    setup.enricher.pass(NOW).unwrap();
+
+    assert_eq!(setup.matched(Kind::Show, "Salt Road", None), None);
+}

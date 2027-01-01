@@ -2,7 +2,7 @@ use std::{
     ffi::OsString,
     io::{self, Write},
     process::ExitCode,
-    sync::Arc,
+    sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
@@ -97,6 +97,7 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
         wake: Some(enricher.spawn()),
         log,
     };
+    let last = store.clone();
     let stop = async move {
         tokio::select! {
             _ = terminate.recv() => {}
@@ -104,8 +105,16 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         // A player keeps its connection for the whole film. A thread of its own rather
         // than a timeout on the server: it also outlasts a read stuck on a dead disk.
-        thread::spawn(|| {
+        thread::spawn(move || {
             thread::sleep(GRACE);
+            // Bounded: a database on a dead disk must not hold the exit.
+            let (done, merged) = mpsc::channel();
+            thread::spawn(move || done.send(last.checkpoint().map_err(|e| e.to_string())));
+            match merged.recv_timeout(Duration::from_secs(1)) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => log(&error),
+                Err(_) => log("the progress database does not answer"),
+            }
             std::process::exit(0);
         });
     };

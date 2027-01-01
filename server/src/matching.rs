@@ -1,6 +1,9 @@
 //! Which work of TMDB a name is, and when to ask again: no request and no database here.
 
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -62,6 +65,29 @@ pub fn name_of(path: &Path) -> Option<Name> {
     })
 }
 
+/// The name of each path, in the same order. An episode without an identifier takes the one
+/// its series has elsewhere, unless there are several: otherwise one series would be two.
+pub fn names_of<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<Option<Name>> {
+    let mut names: Vec<_> = paths.into_iter().map(name_of).collect();
+    let mut numbered: BTreeMap<(String, Option<u32>), BTreeSet<u64>> = BTreeMap::new();
+    for name in names.iter().flatten() {
+        if let (Kind::Show, Some(id)) = (name.kind, name.tmdb) {
+            let series = (name.title.clone(), name.year);
+            numbered.entry(series).or_default().insert(id);
+        }
+    }
+    for name in names.iter_mut().flatten() {
+        if name.kind == Kind::Show
+            && name.tmdb.is_none()
+            && let Some(ids) = numbered.get(&(name.title.clone(), name.year))
+            && ids.len() == 1
+        {
+            name.tmdb = ids.first().copied();
+        }
+    }
+    names
+}
+
 /// `movie-12` or `tv-12`.
 pub fn work_id(kind: Kind, id: u64) -> String {
     format!("{}-{id}", kind.as_str())
@@ -115,23 +141,18 @@ pub fn choose(title: &str, year: Option<u32>, candidates: &[Candidate]) -> Choic
     }
 }
 
-/// Without case, accents or punctuation. Only the accents of U+0300 to U+036F: the other marks,
-/// those of Japanese among them, change the word.
+/// The letters and digits, without case or accents: "Greys" is "Grey's". Only the accents of
+/// U+0300 to U+036F: the other marks, those of Japanese among them, change the word.
 fn folded(title: &str) -> String {
-    let plain: String = title
+    title
         .nfd()
-        .filter(|mark| !('\u{300}'..='\u{36f}').contains(mark))
-        .map(|letter| {
+        .filter(|&letter| {
             let kana_mark = ('\u{3099}'..='\u{309a}').contains(&letter);
-            if letter.is_alphanumeric() || kana_mark {
-                letter
-            } else {
-                ' '
-            }
+            let accent = ('\u{300}'..='\u{36f}').contains(&letter);
+            !accent && (letter.is_alphanumeric() || kana_mark)
         })
         .flat_map(char::to_lowercase)
-        .collect();
-    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+        .collect()
 }
 
 /// What was found for a name.
