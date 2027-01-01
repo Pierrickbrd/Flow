@@ -3,7 +3,7 @@
 use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -21,7 +21,7 @@ use tokio::sync::Semaphore;
 use tower_http::services::ServeFile;
 
 use crate::{
-    library::{Library, is_identifier},
+    library::{Library, Listing, is_gone, is_identifier},
     store::{Progress, Store, StoreError},
 };
 
@@ -37,6 +37,8 @@ pub struct App {
 /// go on at once, the others wait.
 const WALKS_AT_ONCE: usize = 2;
 static WALKS: Semaphore = Semaphore::const_new(WALKS_AT_ONCE);
+/// To look at one file does not wait for the readings of the whole folder.
+static LOOKS: Semaphore = Semaphore::const_new(8);
 /// For a free place and the reading together: a dead disk holds both for ever.
 const WAIT: Duration = Duration::from_secs(30);
 /// The database is used by one at a time: the others wait without holding a thread.
@@ -123,10 +125,52 @@ async fn health() -> impl IntoResponse {
     Json(json!({"status": "ok", "version": crate::VERSION}))
 }
 
-async fn videos(State(app): State<App>) -> Response {
+/// The videos on the disk now, which the store takes note of. That it could not is only logged:
+/// the next reading finds the same again.
+async fn listed(app: &App) -> Result<Listing, Response> {
     let library = app.library.clone();
-    let listed = blocking(&WALKS, &MEDIA, WAIT, app.log, move || library.videos()).await;
-    let mut listing = match listed {
+    let mut listing = blocking(&WALKS, &MEDIA, WAIT, app.log, move || library.videos()).await?;
+    let (listing, noted) = stored(app, move |store| {
+        let noted = store.remember(&mut listing);
+        Ok((listing, noted))
+    })
+    .await?;
+    if let Err(error) = noted {
+        (app.log)(&format!("the videos seen could not be noted: {error}"));
+    }
+    Ok(listing)
+}
+
+/// The file of a video, where it was last seen or, when it is not there, where a new reading of
+/// the media folder finds it.
+async fn find(app: &App, id: String) -> Result<Option<PathBuf>, Response> {
+    let sought = id.clone();
+    // A table that cannot be read is logged, and a reading of the folder does without it.
+    if let Ok(Some(path)) = stored(app, move |store| store.path(&sought)).await {
+        let found = at(app, path).await?;
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    match listed(app).await?.find(&id) {
+        Ok(Some(video)) => at(app, video.path).await,
+        Ok(None) => Ok(None),
+        Err(error) => {
+            (app.log)(&error.to_string());
+            let sentence = (MEDIA.failed)(error.kind());
+            Err(failure(StatusCode::SERVICE_UNAVAILABLE, sentence))
+        }
+    }
+}
+
+/// What there is to open at this path of the media folder.
+async fn at(app: &App, path: PathBuf) -> Result<Option<PathBuf>, Response> {
+    let library = app.library.clone();
+    blocking(&LOOKS, &MEDIA, WAIT, app.log, move || library.file(&path)).await
+}
+
+async fn videos(State(app): State<App>) -> Response {
+    let mut listing = match listed(&app).await {
         Ok(listing) => listing,
         Err(answer) => return answer,
     };
@@ -147,9 +191,8 @@ async fn file(
     extract::Path(id): extract::Path<String>,
     request: Request,
 ) -> Response {
-    let library = app.library.clone();
-    match blocking(&WALKS, &MEDIA, WAIT, app.log, move || library.find(&id)).await {
-        Ok(Some(video)) => send(app.log, WAIT, &video.path, request).await,
+    match find(&app, id).await {
+        Ok(Some(path)) => send(app.log, WAIT, &path, request).await,
         Ok(None) => no_such_video(),
         Err(answer) => answer,
     }
@@ -193,8 +236,7 @@ async fn apart(
 }
 
 async fn find_and_keep(app: App, id: String, progress: Progress, arrived: SystemTime) -> Response {
-    let (library, sought) = (app.library.clone(), id.clone());
-    match blocking(&WALKS, &MEDIA, WAIT, app.log, move || library.find(&sought)).await {
+    match find(&app, id.clone()).await {
         Ok(Some(_)) => {}
         Ok(None) => return no_such_video(),
         Err(answer) => return answer,
@@ -238,21 +280,19 @@ async fn stored<T: Send + 'static>(
 /// The file, whole or the part asked for. Its length is that of the file opened here, not of
 /// the one listed. A disk may die in between: it has `wait` to open it.
 async fn send(log: fn(&str), wait: Duration, path: &Path, request: Request) -> Response {
-    // shortcut: a file or a folder swapped for a link between the listing and this opening is
+    // shortcut: a file or a folder swapped for a link between the check and this opening is
     // followed; it takes write access to the media folder. To close before that folder is
     // shared with anyone less trusted than the server, by opening beneath it (`openat2`).
     let opening = tokio::time::timeout(wait, ServeFile::new(path).try_call(request));
     match opening.await.unwrap_or_else(|late| Err(late.into())) {
         Ok(answer) => answer.into_response(),
-        Err(error) => match error.kind() {
-            // Removed or renamed since it was listed.
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => no_such_video(),
-            _ => {
-                // Quoted: a name may hold a newline, and would write a line of its own.
-                log(&format!("{path:?}: {error}"));
-                failure(StatusCode::SERVICE_UNAVAILABLE, "the video cannot be read")
-            }
-        },
+        // Removed or renamed since it was found.
+        Err(error) if is_gone(&error) => no_such_video(),
+        Err(error) => {
+            // Quoted: a name may hold a newline, and would write a line of its own.
+            log(&format!("{path:?}: {error}"));
+            failure(StatusCode::SERVICE_UNAVAILABLE, "the video cannot be read")
+        }
     }
 }
 

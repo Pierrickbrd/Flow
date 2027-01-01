@@ -1,7 +1,11 @@
 use std::{
     cell::RefCell,
+    ffi::OsStr,
     fs::{self, Permissions},
-    os::unix::fs::PermissionsExt,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{PermissionsExt, symlink},
+    },
     path::PathBuf,
     sync::Arc,
 };
@@ -494,9 +498,83 @@ async fn a_database_that_fails_answers_503_and_says_why() {
     }
     let logged = LOGGED.take();
     assert!(
-        logged.len() == 2 && logged[0].contains("progress"),
+        logged.len() == 4 && logged.iter().all(|line| line.contains("progress")),
         "{logged:?}"
     );
+}
+
+#[tokio::test]
+async fn a_table_of_videos_that_fails_is_logged_and_the_videos_are_still_sent() {
+    let (folder, _, address) = film();
+    let data = Folder::new();
+    let routes = routes(Some(folder.0.clone()), &data);
+    Connection::open(data.0.join("flow.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE videos")
+        .unwrap();
+
+    for uri in [address.as_str(), "/videos"] {
+        let request = get(uri).body(Body::empty()).unwrap();
+        let answer = routes.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{uri}");
+    }
+    let logged = LOGGED.take();
+    assert!(
+        logged.len() == 3
+            && logged
+                .iter()
+                .all(|line| line.contains("no such table: videos")),
+        "{logged:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_table_that_cannot_be_written_does_not_keep_the_videos_from_being_sent() {
+    let (folder, _, address) = film();
+    let data = Folder::new();
+    let routes = routes(Some(folder.0.clone()), &data);
+    Connection::open(data.0.join("flow.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refused BEFORE INSERT ON videos
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .unwrap();
+
+    let (status, body) = sent(&routes, "/videos").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(read(&body)["videos"][0]["name"], "a");
+    let part = get(&address).header(header::RANGE, "bytes=10-19");
+    let answer = routes.clone().oneshot(part.body(Body::empty()).unwrap());
+    assert_eq!(answer.await.unwrap().status(), StatusCode::PARTIAL_CONTENT);
+    // Positions are another table.
+    let body = r#"{"position":100,"duration":1000}"#;
+    let address = address.replace("/file", "/progress");
+    let (status, _) = put(&routes, &address, JSON, body).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(kept(&routes).await["position"], 100.0);
+
+    let logged = LOGGED.take();
+    assert!(
+        logged.len() == 4 && logged.iter().all(|line| line.contains("disk full")),
+        "{logged:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_skipped_folder_whose_name_is_not_utf8_is_still_said() {
+    let folder = Folder::new();
+    folder.file("a.mkv");
+    let name = OsStr::from_bytes(b"caf\xe9");
+    let film = folder.file(PathBuf::from(name).join("b.mkv"));
+    let data = Folder::new();
+    let routes = routes(Some(folder.0.clone()), &data);
+    sent(&routes, "/videos").await;
+    fs::remove_file(film).unwrap();
+
+    let (_, list) = sent(&routes, "/videos").await;
+
+    assert_eq!(read(&list)["skipped"], json!(["caf\u{fffd}"]));
 }
 
 #[tokio::test]
@@ -517,4 +595,76 @@ async fn a_web_page_cannot_write_a_progress() {
 
     assert_eq!(answer.status(), StatusCode::FORBIDDEN);
     assert!(Store::open(&data.0).unwrap().all().unwrap().is_empty());
+}
+
+/// What is answered for this file, once the videos have been listed.
+async fn sent(routes: &Router, address: &str) -> (StatusCode, String) {
+    let request = get(address).body(Body::empty()).unwrap();
+    said(routes.clone().oneshot(request).await.unwrap()).await
+}
+
+#[tokio::test]
+async fn a_video_listed_before_is_sent_without_reading_the_folder_again() {
+    let folder = Folder::new();
+    folder.file("films/a.mkv");
+    let (data, address) = (Folder::new(), address(&folder));
+    let routes = routes(Some(folder.0.clone()), &data);
+    sent(&routes, "/videos").await;
+    // A new reading would see this one.
+    folder.file("films/b.mkv");
+
+    let answered = sent(&routes, &address).await;
+
+    assert_eq!(answered, (StatusCode::OK, "film".to_owned()));
+    let count = "SELECT count(*) FROM videos";
+    let database = Connection::open(data.0.join("flow.db")).unwrap();
+    let known: i64 = database.query_row(count, [], |row| row.get(0)).unwrap();
+    assert_eq!(known, 1);
+}
+
+#[tokio::test]
+async fn a_video_listed_before_and_gone_is_looked_for_again() {
+    let folder = Folder::new();
+    let film = folder.file("films/a.mkv");
+    folder.file("b.mkv");
+    let data = Folder::new();
+    let listing = Library::new(Some(folder.0.clone())).videos().unwrap();
+    let address = format!("/videos/{}/file", listing.videos[1].id);
+    let routes = routes(Some(folder.0.clone()), &data);
+    sent(&routes, "/videos").await;
+
+    // Its folder is left empty, as an unmounted disk is.
+    fs::remove_file(&film).unwrap();
+    let (status, body) = sent(&routes, &address).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(LOGGED.take(), [r#"could not be looked into: ["films"]"#]);
+    let (_, list) = sent(&routes, "/videos").await;
+    assert_eq!(read(&list)["skipped"], json!(["films"]));
+
+    // A link to a file outside is not the video.
+    let outside = Folder::new();
+    symlink(outside.file("secret.mkv"), &film).unwrap();
+    for address in [&address, &address.replace("/file", "/progress")] {
+        let body = r#"{"position":100,"duration":1000}"#;
+        let (status, _) = if address.ends_with("/file") {
+            sent(&routes, address).await
+        } else {
+            put(&routes, address, JSON, body).await
+        };
+        assert_eq!(status, StatusCode::NOT_FOUND, "{address}");
+    }
+}
+
+#[tokio::test]
+async fn a_video_renamed_is_listed_where_it_was_left() {
+    let (folder, ..) = film();
+    let (data, address) = (Folder::new(), progress(&folder));
+    let routes = routes(Some(folder.0.clone()), &data);
+    let body = r#"{"position":100,"duration":1000}"#;
+    put(&routes, &address, JSON, body).await;
+
+    let films = folder.0.join("films");
+    fs::rename(films.join("a.mkv"), films.join("b.mkv")).unwrap();
+
+    assert_eq!(kept(&routes).await["position"], 100.0);
 }

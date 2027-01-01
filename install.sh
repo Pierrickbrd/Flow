@@ -428,8 +428,8 @@ Corrigez les droits du dossier ou l’accès à celui-ci (compte $FLOW_USER), ou
     # Not a failure: one subfolder closed to this account must not refuse a good installation.
     if [[ $answer == *'"skipped":["'* ]]; then
         answer=${answer##*'"skipped":'}
-        printf 'Flow : attention, le compte %s ne peut pas lire ces sous-dossiers de %s : %s\n' \
-            "$FLOW_USER" "$media" "$(printable "${answer%\}}")" >&2
+        printf 'Flow : attention, sous-dossiers de %s illisibles pour le compte %s, ou vidés de leurs vidéos : %s\n' \
+            "$media" "$FLOW_USER" "$(printable "${answer%\}}")" >&2
     fi
 }
 

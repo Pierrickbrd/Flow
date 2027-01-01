@@ -204,7 +204,7 @@ fn refused_with_its_log(sql: &str) -> String {
 
 #[test]
 fn a_newer_database_is_refused_and_left_as_it_is() {
-    let refused = refused_with_its_log("PRAGMA user_version = 2;");
+    let refused = refused_with_its_log("PRAGMA user_version = 3;");
 
     assert!(refused.contains("newer"), "{refused}");
 }
@@ -223,7 +223,7 @@ fn a_version_written_while_it_was_opening_is_seen() {
     let folder = Folder::new();
     let writer = Connection::open(folder.0.join("flow.db")).unwrap();
     writer
-        .execute_batch("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; PRAGMA user_version = 2;")
+        .execute_batch("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; PRAGMA user_version = 3;")
         .unwrap();
     let newer = thread::spawn(move || {
         thread::sleep(Duration::from_millis(500));
