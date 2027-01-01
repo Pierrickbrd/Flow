@@ -4,6 +4,7 @@ pub mod api;
 pub mod config;
 pub mod document;
 pub mod enrich;
+pub mod images;
 pub mod library;
 pub mod matching;
 pub mod names;

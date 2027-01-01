@@ -1,8 +1,8 @@
-//! Completes what the list has seen with what TMDB says of it, one request after the other,
-//! on a thread of its own: no answer waits for it.
+//! Completes what the list has seen with what TMDB says of it, images included, one request
+//! after the other, on a thread of its own: no answer waits for it.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ops::Bound::{Excluded, Unbounded},
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
@@ -16,6 +16,7 @@ use std::{
 
 use crate::{
     document::{Category, Document, candidates, pages, season_list},
+    images::Images,
     matching::{
         Choice, Kind, Name, Step, choose, is_stale, names_of, next_step, oldest_kept, parse_work,
         work_id,
@@ -36,21 +37,30 @@ const PAGES: u32 = 5;
 
 pub struct Enricher {
     pub store: Arc<Store>,
+    pub images: Images,
     /// None without a token: what was kept still expires.
     pub tmdb: Option<Tmdb>,
     pub log: fn(&str),
     /// The name the last pass stopped at: the next one starts after it, so that a work TMDB
     /// always fails on does not keep the others waiting for ever.
     stalled: Mutex<Option<Name>>,
+    /// The images TMDB did not give: not asked again at each list.
+    // shortcut: until the server restarts; a work fetched again may name others anyway.
+    refused: Mutex<BTreeSet<String>>,
+    /// As `stalled`, for the images.
+    stalled_image: Mutex<Option<String>>,
 }
 
 impl Enricher {
-    pub fn new(store: Arc<Store>, tmdb: Option<Tmdb>, log: fn(&str)) -> Self {
+    pub fn new(store: Arc<Store>, images: Images, tmdb: Option<Tmdb>, log: fn(&str)) -> Self {
         Self {
             store,
+            images,
             tmdb,
             log,
             stalled: Mutex::new(None),
+            refused: Mutex::default(),
+            stalled_image: Mutex::new(None),
         }
     }
 
@@ -92,9 +102,84 @@ impl Enricher {
 
     fn complete(&self, now: i64) -> Result<(), StoreError> {
         self.store.drop_works_before(oldest_kept(now))?;
+        // What is kept of TMDB expires whole: its images go with it.
+        let wanted = self.wanted_images()?;
+        let wanted = wanted.keys().map(String::as_str).collect();
+        // A file that cannot be removed must not stop what is asked of TMDB.
+        if let Err(error) = self.images.keep_only(&wanted, oldest_kept(now)) {
+            (self.log)(&format!("the images could not be removed: {error}"));
+        }
         let Some(tmdb) = &self.tmdb else {
             return Ok(());
         };
+        let named = self.complete_names(tmdb, now);
+        // Even after a name that failed, or one that always does would leave them waiting;
+        // not when TMDB asks to wait.
+        let told_to_wait = named
+            .as_ref()
+            .is_err_and(|error| matches!(error.downcast_ref(), Some(tmdb::Error::Busy(_))));
+        if !told_to_wait && let Err(error) = self.fetch_images(tmdb, now) {
+            if named.is_ok() {
+                return Err(error);
+            }
+            (self.log)(&format!("the images could not be fetched: {error}"));
+        }
+        named
+    }
+
+    /// The images of the works that are kept and that a name leads to, with their widths.
+    fn wanted_images(&self) -> Result<BTreeMap<String, &'static str>, StoreError> {
+        let classified = self.store.classified()?;
+        let works: BTreeSet<String> = classified.into_values().map(|(work, _)| work).collect();
+        let mut wanted = BTreeMap::new();
+        for work in works {
+            if let Some(kept) = self.store.work(&work)? {
+                let images = kept.document.images();
+                wanted.extend(images.map(|(size, name)| (name.to_owned(), size)));
+            }
+        }
+        Ok(wanted)
+    }
+
+    /// Those that are not on the disk, or have been for too long.
+    fn fetch_images(&self, tmdb: &Tmdb, now: i64) -> Result<(), StoreError> {
+        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut stalled = self
+            .stalled_image
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let wanted = self.wanted_images()?;
+        let after = stalled.take();
+        let from = after.as_ref().map_or(Unbounded, Excluded);
+        let wrapped = after
+            .iter()
+            .flat_map(|after| wanted.range(..=after.clone()));
+        for (name, size) in wanted.range::<String, _>((from, Unbounded)).chain(wrapped) {
+            let fetched = self.images.fetched_at(name);
+            if fetched.is_some_and(|at| !is_stale(at, now)) || refused.contains(name) {
+                continue;
+            }
+            match tmdb.image(size, name) {
+                Ok(bytes) if bytes.is_empty() => {
+                    (self.log)(&format!("{name}: TMDB sent nothing"));
+                    refused.insert(name.clone());
+                }
+                Ok(bytes) => self.images.save(name, &bytes, now)?,
+                // The images are on another host, given no token: any refusal is of this one.
+                Err(error @ (tmdb::Error::Status(..=428 | 430..=499) | tmdb::Error::TooLarge)) => {
+                    (self.log)(&format!("{name}: {error}"));
+                    refused.insert(name.clone());
+                }
+                Err(error) => {
+                    *stalled = Some(name.clone());
+                    return Err(error.into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn complete_names(&self, tmdb: &Tmdb, now: i64) -> Result<(), StoreError> {
         let paths = self.store.present_paths()?;
         let paths = paths.iter().map(PathBuf::as_path);
         let names: BTreeSet<Name> = names_of(paths).into_iter().flatten().collect();
@@ -165,8 +250,9 @@ impl Enricher {
 
     /// Fetches a work unless it is kept and fresh. False when TMDB has no such work.
     fn have(&self, tmdb: &Tmdb, work: &str, now: i64) -> Result<bool, StoreError> {
-        let kept = self.store.fetched_at(work)?;
-        if kept.is_some_and(|fetched_at| !is_stale(fetched_at, now)) {
+        // One that cannot be read back is as good as not there.
+        let kept = self.store.work(work)?;
+        if kept.is_some_and(|kept| !is_stale(kept.fetched_at, now)) {
             return Ok(true);
         }
         let Some((kind, id)) = parse_work(work) else {

@@ -1,0 +1,269 @@
+//! The works and their images, as the routes give them.
+
+use std::sync::{
+    Arc,
+    mpsc::{Receiver, sync_channel},
+};
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode, header},
+};
+use flow_server::{
+    api,
+    document::{Category, Document},
+    images::Images,
+    library::Library,
+    matching::{Kind, Name},
+    store::Store,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+mod common;
+use common::Folder;
+
+const EPISODE: &str = "Salt Road/Season 1/Salt Road S01E01.mkv";
+
+/// The routes over a media folder of one series, one film TMDB was found to know, and one
+/// video that says nothing.
+struct Setup {
+    data: Folder,
+    _media: Folder,
+    store: Arc<Store>,
+    routes: Router,
+    wakes: Receiver<()>,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let (data, media) = (Folder::new(), Folder::new());
+        for file in [EPISODE, "Low Tide (2001).mkv", "holiday.mkv"] {
+            media.file(file);
+        }
+        let store = Arc::new(Store::open(&data.0).unwrap());
+        let (wake, wakes) = sync_channel(1);
+        let routes = api::router(api::App {
+            library: Arc::new(Library::new(Some(media.0.clone()))),
+            store: store.clone(),
+            wake: Some(wake),
+            images: Images::new(&data.0),
+            log: |_| {},
+        });
+        Self {
+            data,
+            _media: media,
+            store,
+            routes,
+            wakes,
+        }
+    }
+
+    /// As a pass of `enrich` would leave it.
+    fn matched(&self, kind: Kind, title: &str, year: Option<u32>, work: &str) {
+        let name = Name {
+            kind,
+            title: title.into(),
+            year,
+            tmdb: None,
+        };
+        self.store.save_match(&name, Some(work), 0).unwrap();
+    }
+
+    fn kept(&self, work: &str, category: Category, details: Value) {
+        let document = Document::of(&details).unwrap();
+        self.store.save_work(work, category, &document, 0).unwrap();
+    }
+
+    async fn get(&self, uri: &str) -> (StatusCode, Option<String>, Vec<u8>) {
+        let request = Request::get(uri).header(header::HOST, "localhost");
+        let request = request.body(Body::empty()).unwrap();
+        let answer = self.routes.clone().oneshot(request).await.unwrap();
+        let kind = answer.headers().get(header::CONTENT_TYPE);
+        let kind = kind.map(|kind| kind.to_str().unwrap().to_owned());
+        let status = answer.status();
+        let body = to_bytes(answer.into_body(), 1 << 20).await.unwrap();
+        (status, kind, body.to_vec())
+    }
+
+    async fn read(&self, uri: &str) -> (StatusCode, Value) {
+        let (status, _, body) = self.get(uri).await;
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    /// The video of this name in the list.
+    async fn video(&self, name: &str) -> Value {
+        let (status, list) = self.read("/videos").await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let videos = list["videos"].as_array().unwrap();
+        videos.iter().find(|v| v["name"] == name).unwrap().clone()
+    }
+}
+
+/// A series and a film, both matched and kept.
+async fn two_works() -> Setup {
+    let setup = Setup::new();
+    setup.read("/videos").await;
+    setup.matched(Kind::Show, "Salt Road", None, "tv-9");
+    setup.matched(Kind::Movie, "Low Tide", Some(2001), "movie-7");
+    setup.kept(
+        "tv-9",
+        Category::Animes,
+        json!({"name": "Salt Road", "original_name": "塩の道", "original_language": "ja",
+               "first_air_date": "2002-01-01", "poster_path": "/salt.jpg"}),
+    );
+    setup.kept("movie-7", Category::Films, json!({"title": "Low Tide"}));
+    // Kept, but no video of the list leads to it.
+    setup.matched(Kind::Movie, "Gone", Some(1990), "movie-8");
+    setup.kept("movie-8", Category::Films, json!({"title": "Gone"}));
+    setup
+}
+
+#[tokio::test]
+async fn each_video_of_a_kept_work_says_its_category_and_its_work() {
+    let setup = two_works().await;
+
+    let episode = setup.video("Salt Road S01E01").await;
+    assert_eq!(
+        (&episode["category"], &episode["work"]),
+        (&json!("animes"), &json!("tv-9"))
+    );
+    let other = setup.video("holiday").await;
+    assert_eq!((other.get("category"), other.get("work")), (None, None));
+
+    // A match that leads to nothing kept says nothing.
+    setup.matched(Kind::Movie, "Low Tide", Some(2001), "movie-99");
+    let film = setup.video("Low Tide (2001)").await;
+    assert_eq!((film.get("category"), film.get("work")), (None, None));
+}
+
+#[tokio::test]
+async fn the_works_of_the_videos_are_listed_by_title() {
+    let setup = two_works().await;
+
+    let (status, body) = setup.read("/works").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"works": [
+            {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
+             "originalLanguage": "", "year": null, "poster": null},
+            {"id": "tv-9", "category": "animes", "title": "Salt Road", "originalTitle": "塩の道",
+             "originalLanguage": "ja", "year": 2002, "poster": "salt.jpg"},
+        ]})
+    );
+}
+
+#[tokio::test]
+async fn titles_are_sorted_without_case_or_accents() {
+    let setup = two_works().await;
+    // Neither the order of the identifiers nor that of the bytes is this one.
+    setup.kept("movie-7", Category::Films, json!({"title": "zoo"}));
+    setup.kept("tv-9", Category::Animes, json!({"name": "Éden"}));
+
+    let (_, body) = setup.read("/works").await;
+
+    let works = body["works"].as_array().unwrap();
+    let titles: Vec<_> = works.iter().map(|work| &work["title"]).collect();
+    assert_eq!(titles, ["Éden", "zoo"]);
+}
+
+#[tokio::test]
+async fn a_work_that_cannot_be_read_back_is_not_listed() {
+    let setup = two_works().await;
+    let database = rusqlite::Connection::open(setup.data.0.join("flow.db")).unwrap();
+    database
+        .execute_batch("UPDATE works SET document = 'unreadable' WHERE id = 'movie-7'")
+        .unwrap();
+
+    let (_, body) = setup.read("/works").await;
+
+    assert_eq!(body["works"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_work_is_given_whole() {
+    let setup = two_works().await;
+
+    let (status, body) = setup.read("/works/tv-9").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"id": "tv-9", "category": "animes", "title": "Salt Road", "originalTitle": "塩の道",
+               "originalLanguage": "ja", "year": 2002, "overview": "", "genres": [], "cast": [],
+               "poster": "salt.jpg", "backdrop": null, "logo": null, "imdbId": null,
+               "seasons": []})
+    );
+    for unknown in ["/works/tv-1", "/works/nonsense"] {
+        let (status, body) = setup.read(unknown).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+        assert_eq!(body, json!({"error": "no such work"}));
+    }
+}
+
+#[tokio::test]
+async fn an_image_of_the_folder_is_sent_with_its_type() {
+    let setup = Setup::new();
+    let images = Images::new(&setup.data.0);
+    images.save("a.jpg", b"jpeg", 0).unwrap();
+    images.save("b.png", b"png", 0).unwrap();
+
+    for (name, kind, content) in [
+        ("a.jpg", "image/jpeg", &b"jpeg"[..]),
+        ("b.png", "image/png", b"png"),
+    ] {
+        let sent = setup.get(&format!("/images/{name}")).await;
+        assert_eq!(sent, (StatusCode::OK, Some(kind.into()), content.to_vec()));
+    }
+    assert!(setup.wakes.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_name_that_is_not_an_image_never_leaves_the_folder() {
+    let setup = Setup::new();
+    Images::new(&setup.data.0)
+        .save("a.jpg", b"jpeg", 0)
+        .unwrap();
+    std::fs::write(setup.data.0.join("secret.jpg"), "secret").unwrap();
+
+    for name in [
+        "..%2Fsecret.jpg",
+        "%2e%2e%2Fsecret.jpg",
+        "..%2Fflow.db",
+        "%2Fetc%2Fpasswd",
+        "a.svg",
+        "a.jpg%00",
+        "..",
+    ] {
+        let (status, body) = setup.read(&format!("/images/{name}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{name}");
+        assert_eq!(body, json!({"error": "no such image"}));
+    }
+    assert!(setup.wakes.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_missing_image_is_a_404_that_asks_for_a_pass() {
+    let setup = Setup::new();
+
+    let (status, body) = setup.read("/images/a.jpg").await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, json!({"error": "no such image"}));
+    assert_eq!(setup.wakes.try_recv(), Ok(()));
+}
+
+#[tokio::test]
+async fn a_database_that_fails_is_a_503() {
+    let setup = two_works().await;
+    let database = rusqlite::Connection::open(setup.data.0.join("flow.db")).unwrap();
+    database.execute_batch("DROP TABLE works").unwrap();
+
+    for uri in ["/videos", "/works", "/works/tv-9"] {
+        let (status, _, _) = setup.get(uri).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+    }
+}

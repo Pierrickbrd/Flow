@@ -1,5 +1,7 @@
 //! The routes of `contract/openapi.yaml`.
 
+mod works;
+
 use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr},
@@ -21,7 +23,9 @@ use tokio::sync::Semaphore;
 use tower_http::services::ServeFile;
 
 use crate::{
+    images::Images,
     library::{Library, Listing, is_gone, is_identifier},
+    matching::names_of,
     store::{Progress, Store, StoreError},
 };
 
@@ -31,6 +35,7 @@ pub struct App {
     pub store: Arc<Store>,
     /// Asks for what was listed to be completed, by `enrich`.
     pub wake: Option<SyncSender<()>>,
+    pub images: Images,
     /// Writes what the caller is not told. Given by `main`, the only one that prints.
     pub log: fn(&str),
 }
@@ -76,6 +81,9 @@ pub fn router(app: App) -> Router {
             "/videos/{id}/progress",
             put(keep).layer(DefaultBodyLimit::max(PROGRESS_BYTES)),
         )
+        .route("/works", get(works::list))
+        .route("/works/{id}", get(works::one))
+        .route("/images/{name}", get(works::image))
         // Last, so that it stands before every route and the 404 of those there are not.
         .layer(middleware::from_fn(guard))
         .with_state(app)
@@ -181,10 +189,15 @@ async fn videos(State(app): State<App>) -> Response {
         Err(answer) => return answer,
     };
     // Without what was kept there is no list: a video would start over, and be written over.
-    match stored(&app, Store::all).await {
-        Ok(kept) => {
-            for video in &mut listing.videos {
+    match stored(&app, |store| Ok((store.all()?, store.classified()?))).await {
+        Ok((kept, classified)) => {
+            let names = names_of(listing.videos.iter().map(|video| video.path.as_path()));
+            for (video, name) in listing.videos.iter_mut().zip(names) {
                 video.progress = kept.get(&video.id).copied();
+                if let Some((work, category)) = name.and_then(|name| classified.get(&name)) {
+                    video.category = Some(category.as_str());
+                    video.work = Some(work.clone());
+                }
             }
             Json(listing).into_response()
         }
@@ -198,7 +211,7 @@ async fn file(
     request: Request,
 ) -> Response {
     match find(&app, id).await {
-        Ok(Some(path)) => send(app.log, WAIT, &path, request).await,
+        Ok(Some(path)) => send(app.log, WAIT, "video", &path, request).await,
         Ok(None) => no_such_video(),
         Err(answer) => answer,
     }
@@ -283,9 +296,15 @@ async fn stored<T: Send + 'static>(
     blocking(&STORE, &PROGRESS, WAIT, app.log, work).await
 }
 
-/// The file, whole or the part asked for. Its length is that of the file opened here, not of
+/// The file of a `what`, whole or the part asked for. Its length is that of the file opened here, not of
 /// the one listed. A disk may die in between: it has `wait` to open it.
-async fn send(log: fn(&str), wait: Duration, path: &Path, request: Request) -> Response {
+async fn send(
+    log: fn(&str),
+    wait: Duration,
+    what: &str,
+    path: &Path,
+    request: Request,
+) -> Response {
     // shortcut: a file or a folder swapped for a link between the check and this opening is
     // followed; it takes write access to the media folder. To close before that folder is
     // shared with anyone less trusted than the server, by opening beneath it (`openat2`).
@@ -293,17 +312,22 @@ async fn send(log: fn(&str), wait: Duration, path: &Path, request: Request) -> R
     match opening.await.unwrap_or_else(|late| Err(late.into())) {
         Ok(answer) => answer.into_response(),
         // Removed or renamed since it was found.
-        Err(error) if is_gone(&error) => no_such_video(),
+        Err(error) if is_gone(&error) => no_such(what),
         Err(error) => {
             // Quoted: a name may hold a newline, and would write a line of its own.
             log(&format!("{path:?}: {error}"));
-            failure(StatusCode::SERVICE_UNAVAILABLE, "the video cannot be read")
+            let sentence = format!("the {what} cannot be read");
+            failure(StatusCode::SERVICE_UNAVAILABLE, &sentence)
         }
     }
 }
 
 fn no_such_video() -> Response {
-    failure(StatusCode::NOT_FOUND, "no such video")
+    no_such("video")
+}
+
+fn no_such(what: &str) -> Response {
+    failure(StatusCode::NOT_FOUND, &format!("no such {what}"))
 }
 
 /// Runs a reading of the disk off the asynchronous threads. The error is the answer to give:
@@ -524,6 +548,7 @@ mod tests {
             library,
             store: Arc::new(Store::open(&folder.join("data")).unwrap()),
             wake: None,
+            images: Images::new(&folder.join("data")),
             log: unheard,
         };
         let request = Request::builder()
@@ -598,7 +623,7 @@ mod tests {
 
     async fn sent_within(wait: Duration, path: &Path) -> (StatusCode, String) {
         let log = |line: &str| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned()));
-        let answer = send(log, wait, path, Request::new(Body::empty())).await;
+        let answer = send(log, wait, "video", path, Request::new(Body::empty())).await;
         let status = answer.status();
         let body = to_bytes(answer.into_body(), 1024).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())

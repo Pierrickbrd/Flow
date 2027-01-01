@@ -16,7 +16,7 @@ use axum::{
     http::{Request, StatusCode, header, request::Builder},
     response::Response,
 };
-use flow_server::{api, library::Library, store::Store};
+use flow_server::{api, images::Images, library::Library, store::Store};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -35,6 +35,7 @@ fn routes(media: Option<PathBuf>, data: &Folder) -> Router {
         library: Arc::new(Library::new(media)),
         store: Arc::new(Store::open(&data.0).unwrap()),
         wake: None,
+        images: Images::new(&data.0),
         log: |line| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned())),
     })
 }
@@ -716,6 +717,7 @@ async fn each_list_wakes_what_completes_it_without_waiting_for_it() {
         library: Arc::new(Library::new(Some(media.0.clone()))),
         store: Arc::new(Store::open(&data.0).unwrap()),
         wake: Some(wake),
+        images: Images::new(&data.0),
         log: |_| {},
     });
 

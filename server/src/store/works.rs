@@ -1,13 +1,13 @@
 //! What TMDB was found to say: which work each name is, and what is kept of it.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use rusqlite::OptionalExtension;
 
 use super::{Store, StoreError, path};
 use crate::{
     document::{Category, Document},
-    matching::{Match, Name},
+    matching::{Kind, Match, Name},
 };
 
 pub(super) const TABLES: &str = "
@@ -95,15 +95,33 @@ impl Store {
         Ok(())
     }
 
-    /// When a work that is kept was fetched.
-    pub fn fetched_at(&self, id: &str) -> Result<Option<i64>, StoreError> {
-        let found = self
-            .database()
-            .query_row("SELECT fetched_at FROM works WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        Ok(found)
+    /// The work and the category of each name whose work is kept.
+    pub fn classified(&self) -> Result<BTreeMap<Name, (String, Category)>, StoreError> {
+        let database = self.database();
+        let mut query = database.prepare(
+            "SELECT kind, title, year, tmdb, works.id, category
+             FROM matches JOIN works ON works.id = matches.work",
+        )?;
+        let rows = query.query_map((), |row| {
+            let (year, tmdb): (u32, u64) = (row.get(2)?, row.get(3)?);
+            let kind = Kind::parse(&row.get::<_, String>(0)?);
+            let category = Category::parse(&row.get::<_, String>(5)?);
+            let name = kind.map(|kind| -> rusqlite::Result<Name> {
+                Ok(Name {
+                    kind,
+                    title: row.get(1)?,
+                    year: Some(year).filter(|&year| year != 0),
+                    tmdb: Some(tmdb).filter(|&tmdb| tmdb != 0),
+                })
+            });
+            let work: String = row.get(4)?;
+            Ok(name
+                .transpose()?
+                .zip(category.map(|category| (work, category))))
+        })?;
+        Ok(rows
+            .filter_map(Result::transpose)
+            .collect::<Result<_, _>>()?)
     }
 
     /// None also for what cannot be read back.

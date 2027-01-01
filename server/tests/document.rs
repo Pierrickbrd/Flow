@@ -176,3 +176,35 @@ fn what_is_kept_stays_small_whatever_is_answered() {
     assert_eq!(pages(&json!({"total_pages": 3})), 3);
     assert_eq!(pages(&json!({})), 1);
 }
+
+#[test]
+fn each_image_is_asked_at_its_own_size() {
+    let mut document = Document::of(&json!({
+        "name": "Salt Road", "poster_path": "/poster.jpg", "backdrop_path": "/back.jpg",
+        "images": {"logos": [{"file_path": "/logo.png"}]},
+        "credits": {"cast": [{"name": "Ana", "profile_path": "/ana.jpg"}, {"name": "Bo"}]},
+    }))
+    .unwrap();
+    let season = json!({"episodes": [{"episode_number": 1, "still_path": "/still.jpg"}]});
+    document.add_season(1, String::new(), &season);
+
+    assert_eq!(
+        document.images().collect::<Vec<_>>(),
+        [
+            ("w500", "poster.jpg"),
+            ("w1280", "back.jpg"),
+            ("w500", "logo.png"),
+            ("w185", "ana.jpg"),
+            ("w300", "still.jpg"),
+        ]
+    );
+}
+
+#[test]
+fn what_was_kept_before_a_field_was_added_is_still_read() {
+    let kept = r#"{"title": "A", "cast": [{}], "seasons": [{"episodes": [{}]}]}"#;
+
+    let document: Document = serde_json::from_str(kept).unwrap();
+
+    assert_eq!((document.title.as_str(), document.poster), ("A", None));
+}

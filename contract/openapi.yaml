@@ -203,8 +203,123 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /works:
+    get:
+      summary: The works the videos were recognised as
+      description: >
+        Those of the videos there were at the last `/videos`, sorted by title. None until TMDB,
+        asked after a list, has answered, and none without a token. The disk is not read.
+      operationId: works
+      responses:
+        "200":
+          description: The works
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Works"
+        "403":
+          $ref: "#/components/responses/Refused"
+        "500":
+          $ref: "#/components/responses/Failed"
+        "503":
+          $ref: "#/components/responses/NoDatabase"
+  /works/{id}:
+    get:
+      summary: A work whole, with its seasons and episodes, on the disk or not
+      operationId: work
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^(movie|tv)-[0-9]+$"
+      responses:
+        "200":
+          description: The work
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Work"
+        "400":
+          description: The identifier is not UTF-8 once decoded
+          content:
+            text/plain: {}
+        "403":
+          $ref: "#/components/responses/Refused"
+        "404":
+          description: No work is kept under this identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/Failed"
+        "503":
+          $ref: "#/components/responses/NoDatabase"
+  /images/{name}:
+    get:
+      summary: An image of a work, kept on the server's disk
+      description: >
+        Posters and logos are 500 pixels wide, backdrops 1280, episode stills 300, portraits
+        185. One that is not there yet, or no longer, is fetched after this answers 404.
+      operationId: image
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9]{1,64}\\.(jpg|png)$"
+      responses:
+        "200":
+          description: The image
+          content:
+            image/jpeg: {}
+            image/png: {}
+        "206":
+          description: The part asked for
+          content:
+            image/jpeg: {}
+            image/png: {}
+        "304":
+          description: Not changed since the validator sent with If-Modified-Since
+        "400":
+          description: The name is not UTF-8 once decoded
+          content:
+            text/plain: {}
+        "403":
+          $ref: "#/components/responses/Refused"
+        "404":
+          description: No image of this name is kept
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: If-Unmodified-Since does not hold
+        "416":
+          description: The range is not within the file, cannot be read, or is one of several
+        "503":
+          description: The image cannot be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   responses:
+    Failed:
+      description: The server failed while reading
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NoDatabase:
+      description: The database cannot be read or does not answer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Refused:
       description: The request comes from a web page, or by a name that is not an address
       content:
@@ -284,6 +399,141 @@ components:
         progress:
           description: Where it was left, when it can be taken up again
           $ref: "#/components/schemas/Progress"
+        category:
+          description: >
+            Japanese animation is `animes`, the rest goes by its kind. Absent, with `work`,
+            until TMDB has said what the video is
+          type: string
+          enum: [films, series, animes]
+        work:
+          $ref: "#/components/schemas/WorkId"
+    WorkId:
+      description: Of the film or of the series, as `/works/{id}` takes it
+      type: string
+      pattern: "^(movie|tv)-[0-9]+$"
+    Works:
+      type: object
+      required: [works]
+      additionalProperties: false
+      properties:
+        works:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkSummary"
+    WorkSummary:
+      type: object
+      required: [id, category, title, originalTitle, originalLanguage, year, poster]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: "#/components/schemas/WorkId"
+        category:
+          type: string
+          enum: [films, series, animes]
+        title:
+          description: In French
+          type: string
+        originalTitle:
+          type: string
+        originalLanguage:
+          description: ISO 639-1, empty when unknown
+          type: string
+        year:
+          type: [integer, "null"]
+        poster:
+          $ref: "#/components/schemas/Image"
+    Work:
+      type: object
+      required: [id, category, title, originalTitle, originalLanguage, year, overview, genres,
+                 cast, poster, backdrop, logo, imdbId, seasons]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: "#/components/schemas/WorkId"
+        category:
+          type: string
+          enum: [films, series, animes]
+        title:
+          type: string
+        originalTitle:
+          type: string
+        originalLanguage:
+          type: string
+        year:
+          type: [integer, "null"]
+        overview:
+          description: In French, empty when there is none
+          type: string
+        genres:
+          type: array
+          items:
+            type: string
+        cast:
+          description: The first twenty roles
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [name, character, profile]
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+              character:
+                type: string
+              profile:
+                $ref: "#/components/schemas/Image"
+        poster:
+          $ref: "#/components/schemas/Image"
+        backdrop:
+          $ref: "#/components/schemas/Image"
+        logo:
+          description: The title as it is drawn, a PNG
+          $ref: "#/components/schemas/Image"
+        imdbId:
+          type: [string, "null"]
+        seasons:
+          description: None for a film
+          type: array
+          items:
+            $ref: "#/components/schemas/Season"
+    Season:
+      type: object
+      required: [number, title, episodes]
+      additionalProperties: false
+      properties:
+        number:
+          description: 0 for the specials
+          type: integer
+          minimum: 0
+        title:
+          type: string
+        episodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Episode"
+    Episode:
+      type: object
+      required: [number, title, overview, still, runtime, airDate]
+      additionalProperties: false
+      properties:
+        number:
+          type: integer
+          minimum: 0
+        title:
+          type: string
+        overview:
+          type: string
+        still:
+          $ref: "#/components/schemas/Image"
+        runtime:
+          description: In minutes
+          type: [integer, "null"]
+        airDate:
+          type: [string, "null"]
+    Image:
+      description: The name to ask `/images/{name}` for, null when there is none
+      type: [string, "null"]
     Progress:
       type: object
       description: In seconds, the position within the duration

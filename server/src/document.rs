@@ -53,9 +53,11 @@ impl Category {
     }
 }
 
-/// Images are names of TMDB, without their slash: `is_image_name` holds for each.
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
+/// Images are names of TMDB, without their slash: `is_image_name` holds for each. A field
+/// added later is left empty in what was kept before it, which stays readable.
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct Document {
     pub title: String,
     pub original_title: String,
@@ -72,14 +74,16 @@ pub struct Document {
     pub seasons: Vec<Season>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Role {
     pub name: String,
     pub character: String,
     pub profile: Option<String>,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 pub struct Season {
     /// 0 for the specials.
     pub number: u32,
@@ -88,7 +92,7 @@ pub struct Season {
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Episode {
     pub number: u32,
     pub title: String,
@@ -136,6 +140,22 @@ impl Document {
             imdb_id: Some(text(&details["external_ids"], "imdb_id")).filter(|id| !id.is_empty()),
             seasons: Vec::new(),
         })
+    }
+
+    /// Every image it shows, with the width it is kept at.
+    pub fn images(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let own = [
+            ("w500", &self.poster),
+            ("w1280", &self.backdrop),
+            ("w500", &self.logo),
+        ];
+        let cast = self.cast.iter().map(|role| ("w185", &role.profile));
+        let episodes = self.seasons.iter().flat_map(|season| &season.episodes);
+        let stills = episodes.map(|episode| ("w300", &episode.still));
+        own.into_iter()
+            .chain(cast)
+            .chain(stills)
+            .filter_map(|(size, name)| Some((size, name.as_deref()?)))
     }
 
     /// `answer` is what TMDB says of the season.

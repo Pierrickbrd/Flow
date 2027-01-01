@@ -5,7 +5,7 @@ use axum::{
     http::{Request, StatusCode, header},
     response::Response,
 };
-use flow_server::{VERSION, api, library::Library, store::Store};
+use flow_server::{VERSION, api, images::Images, library::Library, store::Store};
 use tower::ServiceExt;
 
 mod common;
@@ -17,6 +17,7 @@ async fn get(uri: &str) -> Response {
         library: Arc::new(Library::new(None)),
         store: Arc::new(Store::open(&data.0).unwrap()),
         wake: None,
+        images: Images::new(std::path::Path::new("")),
         log: |_| {},
     };
     let request = Request::get(uri).header(header::HOST, "localhost");

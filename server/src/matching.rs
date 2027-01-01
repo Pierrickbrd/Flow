@@ -143,7 +143,7 @@ pub fn choose(title: &str, year: Option<u32>, candidates: &[Candidate]) -> Choic
 
 /// The letters and digits, without case or accents: "Greys" is "Grey's". Only the accents of
 /// U+0300 to U+036F: the other marks, those of Japanese among them, change the word.
-fn folded(title: &str) -> String {
+pub(crate) fn folded(title: &str) -> String {
     title
         .nfd()
         .filter(|&letter| {

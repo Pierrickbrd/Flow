@@ -10,6 +10,7 @@ use std::{
 use flow_server::{
     VERSION, api, config,
     enrich::Enricher,
+    images::Images,
     library::Library,
     serve::{self, Limits},
     store::{self, Store},
@@ -85,7 +86,7 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
         log(&error.to_string());
     }
     let tmdb = tmdb::token(&data).map(|token| Tmdb::new(token, Base::default()));
-    let enricher = Enricher::new(store.clone(), tmdb, log);
+    let enricher = Enricher::new(store.clone(), Images::new(&data), tmdb, log);
     // Listened for before the socket is open, so that a stop can never arrive unheard.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -95,6 +96,7 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
         library: Arc::new(Library::new(media)),
         store: store.clone(),
         wake: Some(enricher.spawn()),
+        images: Images::new(&data),
         log,
     };
     let last = store.clone();
@@ -107,14 +109,11 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
         // than a timeout on the server: it also outlasts a read stuck on a dead disk.
         thread::spawn(move || {
             thread::sleep(GRACE);
-            // Bounded: a database on a dead disk must not hold the exit.
+            // Bounded: a database on a dead disk must not hold the exit. Failing costs
+            // nothing: the log is read at the next start.
             let (done, merged) = mpsc::channel();
-            thread::spawn(move || done.send(last.checkpoint().map_err(|e| e.to_string())));
-            match merged.recv_timeout(Duration::from_secs(1)) {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => log(&error),
-                Err(_) => log("the progress database does not answer"),
-            }
+            thread::spawn(move || done.send(last.checkpoint().is_ok()));
+            let _ = merged.recv_timeout(Duration::from_secs(1));
             std::process::exit(0);
         });
     };

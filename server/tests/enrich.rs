@@ -11,6 +11,7 @@ use std::{
 use flow_server::{
     document::Category,
     enrich::Enricher,
+    images::Images,
     library::Library,
     matching::{Kind, Name},
     store::Store,
@@ -137,7 +138,7 @@ impl Setup {
         let (fake, base) = Fake::start();
         std::fs::write(data.0.join("tmdb-token"), "invented").unwrap();
         let tmdb = Tmdb::new(token(&data.0).unwrap(), base);
-        let enricher = Enricher::new(store, Some(tmdb), |line| {
+        let enricher = Enricher::new(store, Images::new(&data.0), Some(tmdb), |line| {
             LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned()));
         });
         Self {
@@ -174,7 +175,8 @@ impl Setup {
     }
 
     fn fetched_at(&self, work: &str) -> Option<i64> {
-        self.enricher.store.fetched_at(work).unwrap()
+        let kept = self.enricher.store.work(work).unwrap();
+        kept.map(|kept| kept.fetched_at)
     }
 
     fn sql(&self, sql: &str) {
@@ -580,7 +582,9 @@ fn a_panic_does_not_end_the_later_passes() {
     setup.sql("DROP TABLE works");
     let store = setup.enricher.store.clone();
     // The log of the failure panics: nothing else can be made to.
-    setup.enricher = Enricher::new(store, None, |_| panic!("on purpose"));
+    setup.enricher = Enricher::new(store, Images::new(&setup.data.0), None, |_| {
+        panic!("on purpose")
+    });
     let (wake, wakes) = sync_channel(1);
     wake.send(()).unwrap();
     drop(wake);
@@ -602,7 +606,6 @@ fn a_database_that_fails_is_logged_and_tried_again_later() {
 
     assert!(LOGGED.take()[0].contains("works"));
     assert!(setup.enricher.store.work("movie-7").is_err());
-    assert!(setup.enricher.store.fetched_at("movie-7").is_err());
     setup.sql("DROP TABLE matches");
     let name = movie("Low Tide", 2001);
     assert!(setup.enricher.store.matched(&name).is_err());
@@ -682,4 +685,296 @@ fn two_series_told_apart_by_their_identifiers_leave_their_title_to_neither() {
     setup.enricher.pass(NOW).unwrap();
 
     assert_eq!(setup.matched(Kind::Show, "Salt Road", None), None);
+}
+
+/// A series with one image of each kind, each a few bytes long.
+fn illustrated() -> Setup {
+    let setup = Setup::new(&["Salt Road/Season 1/Salt Road S01E01 [tmdbid-9].mkv"]);
+    setup.fake.says(
+        "tv/9",
+        json!({"name": "Salt Road", "poster_path": "/poster.jpg", "backdrop_path": "/back.jpg",
+               "images": {"logos": [{"file_path": "/logo.png"}]},
+               "credits": {"cast": [{"name": "Ana", "profile_path": "/ana.jpg"}]},
+               "seasons": [{"season_number": 1}]}),
+    );
+    setup.fake.says(
+        "tv/9/season/1",
+        json!({"episodes": [{"episode_number": 1, "still_path": "/still.jpg"}]}),
+    );
+    for asked in IMAGES {
+        setup.fake.raw(asked, "200 OK", asked);
+    }
+    setup
+}
+
+const IMAGES: [&str; 5] = [
+    "/w1280/back.jpg",
+    "/w185/ana.jpg",
+    "/w300/still.jpg",
+    "/w500/logo.png",
+    "/w500/poster.jpg",
+];
+
+impl Setup {
+    /// The names in the images folder, sorted.
+    fn images(&self) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(self.data.0.join("images")) else {
+            return Vec::new();
+        };
+        let mut names: Vec<_> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// What was asked of the images.
+    fn images_asked(&self) -> Vec<String> {
+        let mut asked = self.fake.asked();
+        asked.retain(|asked| asked.starts_with("/w"));
+        asked.sort();
+        asked
+    }
+}
+
+const ALL: [&str; 5] = ["ana.jpg", "back.jpg", "logo.png", "poster.jpg", "still.jpg"];
+
+#[test]
+fn the_images_of_a_work_are_kept_each_at_its_size_and_a_missing_one_fetched_again() {
+    let setup = illustrated();
+
+    setup.enricher.pass(NOW).unwrap();
+
+    assert_eq!(setup.images(), ALL);
+    assert_eq!(setup.images_asked(), IMAGES);
+    let poster = std::fs::read_to_string(setup.data.0.join("images/poster.jpg"));
+    assert_eq!(poster.unwrap(), "/w500/poster.jpg");
+    setup.enricher.pass(NOW).unwrap();
+    assert!(setup.images_asked().is_empty());
+
+    std::fs::remove_file(setup.data.0.join("images/back.jpg")).unwrap();
+    setup.enricher.pass(NOW).unwrap();
+
+    assert_eq!(setup.images_asked(), ["/w1280/back.jpg"]);
+    assert_eq!(setup.images(), ALL);
+}
+
+#[test]
+fn what_no_kept_and_matched_work_shows_is_removed_even_without_a_token() {
+    for gone in [
+        "UPDATE matches SET work = NULL, manual = 1",
+        "UPDATE works SET fetched_at = 0",
+        "UPDATE works SET document = 'unreadable'",
+    ] {
+        let mut setup = illustrated();
+        setup.enricher.pass(NOW).unwrap();
+        std::fs::write(setup.data.0.join("images/.poster.jpg.part"), "half").unwrap();
+        std::fs::create_dir(setup.data.0.join("images/other")).unwrap();
+        // Nor what this server never writes: the folder may have been there before it.
+        std::fs::write(setup.data.0.join("images/notes.txt"), "mine").unwrap();
+        setup.enricher.tmdb = None;
+        setup.enricher.pass(NOW).unwrap();
+        // Half a file is no image; what is not a file is not ours to remove.
+        assert_eq!(setup.images().len(), ALL.len() + 2, "{gone}");
+
+        setup.sql(gone);
+        setup.enricher.pass(NOW).unwrap();
+
+        assert_eq!(setup.images(), ["notes.txt", "other"], "{gone}");
+    }
+}
+
+#[test]
+fn an_image_tmdb_does_not_give_is_said_once_and_the_others_are_kept() {
+    let setup = illustrated();
+    setup.fake.raw("/w300/still.jpg", "404 Not Found", "");
+
+    assert_eq!(setup.enricher.pass(NOW), Ok(()));
+
+    assert_eq!(setup.images().len(), 4);
+    let logged = LOGGED.take();
+    assert!(logged[0].contains("still.jpg"), "{logged:?}");
+    setup.fake.asked();
+    setup.enricher.pass(NOW).unwrap();
+    assert!(setup.images_asked().is_empty());
+}
+
+#[test]
+fn an_outage_of_the_images_stops_the_pass_and_the_next_takes_them_up() {
+    for status in ["503 Service Unavailable", "429 Too Many Requests"] {
+        let setup = illustrated();
+        setup.fake.raw("/w185/ana.jpg", status, "");
+
+        assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES), "{status}");
+        assert_eq!(setup.images_asked(), ["/w185/ana.jpg"]);
+
+        setup.fake.raw("/w185/ana.jpg", "200 OK", "again");
+        assert_eq!(setup.enricher.pass(NOW), Ok(()));
+        assert_eq!(setup.images(), ALL);
+    }
+}
+
+#[test]
+fn a_work_that_always_fails_does_not_keep_the_images_of_the_others_waiting() {
+    let setup = illustrated();
+    setup.enricher.pass(NOW).unwrap();
+    std::fs::remove_file(setup.data.0.join("images/ana.jpg")).unwrap();
+    setup.media.file("Alpha (2000).mkv");
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    setup.enricher.store.remember(&mut listing).unwrap();
+    setup.fake.raw(
+        "search/movie?query=Alpha&primary_release_year=2000",
+        "500 Internal Server Error",
+        "",
+    );
+
+    assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES));
+
+    assert_eq!(setup.images(), ALL);
+}
+
+#[test]
+fn asked_to_wait_nothing_else_is_asked() {
+    let setup = illustrated();
+    setup.enricher.pass(NOW).unwrap();
+    std::fs::remove_file(setup.data.0.join("images/ana.jpg")).unwrap();
+    setup.media.file("Alpha (2000).mkv");
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    setup.enricher.store.remember(&mut listing).unwrap();
+    setup.fake.raw(
+        "search/movie?query=Alpha&primary_release_year=2000",
+        "429 Too Many Requests",
+        "",
+    );
+    setup.fake.asked();
+
+    assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES));
+
+    assert!(setup.images_asked().is_empty());
+}
+
+#[test]
+fn an_images_folder_that_cannot_be_used_is_logged_and_the_names_still_found() {
+    let setup = illustrated();
+    std::fs::write(setup.data.0.join("images"), "not a folder").unwrap();
+
+    assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES));
+
+    assert_eq!(setup.matched(Kind::Show, "Salt Road", None), work("tv-9"));
+    let logged = LOGGED.take();
+    assert!(logged[0].contains("could not be removed"), "{logged:?}");
+    assert!(logged[1].contains("could not be completed"), "{logged:?}");
+}
+
+#[test]
+fn when_names_and_images_both_fail_both_are_said() {
+    let setup = illustrated();
+    setup.enricher.pass(NOW).unwrap();
+    setup.media.file("Alpha (2000).mkv");
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    setup.enricher.store.remember(&mut listing).unwrap();
+    setup.fake.raw(
+        "search/movie?query=Alpha&primary_release_year=2000",
+        "500 Internal Server Error",
+        "",
+    );
+    std::fs::remove_file(setup.data.0.join("images/ana.jpg")).unwrap();
+    setup
+        .fake
+        .raw("/w185/ana.jpg", "503 Service Unavailable", "");
+
+    assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES));
+
+    let logged = LOGGED.take();
+    assert!(
+        logged[0].contains("images could not be fetched"),
+        "{logged:?}"
+    );
+    assert!(logged[1].contains("500"), "{logged:?}");
+}
+
+#[test]
+fn an_image_that_always_fails_does_not_keep_the_others_waiting() {
+    let setup = illustrated();
+    // The first by name.
+    setup
+        .fake
+        .raw("/w185/ana.jpg", "500 Internal Server Error", "");
+
+    assert!(setup.enricher.pass(NOW).is_err());
+    assert!(setup.enricher.pass(NOW).is_err());
+
+    assert_eq!(setup.images().len(), ALL.len() - 1);
+}
+
+#[test]
+fn an_empty_image_is_not_kept() {
+    let setup = illustrated();
+    setup.fake.raw("/w300/still.jpg", "200 OK", "");
+
+    assert_eq!(setup.enricher.pass(NOW), Ok(()));
+
+    assert_eq!(setup.images().len(), ALL.len() - 1);
+    assert!(LOGGED.take()[0].contains("still.jpg"));
+    setup.fake.asked();
+    setup.enricher.pass(NOW).unwrap();
+    assert!(setup.images_asked().is_empty());
+}
+
+#[test]
+fn a_document_that_cannot_be_read_back_is_fetched_again_at_once() {
+    let setup = illustrated();
+    setup.enricher.pass(NOW).unwrap();
+    setup.sql("UPDATE works SET document = 'unreadable'");
+
+    setup.enricher.pass(NOW + 1).unwrap();
+
+    assert_eq!(setup.fetched_at("tv-9"), Some(NOW + 1));
+    assert_eq!(setup.images(), ALL);
+}
+
+#[test]
+fn an_image_is_fetched_again_at_150_days_and_erased_past_180() {
+    let mut setup = illustrated();
+    setup.enricher.pass(NOW).unwrap();
+    setup.fake.asked();
+    setup.enricher.pass(NOW + 150 * DAY - 1).unwrap();
+    assert!(setup.images_asked().is_empty());
+
+    setup
+        .fake
+        .raw("/w185/ana.jpg", "503 Service Unavailable", "");
+    assert!(setup.enricher.pass(NOW + 150 * DAY).is_err());
+    assert_eq!(setup.images(), ALL);
+    setup.fake.raw("/w185/ana.jpg", "200 OK", "again");
+    setup.fake.asked();
+    setup.enricher.pass(NOW + 151 * DAY).unwrap();
+    assert_eq!(setup.images_asked(), IMAGES);
+
+    // The work is fresh and the images old: they go all the same.
+    let tmdb = setup.enricher.tmdb.take();
+    setup.sql(&format!(
+        "UPDATE works SET fetched_at = {}",
+        NOW + 340 * DAY
+    ));
+    setup.enricher.pass(NOW + 331 * DAY).unwrap();
+    assert_eq!(setup.images(), ALL);
+    setup.enricher.pass(NOW + 331 * DAY + 1).unwrap();
+    assert!(setup.images().is_empty());
+    setup.enricher.tmdb = tmdb;
+}
+
+#[test]
+fn an_image_dated_ahead_of_the_clock_is_fetched_again_and_never_erased_for_it() {
+    let mut setup = illustrated();
+    setup.enricher.pass(NOW + 365 * DAY).unwrap();
+    let tmdb = setup.enricher.tmdb.take();
+    setup.enricher.pass(NOW).unwrap();
+    assert_eq!(setup.images(), ALL);
+
+    setup.enricher.tmdb = tmdb;
+    setup.fake.asked();
+    setup.enricher.pass(NOW).unwrap();
+
+    assert_eq!(setup.images_asked(), IMAGES);
 }
