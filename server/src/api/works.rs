@@ -77,8 +77,8 @@ pub(super) async fn within<T: Serialize + Send + 'static>(
     }
 }
 
-/// The works of the videos there are, each read once, and the videos that belong to none; those
-/// of another category are not read.
+/// The works of the videos there are, each read once, those of another category left out; then
+/// the videos that belong to no work, or to one that cannot be read back.
 pub(super) fn present(
     store: &Store,
     asked: Option<Category>,
@@ -100,10 +100,6 @@ pub(super) fn present(
         } else {
             alone.extend(files);
         }
-    }
-    // Without a work there is no category.
-    if asked.is_some() {
-        alone.clear();
     }
     Ok((works, alone))
 }

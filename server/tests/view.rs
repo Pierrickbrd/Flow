@@ -611,7 +611,7 @@ fn the_filters_are_the_genres_by_name_and_the_newest_years_first_each_once() {
 }
 
 fn at_home(works: Vec<Work>, alone: &[File]) -> Value {
-    serde_json::to_value(home(works, alone, &HashMap::new())).unwrap()
+    serde_json::to_value(home(works, alone, &HashMap::new(), None)).unwrap()
 }
 
 /// This field of each item of a row.
@@ -659,6 +659,27 @@ fn what_was_started_is_taken_up_from_the_last_played_one_card_for_each_work() {
                "title": "holiday.2003", "season": null, "episode": null, "episodeTitle": null,
                "image": null, "position": 60.0, "duration": HOUR})
     );
+}
+
+#[test]
+fn a_video_that_belongs_to_no_work_is_taken_up_only_when_no_category_is_asked() {
+    let resumed = |asked| {
+        let works = vec![work(
+            "tv-9",
+            "Salt Road",
+            vec![left("Salt Road S01E01.mkv", 600.0, 1)],
+        )];
+        let home = home(
+            works,
+            &[left("holiday.mkv", 60.0, 2)],
+            &HashMap::new(),
+            asked,
+        );
+        each(&serde_json::to_value(home).unwrap()["resume"], "title")
+    };
+
+    assert_eq!(resumed(None), ["holiday", "Salt Road"]);
+    assert_eq!(resumed(Some(Category::Series)), ["Salt Road"]);
 }
 
 #[test]

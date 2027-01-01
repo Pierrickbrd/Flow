@@ -11,7 +11,7 @@ use super::{
     to_take_up,
 };
 use crate::{
-    document::{Document, Episode},
+    document::{Category, Document, Episode},
     markers::Key,
     names::bare,
 };
@@ -127,9 +127,16 @@ fn listed<'a>(document: &'a Document, card: &Card) -> Option<&'a Episode> {
     seasons.find_map(|season| season.episodes.iter().find(|its| its.number == episode))
 }
 
-/// `alone` are the videos that belong to none of the works; `credits` is where the end credits
-/// start, when known.
-pub fn home(works: Vec<Work>, alone: &[File], credits: &HashMap<Key, f64>) -> Home {
+/// `works` are those of the category asked for, or all; `alone` are the videos that belong to
+/// none; `credits` is where the end credits start, when known.
+pub fn home(
+    works: Vec<Work>,
+    alone: &[File],
+    credits: &HashMap<Key, f64>,
+    asked: Option<Category>,
+) -> Home {
+    // Without a work a video has no category.
+    let alone = if asked.is_none() { alone } else { &[] };
     let mut resume: Vec<Started> = alone.iter().filter_map(Started::alone).collect();
     let mut recent = Vec::new();
     let mut with_backdrop = HashMap::new();

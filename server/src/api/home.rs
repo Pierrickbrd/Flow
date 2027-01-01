@@ -17,7 +17,7 @@ pub(super) async fn page(
 ) -> Response {
     within(app, asked, |store, category| {
         let (works, alone) = present(store, category)?;
-        Ok(home(works, &alone, &store.credits()?))
+        Ok(home(works, &alone, &store.credits()?, category))
     })
     .await
 }

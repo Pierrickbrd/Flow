@@ -676,7 +676,8 @@ components:
         resume:
           description: >
             What was started and is not seen, the last played first: one video for each work,
-            and, unless a category is asked, the videos that belong to no work
+            and, unless a category is asked, the videos that belong to no work or to one that
+            cannot be read back, each on its own
           type: array
           maxItems: 20
           items:
@@ -724,7 +725,7 @@ components:
           type: string
           pattern: "^[0-9a-f]{16}$"
         workId:
-          description: Null, as `category`, for a video that belongs to no work
+          description: Null, as `category`, for a video that is there on its own
           oneOf:
             - $ref: "#/components/schemas/WorkId"
             - type: "null"
