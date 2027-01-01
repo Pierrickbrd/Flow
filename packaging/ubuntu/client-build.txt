@@ -8,6 +8,8 @@ qt6-base-dev
 qt6-declarative-dev
 libmpv-dev
 pkg-config
+# dbus-run-session, for the client's tests.
+dbus-daemon
 # The libmpv the package carries, which tools/build_mpv.sh makes.
 git
 meson

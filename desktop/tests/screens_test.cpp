@@ -600,6 +600,24 @@ private slots:
         QCOMPARE(told(server), QList<QByteArray>());
     }
 
+    void the_screen_is_held_only_while_a_video_plays()
+    {
+        const Library server;
+        const Screens screens;
+        const QObject *awake = screens.window->findChild<QObject *>(u"awake"_s);
+        QVERIFY(awake);
+        QVERIFY(!awake->property("on").toBool());
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
+        screens.click(u"Sombre"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(awake->property("on").toBool(), patience);
+        screens.press(Qt::Key_Space);
+        QTRY_VERIFY(!awake->property("on").toBool());
+        screens.press(Qt::Key_Space);
+        QTRY_VERIFY(awake->property("on").toBool());
+        screens.press(Qt::Key_Escape);
+        QTRY_VERIFY(!awake->property("on").toBool());
+    }
+
     void the_position_is_sent_on_the_way_out()
     {
         Library server;

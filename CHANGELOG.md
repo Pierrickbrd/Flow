@@ -22,12 +22,12 @@ the server, the application and the API share one version.
   Escape comes back. It says when the server cannot be reached, and which folders it could not read.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full
   screen, N and P change file, A and S change audio and subtitle track, L lists the files, I says what mpv is doing.
+- The screen does not turn off while a video plays, on a desktop that answers `org.freedesktop.ScreenSaver`.
 - `tools/play_report.py`, which says for each file whether libmpv opens it, jumps in it, and what decodes it.
 
 ### Known limits
 
 - Without a graphics card (a virtual machine without 3D), a video can stay black while its sound plays.
-- The screen may turn off during a film.
 - Subtitle files placed beside a video are not loaded when it comes from the server.
 - A video that is renamed or moved loses the position it was left at.
 - The package for Ubuntu 24.04 decodes VA-API with a copy.

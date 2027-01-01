@@ -11,7 +11,7 @@ set(CMAKE_AUTOMOC ON)
 add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 
 # 6.4 is Ubuntu 24.04's, the oldest the release supports.
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network OpenGL QmlIntegration Quick Test)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core DBus Gui Network OpenGL QmlIntegration Quick Test)
 find_package(PkgConfig REQUIRED)
 # What ships carries its own mpv, made by tools/build_mpv.sh; a developer may keep the system's.
 set(FLOW_MPV_PREFIX "" CACHE PATH "Where tools/build_mpv.sh put libmpv; empty for the system's")
@@ -43,7 +43,8 @@ endforeach()
 
 # The whole application around a main() of its own: the one that ships, and the one of its tests.
 function(add_application target main)
-    qt_add_executable(${target} ${main} src/catalogue.cpp src/player.cpp src/videoitem.cpp)
+    qt_add_executable(${target} ${main} src/awake.cpp src/catalogue.cpp
+        src/player.cpp src/videoitem.cpp)
     target_include_directories(${target} PRIVATE src)
     # One folder per application: two modules of the same name cannot share it.
     set(imports ${CMAKE_CURRENT_BINARY_DIR}/${target}-qml)
@@ -58,7 +59,8 @@ function(add_application target main)
         # Plugins are loaded at run time from the system, none is linked in.
         NO_IMPORT_SCAN
         QML_FILES ${qml_files})
-    target_link_libraries(${target} PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::OpenGL
+    target_link_libraries(${target} PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network
+        Qt6::OpenGL
         Qt6::Quick PkgConfig::mpv)
 endfunction()
 
@@ -90,6 +92,12 @@ qt_add_executable(catalogue-test tests/catalogue_test.cpp src/catalogue.cpp)
 target_include_directories(catalogue-test PRIVATE src)
 target_link_libraries(catalogue-test PRIVATE Qt6::Network Qt6::QmlIntegration Qt6::Test)
 add_test(NAME lists COMMAND catalogue-test)
+qt_add_executable(awake-test tests/awake_test.cpp src/awake.cpp)
+target_include_directories(awake-test PRIVATE src)
+target_link_libraries(awake-test PRIVATE Qt6::DBus Qt6::QmlIntegration Qt6::Test)
+# A bus of its own: the test plays the desktop's part, which a real session already holds.
+find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+add_test(NAME stays-awake COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:awake-test>)
 add_application(screens-test tests/screens_test.cpp)
 target_link_libraries(screens-test PRIVATE Qt6::Test)
 add_test(NAME shows COMMAND screens-test)

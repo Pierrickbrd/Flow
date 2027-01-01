@@ -78,6 +78,11 @@ Item {
         }
     }
 
+    Awake {
+        objectName: "awake"
+        on: screen.visible && screen.player.settled && !screen.player.paused
+    }
+
     Timer {
         interval: 10000
         repeat: true
