@@ -2,16 +2,20 @@ use std::{
     ffi::OsString,
     io::{self, Write},
     process::ExitCode,
-    sync::Arc,
+    sync::{Arc, mpsc},
     thread,
     time::Duration,
 };
 
 use flow_server::{
     VERSION, api, config,
+    credits::{self, Credits},
+    enrich::Enricher,
+    images::Images,
     library::Library,
     serve::{self, Limits},
     store::{self, Store},
+    tmdb::{self, Base, Tmdb},
 };
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -77,16 +81,29 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
             });
         }
     };
-    let app = api::App {
-        library: Arc::new(Library::new(media)),
-        store: Arc::new(store),
-        log,
-    };
+    let store = Arc::new(store);
+    // The token of the build is used in place of a refused file: the refusal is said.
+    if let Err(error) = tmdb::written_token(&data) {
+        log(&error.to_string());
+    }
+    // One for the background pass, one for the searches of the routes.
+    let tmdb = || tmdb::token(&data).map(|token| Tmdb::new(token, Base::default()));
+    let mut enricher = Enricher::new(store.clone(), Images::new(&data), tmdb(), log);
+    enricher.credits = Some(Credits::new(credits::Base::default()));
     // Listened for before the socket is open, so that a stop can never arrive unheard.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("flow-server {VERSION} listens on http://{address}");
+    let app = api::App {
+        library: Arc::new(Library::new(media)),
+        store: store.clone(),
+        wake: Some(enricher.spawn()),
+        images: Images::new(&data),
+        tmdb: tmdb().map(Arc::new),
+        log,
+    };
+    let last = store.clone();
     let stop = async move {
         tokio::select! {
             _ = terminate.recv() => {}
@@ -94,11 +111,17 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
         // A player keeps its connection for the whole film. A thread of its own rather
         // than a timeout on the server: it also outlasts a read stuck on a dead disk.
-        thread::spawn(|| {
+        thread::spawn(move || {
             thread::sleep(GRACE);
+            // Bounded: a database on a dead disk must not hold the exit. Failing costs
+            // nothing: the log is read at the next start.
+            let (done, merged) = mpsc::channel();
+            thread::spawn(move || done.send(last.checkpoint().is_ok()));
+            let _ = merged.recv_timeout(Duration::from_secs(1));
             std::process::exit(0);
         });
     };
     serve::serve(listener, api::router(app), LIMITS, log, stop).await;
+    store.checkpoint()?;
     Ok(ExitCode::SUCCESS)
 }

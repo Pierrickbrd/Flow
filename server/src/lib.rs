@@ -2,9 +2,17 @@
 
 pub mod api;
 pub mod config;
+pub mod credits;
+pub mod document;
+pub mod enrich;
+pub mod images;
 pub mod library;
+pub mod markers;
+pub mod matching;
 pub mod names;
 pub mod serve;
 pub mod store;
+pub mod tmdb;
+mod token_rule;
 
 pub const VERSION: &str = env!("FLOW_VERSION");

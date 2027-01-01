@@ -29,6 +29,15 @@ pub struct Video {
     /// Where it was left: not on the disk, filled in by the route that lists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<Progress>,
+    /// `films`, `series` or `animes`, and the work it belongs to: filled in likewise, both or
+    /// neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    /// Where its end credits start, in seconds, when known: filled in likewise.
+    #[serde(rename = "seenFrom", skip_serializing_if = "Option::is_none")]
+    pub seen_from: Option<f64>,
     /// Relative to the root. Never sent, the application having no business with the disk:
     /// only what it says of the video is.
     #[serde(flatten, serialize_with = "recognized")]
@@ -187,6 +196,9 @@ fn add(
             folder: text(relative.parent().unwrap_or(Path::new(""))),
             size: metadata.len(),
             progress: None,
+            category: None,
+            work: None,
+            seen_from: None,
             path: relative.to_owned(),
             modified: metadata.mtime(),
         });

@@ -782,6 +782,20 @@ private slots:
         QCOMPARE(told(server), QList<QByteArray>());
     }
 
+    void left_before_its_end_credits_it_is_taken_up_past_nine_tenths()
+    {
+        Library server;
+        server.others["/videos"] =
+            R"({"videos":[{"id":"0000000000000001","name":"Clair","folder":"Films",)"
+            R"("seenFrom":34,"progress":{"position":33,"duration":35}}]})";
+        server.others["/videos/0000000000000001/file"] = film(char(200), 35);
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"1 min"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled() && screens.player->position() >= 27,
+                                 patience);
+    }
+
     void what_a_jump_over_a_cut_leaves_is_not_told()
     {
         for (const int target : {45, 57}) {

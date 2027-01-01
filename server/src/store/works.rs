@@ -1,0 +1,309 @@
+//! What TMDB was found to say: which work each name is, and what is kept of it.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior};
+
+use super::{Store, StoreError, path};
+use crate::{
+    document::{Category, Document},
+    matching::{Kind, Match, Name, settled_names},
+};
+
+/// The column `manual` of a match says who gave it: TMDB asked under this name (0), a hand (1),
+/// or the identifier a file of this title holds (2).
+const FOUND: u8 = 0;
+const BY_HAND: u8 = 1;
+const COPIED: u8 = 2;
+
+/// On the correction kept under a title alone.
+const MARK_SHARED: &str = "UPDATE matches SET shared = 1
+    WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = 0 AND manual = ?4";
+
+pub(super) const TABLES: &str = "
+    CREATE TABLE matches (
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        year INTEGER NOT NULL,
+        tmdb INTEGER NOT NULL,
+        work TEXT,
+        manual INTEGER NOT NULL,
+        tried_at INTEGER NOT NULL,
+        shared INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (kind, title, year, tmdb)
+    );
+    CREATE TABLE works (
+        id TEXT PRIMARY KEY NOT NULL,
+        category TEXT NOT NULL,
+        document TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+    );";
+
+/// The name of a row that starts with kind, title, year and tmdb.
+fn name_in(row: &Row) -> rusqlite::Result<Option<Name>> {
+    let (year, tmdb): (u32, u64) = (row.get(2)?, row.get(3)?);
+    let Some(kind) = Kind::parse(&row.get::<_, String>(0)?) else {
+        return Ok(None);
+    };
+    Ok(Some(Name {
+        kind,
+        title: row.get(1)?,
+        year: Some(year).filter(|&year| year != 0),
+        tmdb: Some(tmdb).filter(|&tmdb| tmdb != 0),
+    }))
+}
+
+/// A work as it is kept.
+#[derive(Debug)]
+pub struct Stored {
+    pub category: Category,
+    pub document: Document,
+    pub fetched_at: i64,
+}
+
+/// 0 for a year or an identifier there is not: a key cannot hold nothing.
+fn key(name: &Name) -> (&'static str, &str, u32, u64) {
+    let (year, tmdb) = (name.year.unwrap_or(0), name.tmdb.unwrap_or(0));
+    (name.kind.as_str(), &name.title, year, tmdb)
+}
+
+impl Store {
+    /// The paths of the videos that are there, relative to the media folder.
+    pub fn present_paths(&self) -> Result<Vec<PathBuf>, StoreError> {
+        let database = self.database();
+        let mut query = database.prepare("SELECT path FROM videos WHERE present = 1")?;
+        let paths = query.query_map((), |row| Ok(path(row.get(0)?)))?;
+        Ok(paths.collect::<Result<_, _>>()?)
+    }
+
+    pub fn matched(&self, name: &Name) -> Result<Option<Match>, StoreError> {
+        let found = self
+            .database()
+            .query_row(
+                "SELECT work, manual = 1, tried_at FROM matches
+                 WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = ?4",
+                key(name),
+                |row| {
+                    Ok(Match {
+                        work: row.get(0)?,
+                        manual: row.get(1)?,
+                        tried_at: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(found)
+    }
+
+    /// What was found, never over a correction by hand, made meanwhile perhaps.
+    pub fn save_match(&self, name: &Name, work: Option<&str>, now: i64) -> Result<(), StoreError> {
+        self.write_match(name, work, FOUND, now)
+    }
+
+    /// The work an identifier gave, kept under the title alone.
+    pub fn save_copy(&self, name: &Name, work: &str, now: i64) -> Result<(), StoreError> {
+        self.write_match(&name.untagged(), Some(work), COPIED, now)
+    }
+
+    /// Takes back what `save_copy` gave the title of this name, and nothing else.
+    pub fn forget_copy(&self, name: &Name) -> Result<(), StoreError> {
+        let untagged = name.untagged();
+        let (kind, title, year, tmdb) = key(&untagged);
+        self.database().execute(
+            "DELETE FROM matches
+             WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = ?4 AND manual = ?5",
+            (kind, title, year, tmdb, COPIED),
+        )?;
+        Ok(())
+    }
+
+    fn write_match(
+        &self,
+        name: &Name,
+        work: Option<&str>,
+        origin: u8,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let (kind, title, year, tmdb) = key(name);
+        let tried_at = if work.is_some() { 0 } else { now };
+        self.database().execute(
+            "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+             ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET work = excluded.work,
+                 manual = excluded.manual, tried_at = excluded.tried_at
+             WHERE manual != 1",
+            (kind, title, year, tmdb, work, origin, tried_at),
+        )?;
+        Ok(())
+    }
+
+    /// Nothing came of asking for `work`: the name waits, whatever it had being left to it.
+    /// A correction made by hand meanwhile, of another work, does not.
+    pub fn note_failure(
+        &self,
+        name: &Name,
+        work: Option<&str>,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let (kind, title, year, tmdb) = key(name);
+        self.database().execute(
+            "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, NULL, 0, ?5, 0)
+             ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET tried_at = excluded.tried_at
+             WHERE manual != 1 OR work IS ?6",
+            (kind, title, year, tmdb, now, work),
+        )?;
+        Ok(())
+    }
+
+    /// A correction by hand, `present` being the names of the videos there are. With no homonym
+    /// it is kept under the title too, for a file renamed without its identifier, or with
+    /// another. With one, what an older correction left there stays, for a file under the title
+    /// alone, but no longer follows the title; unless it is a copy of the choice replaced here.
+    pub fn correct(
+        &self,
+        name: &Name,
+        work: Option<&str>,
+        present: &[Option<Name>],
+    ) -> Result<(), StoreError> {
+        let database = self.database();
+        let change = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
+        let untagged = name.untagged();
+        let alone = name.is_alone(present.iter().flatten());
+        if !alone {
+            let (kind, title, year, tmdb) = key(name);
+            // A file still under the title alone has its own correction there.
+            if tmdb != 0 && !present.iter().flatten().any(|other| *other == untagged) {
+                change.execute(
+                    "DELETE FROM matches
+                     WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = 0 AND manual = ?5
+                         AND work IS NOT ?6
+                         AND EXISTS (SELECT 1 FROM matches AS mine WHERE mine.kind = ?1
+                             AND mine.title = ?2 AND mine.year = ?3 AND mine.tmdb = ?4
+                             AND mine.manual = ?5 AND mine.work IS matches.work)",
+                    (kind, title, year, tmdb, BY_HAND, work),
+                )?;
+            }
+            change.execute(MARK_SHARED, (kind, title, year, BY_HAND))?;
+        }
+        let title = (alone && name.tmdb.is_some()).then_some(&untagged);
+        for name in [Some(name), title].into_iter().flatten() {
+            let (kind, title, year, tmdb) = key(name);
+            change.execute(
+                "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)
+                 ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET work = excluded.work,
+                     manual = excluded.manual, tried_at = 0, shared = excluded.shared",
+                (kind, title, year, tmdb, work, BY_HAND, !alone),
+            )?;
+        }
+        change.commit()?;
+        Ok(())
+    }
+
+    /// Another file holds this title with an identifier: from now on that identifier wins over
+    /// a correction by hand kept under the title alone, which would follow it otherwise.
+    pub fn mark_shared(&self, name: &Name) -> Result<(), StoreError> {
+        let (kind, title, year, _) = key(name);
+        self.database()
+            .execute(MARK_SHARED, (kind, title, year, BY_HAND))?;
+        Ok(())
+    }
+
+    /// The corrections by hand whose work is still to be fetched.
+    pub fn awaiting(&self) -> Result<Vec<(Name, String)>, StoreError> {
+        let database = self.database();
+        let mut query = database.prepare_cached(
+            "SELECT kind, title, year, tmdb, work FROM matches
+             WHERE manual = ?1 AND work IS NOT NULL AND work NOT IN (SELECT id FROM works)",
+        )?;
+        let rows = query.query_map([BY_HAND], |row| {
+            let work: String = row.get(4)?;
+            Ok(name_in(row)?.map(|name| (name, work)))
+        })?;
+        Ok(rows
+            .filter_map(Result::transpose)
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The names that were corrected by hand, and whose correction follows their title.
+    pub fn corrected(&self) -> Result<BTreeSet<Name>, StoreError> {
+        let database = self.database();
+        let mut query = database.prepare(
+            "SELECT kind, title, year, tmdb FROM matches WHERE manual = ?1 AND shared = 0",
+        )?;
+        let rows = query.query_map([BY_HAND], name_in)?;
+        Ok(rows
+            .filter_map(Result::transpose)
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The work and the category of each name whose work is kept.
+    pub fn classified(&self) -> Result<BTreeMap<Name, (String, Category)>, StoreError> {
+        let database = self.database();
+        let mut query = database.prepare(
+            "SELECT kind, title, year, tmdb, works.id, category
+             FROM matches JOIN works ON works.id = matches.work",
+        )?;
+        let rows = query.query_map((), |row| {
+            let category = Category::parse(&row.get::<_, String>(5)?);
+            let work: String = row.get(4)?;
+            Ok(name_in(row)?.zip(category.map(|category| (work, category))))
+        })?;
+        Ok(rows
+            .filter_map(Result::transpose)
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The work and the category of the video at each of these paths, in their order.
+    pub fn works_of<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a Path>,
+    ) -> Result<Vec<Option<(String, Category)>>, StoreError> {
+        let classified = self.classified()?;
+        let names = settled_names(paths, &self.corrected()?);
+        let work = |name: Option<Name>| classified.get(&name?).cloned();
+        Ok(names.into_iter().map(work).collect())
+    }
+
+    /// None also for what cannot be read back.
+    pub fn work(&self, id: &str) -> Result<Option<Stored>, StoreError> {
+        let found: Option<(String, String, i64)> = self
+            .database()
+            .query_row(
+                "SELECT category, document, fetched_at FROM works WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        Ok(found.and_then(|(category, document, fetched_at)| {
+            Some(Stored {
+                category: Category::parse(&category)?,
+                document: serde_json::from_str(&document).ok()?,
+                fetched_at,
+            })
+        }))
+    }
+
+    pub fn save_work(
+        &self,
+        id: &str,
+        category: Category,
+        document: &Document,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let document = serde_json::to_string(document)?;
+        self.database().execute(
+            "INSERT OR REPLACE INTO works VALUES (?1, ?2, ?3, ?4)",
+            (id, category.as_str(), document, now),
+        )?;
+        Ok(())
+    }
+
+    /// The matches stay: they hold the corrections made by hand.
+    pub fn drop_works_before(&self, time: i64) -> Result<(), StoreError> {
+        self.database()
+            .execute("DELETE FROM works WHERE fetched_at < ?1", [time])?;
+        Ok(())
+    }
+}

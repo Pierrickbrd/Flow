@@ -17,7 +17,8 @@ class Conformance(unittest.TestCase):
         contract = {"components": {}, "paths": {
             "/a": {"get": {"responses": {"200": {"content": {"application/json": {"schema": {}}}}}}},
             "/a/{id}": {"get": {}},
-            "/b": {"post": {}}}}
+            "/b": {"post": {}},
+            "/c": {"get": {"parameters": [{"name": "q", "in": "query", "required": True}]}}}}
         self.assertEqual([path for path, _ in conformance.checks(contract)], ["/a"])
 
     def test_without_a_url_it_says_how_to_be_run(self):
@@ -33,9 +34,11 @@ class Conformance(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "this machine"):
                 conformance.server(url)
 
-    def driven(self, videos, environment):
+    def driven(self, videos, environment, works=(), more=()):
         answers = {"/health": {"status": "ok", "version": "0.1.0"},
-                   "/videos": {"videos": videos, "skipped": []}}
+                   "/videos": {"videos": videos, "skipped": []},
+                   "/works": {"works": list(works)},
+                   **dict(more)}
 
         def answer(url, **_):
             return io.BytesIO(json.dumps(answers[url.removeprefix("http://127.0.0.1:8482")]).encode())
@@ -47,14 +50,30 @@ class Conformance(unittest.TestCase):
         return printed.getvalue()
 
     def test_a_server_without_media_may_list_nothing(self):
-        self.assertIn("2 route(s)", self.driven([], {}))
+        self.assertIn("3 route(s)", self.driven([], {}))
 
     def test_a_server_given_media_must_list_something(self):
         media = {"FLOW_MEDIA": "/srv/films"}
         with self.assertRaisesRegex(SystemExit, "lists nothing"):
             self.driven([], media)
         video = {"id": "0123456789abcdef", "name": "A film", "folder": "", "size": 0}
-        self.assertIn("2 route(s)", self.driven([video], media))
+        self.assertIn("3 route(s)", self.driven([video], media))
+
+    def test_the_first_work_listed_is_asked_for_whole(self):
+        summary = {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
+                   "originalLanguage": "", "year": None, "poster": None}
+        whole = {**summary, "overview": "", "genres": [], "cast": [], "backdrop": None,
+                 "logo": None, "imdbId": None, "seasons": []}
+        more = {"/works/movie-7": whole}
+        self.assertIn("4 route(s)", self.driven([], {}, [summary], more))
+        with self.assertRaisesRegex(Exception, "required"):
+            self.driven([], {}, [summary], {"/works/movie-7": summary})
+
+    def test_a_work_identifier_of_another_shape_is_not_asked(self):
+        self.assertEqual(conformance.work_path("tv-009"), "/works/tv-9")
+        for odd in ("movie-7/../../health", "movie-7?q=1", "person-7", "movie-"):
+            with self.assertRaisesRegex(SystemExit, "names no work"):
+                conformance.work_path(odd)
 
 
 if __name__ == "__main__":

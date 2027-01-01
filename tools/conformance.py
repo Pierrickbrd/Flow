@@ -3,10 +3,11 @@
 
     python3 tools/conformance.py <url>
 
-Every path of the contract that takes a GET without a parameter is asked, and its answer
+Every path of the contract that takes a GET needing no parameter is asked, and its answer
 validated against the schema given for 200. It says how many it drove, and refuses to drive
 none: a check that reads nothing would pass everything. Likewise, told by FLOW_MEDIA that the
-server has videos, it refuses an empty list: no item of it would be checked. Only a server on
+server has videos, it refuses an empty list: no item of it would be checked. The first work
+listed is asked for whole: the only route with a parameter that is driven. Only a server on
 this machine is asked: http://127.0.0.1:<port>, localhost or [::1].
 """
 
@@ -26,11 +27,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 def checks(contract):
     """(path, schema) for every GET the contract lets this drive."""
     for path, operations in contract["paths"].items():
-        if "{" in path or "get" not in operations:
-            continue
-        answer = operations["get"]["responses"]["200"]["content"]["application/json"]["schema"]
-        # References point into the contract: the schema is read with its components.
-        yield path, {**answer, "components": contract["components"]}
+        if "{" not in path and "get" in operations and not needs(operations["get"]):
+            yield path, answered(contract, path)
+
+
+def needs(operation):
+    """Whether it cannot be asked without a parameter."""
+    return any(parameter.get("required") for parameter in operation.get("parameters", []))
 
 
 def server(url):
@@ -44,6 +47,29 @@ def server(url):
     raise SystemExit(f"{url!r} is not http://127.0.0.1:<port>: only this machine is asked")
 
 
+def work_path(identifier):
+    """The path of one work, made again from a kind known here and a number."""
+    for kind in ("movie", "tv"):
+        number = re.fullmatch(kind + "-([0-9]{1,19})", identifier)
+        if number:
+            return f"/works/{kind}-{int(number[1])}"
+    raise SystemExit(f"GET /works gives {identifier!r}, which names no work")
+
+
+def asked(address, path, schema):
+    with urllib.request.urlopen(address + path, timeout=10) as response:
+        answer = json.load(response)
+    jsonschema.validate(answer, schema)
+    print(f"✓ GET {path}")
+    return answer
+
+
+def answered(contract, path):
+    """The schema of a 200, with what it refers to."""
+    answer = contract["paths"][path]["get"]["responses"]["200"]["content"]["application/json"]
+    return {**answer["schema"], "components": contract["components"]}
+
+
 def main(argv):
     if len(argv) != 2:
         raise SystemExit("usage: tools/conformance.py <url>")
@@ -51,13 +77,14 @@ def main(argv):
     contract = yaml.safe_load((ROOT / "contract" / "openapi.yaml").read_text(encoding="utf-8"))
     driven = 0
     for path, schema in checks(contract):
-        with urllib.request.urlopen(address + path, timeout=10) as response:
-            answer = json.load(response)
-        jsonschema.validate(answer, schema)
+        answer = asked(address, path, schema)
         if path == "/videos" and os.environ.get("FLOW_MEDIA") and not answer["videos"]:
             raise SystemExit("GET /videos lists nothing, while FLOW_MEDIA names a folder of videos")
-        print(f"✓ GET {path}")
         driven += 1
+        if path == "/works" and answer["works"]:
+            first = work_path(answer["works"][0]["id"])
+            asked(address, first, answered(contract, "/works/{id}"))
+            driven += 1
     if not driven:
         raise SystemExit("no route driven: this check is broken, not the server")
     print(f"{driven} route(s) answer as the contract says")

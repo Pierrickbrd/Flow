@@ -90,6 +90,17 @@ pub fn recognize(relative: &Path) -> Recognized {
         })
 }
 
+/// The identifier of TMDB written in a name, "[tmdbid-123]", or else in a folder above it,
+/// the closest first. One the database cannot hold is none.
+pub fn tmdb_id(relative: &Path) -> Option<u64> {
+    relative.components().rev().find_map(|part| {
+        let part = part.as_os_str().to_string_lossy().to_ascii_lowercase();
+        let (_, after) = part.split_once("[tmdbid-")?;
+        let id: i64 = after.split_once(']')?.0.parse().ok()?;
+        u64::try_from(id).ok()
+    })
+}
+
 fn episode((series, year): Series, numbered: &Numbered) -> Recognized {
     Recognized::Episode {
         series,

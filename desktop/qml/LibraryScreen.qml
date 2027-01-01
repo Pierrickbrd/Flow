@@ -20,6 +20,10 @@ FocusScope {
         catalogue.reload();
     }
 
+    function seenFrom(id) {
+        return catalogue.seenFrom(id);
+    }
+
     function keep(id, position, duration) {
         catalogue.keep(id, position, duration);
     }

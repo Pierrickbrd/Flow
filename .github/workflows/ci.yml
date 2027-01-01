@@ -16,6 +16,10 @@ on:
         description: Called by `release`, which checks the analysis rather than making one.
         type: boolean
         default: false
+    secrets:
+      # Read by the build of the released server alone.
+      FLOW_TMDB_TOKEN:
+        required: false
 
 # A push to a pull request replaces the one before it; a run of `main` is never cancelled.
 concurrency:
@@ -126,11 +130,27 @@ jobs:
       - name: the tests, against musl
         working-directory: server
         run: cargo test --locked --target "$TARGET"
+      # The only step given the token, and only for a release from a tag: never a pull
+      # request, and never a target folder that is cached (see the cache above).
       - name: the static binary
         working-directory: server
+        env:
+          FLOW_BUILD_TMDB_TOKEN: ${{ inputs.release && github.ref_type == 'tag' && secrets.FLOW_TMDB_TOKEN || '' }}
+          TAGGED_RELEASE: ${{ inputs.release && github.ref_type == 'tag' }}
         run: |
           cargo build --locked --release --target "$TARGET"
-          ../tools/is_static.sh "target/$TARGET/release/flow-server"
+          binary="target/$TARGET/release/flow-server"
+          ../tools/is_static.sh "$binary"
+          # The token goes in masked: the program that ships must not show it. Given on the
+          # standard input and searched for quietly, so that it is never printed.
+          token=$(printf '%s' "$FLOW_BUILD_TMDB_TOKEN" | tr -d '[:space:]')
+          if [ -n "$token" ] && printf '%s' "$token" | grep -qaFf - "$binary"; then
+            echo "::error::the token can be read in the program"
+            exit 1
+          fi
+          if [ "$TAGGED_RELEASE" = true ] && [ -z "$token" ]; then
+            echo "::warning::this release has no TMDB token: is the secret FLOW_TMDB_TOKEN set?"
+          fi
       - name: it runs on distributions it was not built on
         run: tools/runs_anywhere.sh "server/target/$TARGET/release/flow-server" ${{ matrix.images }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -219,7 +239,22 @@ jobs:
           curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600,"age":0}' \
             "http://127.0.0.1:8482/videos/$id/progress"
           curl -fsS http://127.0.0.1:8482/videos | grep -F '"progress"'
-          python3 tools/conformance.py http://127.0.0.1:8482
+          # A work for the film, written as TMDB's answers would have left it, so that
+          # /works/{id} is checked without a token or the internet. Its markers are written
+          # as just asked, so that no service is asked about it.
+          python3 - <<'PY'
+          import os, sqlite3, time
+          database = sqlite3.connect(os.path.join(os.environ["FLOW_DATA"], "flow.db"), timeout=10)
+          now = int(time.time())
+          with database:
+              database.execute("INSERT INTO works VALUES ('movie-7', 'films', ?, ?)",
+                               ('{"title": "A film"}', now))
+              database.execute("INSERT INTO matches VALUES ('movie', 'A film', 2001, 0, 'movie-7', 0, 0, 0)")
+              database.execute("INSERT INTO markers VALUES ('movie-7', 0, 0, NULL, ?)", (now,))
+          PY
+          set -o pipefail
+          python3 tools/conformance.py http://127.0.0.1:8482 | tee conformance.txt
+          grep -F 'GET /works/movie-7' conformance.txt
 
   desktop:
     # What ships: the client built into its package on each Ubuntu supported, installed as a

@@ -1,4 +1,5 @@
 #include "catalogue.h"
+#include "seen.h"
 
 #include <QCollator>
 #include <QJsonArray>
@@ -23,9 +24,8 @@ constexpr qint64 maxAnswer = 8 * 1024 * 1024;
 // A position is answered with nothing, or a sentence.
 constexpr qint64 maxTaken = 4 * 1024;
 
-// FIRST_KEPT and SEEN_PAST of server/src/store.rs: the server's own rules.
+// FIRST_KEPT of server/src/store.rs: the server's own rule.
 constexpr double firstKept = 30;
-constexpr double seenPast = 0.9;
 
 // Empty unless the whole address is a scheme, a host and at most a port.
 QUrl serverFrom(const QString &address)
@@ -87,10 +87,11 @@ qint64 sinceBoot()
     return qint64(now.tv_sec) * 1000 + now.tv_nsec / 1'000'000;
 }
 
-// Notes where a video was left as the server would: past its share, it is seen.
-void note(QVariantMap &progress, const QString &id, double position, double duration)
+// Notes where a video was left as the server would: past its marker or its share, it is seen.
+void note(QVariantMap &progress, const QString &id, double position, double duration,
+          double credits)
 {
-    if (position <= duration * seenPast)
+    if (position <= seenPast(duration, credits))
         progress.insert(id, QVariantMap{{u"position"_s, position}, {u"duration"_s, duration}});
     else
         progress.remove(id);
@@ -243,7 +244,7 @@ void Catalogue::keep(const QString &id, double position, double duration)
         return;
     // As the server will have it: a video chosen again may not wait for the list.
     const QVariantMap before = m_progress;
-    note(m_progress, id, at, duration);
+    note(m_progress, id, at, duration, seenFrom(id));
     if (m_progress != before)
         emit progressChanged();
     // A list being read again may not know this position yet: asked anew once it has left.
@@ -366,6 +367,7 @@ void Catalogue::read()
 
     QList<std::pair<Line, QVariantMap>> lines;
     QVariantMap progress;
+    QHash<QString, double> seen;
     const QJsonArray entries = listed.toArray();
     // Branches left out below: gcovr cannot read a range-for over a QJsonArray.
     for (const QJsonValue &entry : entries) { // GCOVR_EXCL_BR_LINE
@@ -379,6 +381,8 @@ void Catalogue::read()
         lines.append({line, QVariantMap{{u"id"_s, id},
                                         {u"name"_s, line.shown},
                                         {u"folder"_s, video.value(u"folder"_s).toString()}}});
+        if (const double from = video.value(u"seenFrom"_s).toDouble(); from > 0)
+            seen.insert(id, from);
         // Apart from the videos: a new position must not make the list anew.
         const QJsonObject kept = video.value(u"progress"_s).toObject();
         const double position = kept.value(u"position"_s).toDouble();
@@ -396,9 +400,10 @@ void Catalogue::read()
         if (folder.isString())
             skipped.append(folder.toString());
     }
+    m_seenFrom = seen;
     // The server has an older one, or none, of those it could not take.
     for (auto told = m_refused.cbegin(); told != m_refused.cend(); ++told)
-        note(progress, told.key(), told->position, told->duration);
+        note(progress, told.key(), told->position, told->duration, seenFrom(told.key()));
     if (m_progress != progress) {
         m_progress = progress;
         emit progressChanged();

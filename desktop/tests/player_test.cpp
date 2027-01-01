@@ -202,6 +202,19 @@ private slots:
         QVERIFY(!player.catchingUp());
     }
 
+    void left_before_its_end_credits_it_resumes_past_nine_tenths()
+    {
+        FileServer server(silence());
+        Player player;
+        mute(player);
+        player.stream(server.url(), u"Amélie"_s, 29, 29.5);
+        QTRY_VERIFY_WITH_TIMEOUT(player.settled(), patience);
+        QVERIFY(player.position() >= 23.9);
+        // Before half: the marker of another cut, and nine tenths again.
+        player.stream(server.url(), u"Amélie"_s, 29, 10);
+        QTRY_VERIFY_WITH_TIMEOUT(player.settled() && player.position() < 19, patience);
+    }
+
     void a_served_video_replayed_goes_on_from_where_it_stood()
     {
         FileServer server(silence());

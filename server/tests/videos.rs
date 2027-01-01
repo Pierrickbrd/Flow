@@ -16,7 +16,7 @@ use axum::{
     http::{Request, StatusCode, header, request::Builder},
     response::Response,
 };
-use flow_server::{api, library::Library, store::Store};
+use flow_server::{api, images::Images, library::Library, store::Store};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -34,6 +34,9 @@ fn routes(media: Option<PathBuf>, data: &Folder) -> Router {
     api::router(api::App {
         library: Arc::new(Library::new(media)),
         store: Arc::new(Store::open(&data.0).unwrap()),
+        wake: None,
+        images: Images::new(&data.0),
+        tmdb: None,
         log: |line| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned())),
     })
 }
@@ -489,7 +492,13 @@ async fn a_progress_for_no_video_is_a_404() {
 
     let gone = r#"{"error":"no such video"}"#.to_owned();
     assert_eq!(answered, (StatusCode::NOT_FOUND, gone));
-    assert!(Store::open(&data.0).unwrap().all().unwrap().is_empty());
+    assert!(
+        Store::open(&data.0)
+            .unwrap()
+            .all(&Default::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -631,7 +640,13 @@ async fn a_web_page_cannot_write_a_progress() {
         .unwrap();
 
     assert_eq!(answer.status(), StatusCode::FORBIDDEN);
-    assert!(Store::open(&data.0).unwrap().all().unwrap().is_empty());
+    assert!(
+        Store::open(&data.0)
+            .unwrap()
+            .all(&Default::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// What is answered for this file, once the videos have been listed.
@@ -704,4 +719,28 @@ async fn a_video_renamed_is_listed_where_it_was_left() {
     fs::rename(films.join("a.mkv"), films.join("b.mkv")).unwrap();
 
     assert_eq!(kept(&routes).await["position"], 100.0);
+}
+
+#[tokio::test]
+async fn each_list_wakes_what_completes_it_without_waiting_for_it() {
+    let (media, data) = (Folder::new(), Folder::new());
+    media.file("a.mkv");
+    let (wake, wakes) = std::sync::mpsc::sync_channel(1);
+    let routes = api::router(api::App {
+        library: Arc::new(Library::new(Some(media.0.clone()))),
+        store: Arc::new(Store::open(&data.0).unwrap()),
+        wake: Some(wake),
+        images: Images::new(&data.0),
+        tmdb: None,
+        log: |_| {},
+    });
+
+    // Twice: the second finds the wake already there, and answers all the same.
+    for _ in 0..2 {
+        let request = get("/videos").body(Body::empty()).unwrap();
+        let (status, _) = said(routes.clone().oneshot(request).await.unwrap()).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    assert_eq!(wakes.try_iter().count(), 1);
 }

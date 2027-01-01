@@ -8,10 +8,17 @@ the server, the application and the API share one version.
 ### Added
 
 - A server that answers `/health`, its Debian package and its systemd service.
+- With a TMDB token, the server looks up the films and series it recognised and keeps their titles, French
+  overviews, cast and images, sorted into films, series and anime; `GET /works`, `/works/{id}` and `/images/{name}`
+  give them. A released server is to carry a token, masked but extractable; a file `tmdb-token` in the data folder
+  replaces it. Nothing is kept more than 180 days without being fetched again.
+- A wrong match can be put right through the API (`GET /search`, `PUT /videos/{id}/work`), and stays put right.
+- Titles and years read from file names are sent to TMDB, TMDB and IMDb identifiers to TheIntroDB and IntroDB. The
+  README says what goes where.
 - The server lists the videos of one folder and sends them, whole or in part. `install.sh server --media <folder>`
   names it; in a home folder, the service is shown that folder and nothing else there.
 - The server keeps where each video was left, and gives it back with the list. Under 30 seconds nothing is written;
-  past nine tenths a video is seen.
+  from the start of its end credits, which TheIntroDB or IntroDB give, or else past nine tenths, a video is seen.
 - The position follows a video that is renamed, moved, or replaced by another file of the same film or episode, when
   only one file can be it. A folder that held videos and is now empty, as an unmounted disk is, is listed with those
   that cannot be read, and nothing in it is forgotten. Removing an empty folder that is not wanted clears it.
@@ -33,6 +40,18 @@ the server, the application and the API share one version.
 
 ### Known limits
 
+- The application does not show the information about films and series yet; only the API does.
+- Titles and overviews are fetched in French, whatever the language of the system.
+- A video whose name is not recognised cannot be matched by hand: rename the file.
+- No route takes a corrected video back to automatic matching, and adding `[tmdbid-N]` to its name changes nothing
+  unless two files of its title have been there.
+- A correction is not checked with TMDB: an identifier it does not know leaves the video without a work.
+- Series of one title with no year in their folder are told apart by the seasons and episodes held; when several
+  have them all, none is taken. Files numbered otherwise than TMDB can lead to the wrong one, and a season that
+  arrives later and settles the doubt is used within a week.
+- Titles are compared on their letters and digits only, which can rarely match the wrong work.
+- A marker made for another cut of a film is ignored, and the second service is then not asked.
+- An image TMDB refuses is not asked for again until the server restarts.
 - Without a graphics card (a virtual machine without 3D), a video can stay black while its sound plays.
 - Subtitle files placed beside a video are not loaded when it comes from the server.
 - Files that exchange or shift their names, as when episodes are numbered again, leave each position with the name.

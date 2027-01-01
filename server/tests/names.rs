@@ -1,6 +1,6 @@
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
 
-use flow_server::names::{Recognized, recognize};
+use flow_server::names::{Recognized, recognize, tmdb_id};
 
 fn film(title: &str, year: u32) -> Recognized {
     Recognized::Film {
@@ -93,6 +93,23 @@ fn an_identifier_is_not_part_of_a_title() {
             episode("Kettle", None, 1, (1, 1), None),
         ),
     ]);
+}
+
+#[test]
+fn an_identifier_too_large_for_the_database_is_none() {
+    for (path, id) in [
+        (
+            "A (2000) [tmdbid-9223372036854775807].mkv",
+            Some(i64::MAX as u64),
+        ),
+        ("A (2000) [tmdbid-9223372036854775808].mkv", None),
+        (
+            "A [tmdbid-7]/A (2000) [tmdbid-18446744073709551615].mkv",
+            Some(7),
+        ),
+    ] {
+        assert_eq!(tmdb_id(Path::new(path)), id, "{path}");
+    }
 }
 
 #[test]
