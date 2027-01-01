@@ -56,8 +56,9 @@ public:
     // Flow keeps the list and hands mpv one file at a time.
     Q_INVOKABLE void open(const QStringList &paths);
     // One video of a server, under the title to show, left at `startAt` seconds: it resumes a
-    // little before.
-    Q_INVOKABLE void stream(const QUrl &url, const QString &title, double startAt = 0);
+    // little before. `seenFrom` is where its end credits start, 0 when unknown.
+    Q_INVOKABLE void stream(const QUrl &url, const QString &title, double startAt = 0,
+                            double seenFrom = 0);
     // Whether what plays is still before the place it was left at: nothing new to keep yet.
     Q_INVOKABLE bool catchingUp() const;
     // Nothing plays any more, and nothing is left to play.
@@ -118,6 +119,7 @@ private:
     double m_startAt = 0;
     // What stream() was asked to start at, until the file that came says whether it can.
     double m_asked = 0;
+    double m_seenFrom = 0;
     // Where it was left, until playback has come back to it.
     double m_kept = 0;
     Stage m_stage = Stage::None;

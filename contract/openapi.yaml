@@ -53,8 +53,9 @@ paths:
     put:
       summary: Where a video was left
       description: >
-        Under 30 seconds nothing is written, and what was kept stays. Past nine tenths of the
-        duration the video is seen: the list no longer gives its progress. A late position, whose
+        Under 30 seconds nothing is written, and what was kept stays. Past the `seenFrom` of the
+        video, or else nine tenths of the duration, the video is seen: the list no longer gives
+        its progress. A late position, whose
         `age` says it was read before the one kept, changes nothing either; without an age, or
         with 0, it is always written. What was kept follows a file renamed, moved or replaced,
         once listed again: to the one file of the same size and date, else to the one new file of
@@ -528,6 +529,15 @@ components:
           enum: [films, series, animes]
         work:
           $ref: "#/components/schemas/WorkId"
+        seenFrom:
+          description: >
+            Where the end credits start, in seconds, as TheIntroDB or else IntroDB gives it; the
+            video is seen past it. Who applies it ignores one before half the duration or after
+            its end, the marker then being of another cut, and takes nine tenths instead, as
+            when it is absent: when neither knows, for a file of several episodes, and until
+            asked, after a list
+          type: number
+          exclusiveMinimum: 0
     Correction:
       type: object
       required: [work]

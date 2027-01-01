@@ -6,6 +6,7 @@ use std::{
     net::TcpListener,
     sync::{Arc, Mutex},
     thread,
+    time::Duration,
 };
 
 use flow_server::tmdb::Base;
@@ -15,6 +16,7 @@ use serde_json::{Value, json};
 pub struct Fake {
     answers: Arc<Mutex<HashMap<String, (String, String)>>>,
     asked: Arc<Mutex<Vec<String>>>,
+    heads: Arc<Mutex<Vec<String>>>,
 }
 
 impl Fake {
@@ -29,13 +31,21 @@ impl Fake {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut first = String::new();
                 reader.read_line(&mut first).unwrap();
+                let mut head = first.clone();
                 let mut line = String::new();
                 while reader.read_line(&mut line).unwrap() > 2 {
+                    head.push_str(&line);
                     line.clear();
                 }
+                serving.heads.lock().unwrap().push(head);
                 let asked = short(first.split(' ').nth(1).unwrap());
                 serving.asked.lock().unwrap().push(asked.clone());
-                let (status, body) = serving.answer(&asked);
+                let (mut status, body) = serving.answer(&asked);
+                // An answer that takes its time, for what counts it.
+                if let Some(late) = status.strip_prefix("late ") {
+                    thread::sleep(Duration::from_millis(1100));
+                    status = late.to_owned();
+                }
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -72,6 +82,12 @@ impl Fake {
 
     pub fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.asked.lock().unwrap())
+    }
+
+    /// The requests as received, headers included.
+    #[allow(dead_code)] // Each test binary compiles this whole, and uses part of it.
+    pub fn heads(&self) -> Vec<String> {
+        std::mem::take(&mut self.heads.lock().unwrap())
     }
 
     /// A film TMDB knows by its title and year.

@@ -21,7 +21,11 @@ fn at(position: f64) -> Progress {
 }
 
 fn position(store: &Store) -> Option<f64> {
-    store.all().unwrap().get("a").map(|kept| kept.position)
+    store
+        .all(&Default::default())
+        .unwrap()
+        .get("a")
+        .map(|kept| kept.position)
 }
 
 fn mode(path: &Path) -> u32 {
@@ -37,7 +41,10 @@ fn what_is_kept_is_given_back_after_a_restart() {
     store.keep("b", at(30.0), SystemTime::now()).unwrap();
     drop(store);
 
-    let kept = Store::open(&folder.0).unwrap().all().unwrap();
+    let kept = Store::open(&folder.0)
+        .unwrap()
+        .all(&Default::default())
+        .unwrap();
 
     assert_eq!(kept.len(), 2);
     assert_eq!(kept["a"], at(200.0));
@@ -62,7 +69,7 @@ fn a_few_seconds_do_not_erase_what_was_kept() {
         store.keep("a", progress, SystemTime::now()).unwrap();
     }
 
-    assert_eq!(store.all().unwrap()["a"], at(100.0));
+    assert_eq!(store.all(&Default::default()).unwrap()["a"], at(100.0));
 }
 
 #[test]

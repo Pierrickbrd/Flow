@@ -9,6 +9,7 @@ use std::{
 
 use flow_server::{
     VERSION, api, config,
+    credits::{self, Credits},
     enrich::Enricher,
     images::Images,
     library::Library,
@@ -87,7 +88,8 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     // One for the background pass, one for the searches of the routes.
     let tmdb = || tmdb::token(&data).map(|token| Tmdb::new(token, Base::default()));
-    let enricher = Enricher::new(store.clone(), Images::new(&data), tmdb(), log);
+    let mut enricher = Enricher::new(store.clone(), Images::new(&data), tmdb(), log);
+    enricher.credits = Some(Credits::new(credits::Base::default()));
     // Listened for before the socket is open, so that a stop can never arrive unheard.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;

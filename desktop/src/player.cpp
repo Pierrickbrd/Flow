@@ -1,4 +1,5 @@
 #include "player.h"
+#include "seen.h"
 
 #include <mpv/client.h>
 
@@ -21,10 +22,6 @@ constexpr uint64_t fact = 1;
 // together: one whose tracks all end earlier still reads as lost, and a cut closer to the end, or
 // in a video of no known duration, reads as the end.
 constexpr double cutMargin = 10;
-
-// The server offers no position past this part of a video: one that is belongs to a longer file,
-// replaced since under the same name.
-constexpr double offeredUpTo = 0.9;
 
 // A video resumes this many seconds before where it was left, to pick up the thread again.
 constexpr double runUp = 5;
@@ -147,7 +144,7 @@ void Player::open(const QStringList &paths)
         play(0);
 }
 
-void Player::stream(const QUrl &url, const QString &title, double startAt)
+void Player::stream(const QUrl &url, const QString &title, double startAt, double seenFrom)
 {
     stop();
     // mpv opens much more than http: files, devices, pictures it makes up.
@@ -160,6 +157,7 @@ void Player::stream(const QUrl &url, const QString &title, double startAt)
     m_served = true;
     m_startAt = qMax(0.0, startAt - runUp);
     m_asked = startAt;
+    m_seenFrom = seenFrom;
     m_kept = startAt;
     emit filesChanged();
     play(0);
@@ -179,6 +177,7 @@ void Player::stop()
     m_served = false;
     m_startAt = 0;
     m_asked = 0;
+    m_seenFrom = 0;
     m_kept = 0;
     emit filesChanged();
     emit currentChanged();
@@ -392,7 +391,9 @@ void Player::readProperty(const mpv_event &event)
     } else if (qstrcmp(property->name, "duration") == 0) {
         m_duration = number();
         // Loaded again from the beginning, before anything is said of where it stands.
-        if (m_duration > 0 && m_asked > m_duration * offeredUpTo) {
+        // The server offers no position past that: one that is belongs to a longer file, replaced
+        // since under the same name.
+        if (m_duration > 0 && m_asked > seenPast(m_duration, m_seenFrom)) {
             m_asked = 0;
             m_startAt = 0;
             m_kept = 0;

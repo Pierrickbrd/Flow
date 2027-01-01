@@ -30,7 +30,7 @@ mod built {
 
 /// More than any answer or image, and little enough to hold in memory.
 const LIMIT: u64 = 8 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 /// No wait TMDB asks for is longer, and a caller can add it to the time without overflowing.
 const LONGEST_WAIT: u64 = 3600;
 /// shortcut: French for everyone, until a profile has a language.
@@ -98,22 +98,32 @@ pub enum Error {
     Busy(Option<Duration>),
     Status(u16),
     Unreachable(String),
+    /// Asked, and no whole answer in time.
+    TimedOut,
     TooLarge,
     Unreadable,
     /// Not asked: it would have changed the address.
     BadName,
 }
 
+impl Error {
+    /// What happened with this service: the markers are asked of others in the same way.
+    pub(crate) fn told_of(&self, service: &str) -> String {
+        match self {
+            Self::Busy(_) => format!("{service} asks to wait"),
+            Self::Status(status) => format!("{service} answered {status}"),
+            Self::Unreachable(why) => format!("{service} cannot be reached: {why}"),
+            Self::TimedOut => format!("{service} did not answer in time"),
+            Self::TooLarge => format!("the answer of {service} is too large"),
+            Self::Unreadable => format!("the answer of {service} is not JSON"),
+            Self::BadName => format!("not the name of an image of {service}"),
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Busy(_) => out.write_str("TMDB asks to wait"),
-            Self::Status(status) => write!(out, "TMDB answered {status}"),
-            Self::Unreachable(why) => write!(out, "TMDB cannot be reached: {why}"),
-            Self::TooLarge => out.write_str("the answer of TMDB is too large"),
-            Self::Unreadable => out.write_str("the answer of TMDB is not JSON"),
-            Self::BadName => out.write_str("not the name of an image of TMDB"),
-        }
+        out.write_str(&self.told_of("TMDB"))
     }
 }
 
@@ -123,9 +133,36 @@ impl From<ureq::Error> for Error {
     fn from(error: ureq::Error) -> Self {
         match error {
             ureq::Error::BodyExceedsLimit(_) => Self::TooLarge,
+            ureq::Error::Timeout(_) => Self::TimedOut,
             other => Self::Unreachable(other.to_string()),
         }
     }
+}
+
+/// A client for `base`, which follows no redirection and leaves the statuses to `read`.
+pub(crate) fn agent(base: &str, timeout: Duration) -> Agent {
+    // Deprecated for its lack of post-quantum exchange, which nothing sent here calls for.
+    #[expect(deprecated)]
+    let ring = rustls::crypto::ring::default_provider();
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        // ring, which builds with musl-gcc alone; the default of ureq needs more.
+        .unversioned_rustls_crypto_provider(Arc::new(ring))
+        .build();
+    let mut config = Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(timeout))
+        // Read here, for `Retry-After`.
+        .http_status_as_error(false)
+        // The token goes where it was told to, and nowhere a redirection says.
+        .max_redirects(0)
+        .max_redirects_will_error(false);
+    // A plain address is a stand-in of the tests, which the proxy of the machine must not
+    // get between; the services, over HTTPS, are reached through it.
+    if base.starts_with("http://") {
+        config = config.proxy(None);
+    }
+    config.build().into()
 }
 
 pub struct Tmdb {
@@ -136,28 +173,7 @@ pub struct Tmdb {
 
 impl Tmdb {
     pub fn new(token: Token, base: Base) -> Self {
-        // Deprecated for its lack of post-quantum exchange, which TMDB's token does not call for.
-        #[expect(deprecated)]
-        let ring = rustls::crypto::ring::default_provider();
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            // ring, which builds with musl-gcc alone; the default of ureq needs more.
-            .unversioned_rustls_crypto_provider(Arc::new(ring))
-            .build();
-        let mut config = Agent::config_builder()
-            .tls_config(tls)
-            .timeout_global(Some(TIMEOUT))
-            // Read here, for `Retry-After`.
-            .http_status_as_error(false)
-            // The token goes where it was told to, and nowhere a redirection says.
-            .max_redirects(0)
-            .max_redirects_will_error(false);
-        // A plain address is a stand-in of the tests, which the proxy of the machine must not
-        // get between; TMDB, over HTTPS, is reached through it.
-        if base.api.starts_with("http://") {
-            config = config.proxy(None);
-        }
-        let agent = config.build().into();
+        let agent = agent(&base.api, TIMEOUT);
         Self { agent, token, base }
     }
 
@@ -241,7 +257,7 @@ pub fn is_image_name(name: &str) -> bool {
 }
 
 /// The body of an answer that is one, and no larger than `LIMIT`.
-fn read(mut answer: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, Error> {
+pub(crate) fn read(mut answer: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, Error> {
     match answer.status().as_u16() {
         200 => Ok(answer.body_mut().with_config().limit(LIMIT).read_to_vec()?),
         429 => {

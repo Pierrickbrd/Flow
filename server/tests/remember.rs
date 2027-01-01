@@ -81,7 +81,13 @@ impl Shelf {
     /// Reads the folder, and says where this video was left.
     fn left(&self, path: &str) -> Option<f64> {
         let id = id(&self.read(), path);
-        Some(self.store.all().unwrap().get(&id)?.position)
+        Some(
+            self.store
+                .all(&Default::default())
+                .unwrap()
+                .get(&id)?
+                .position,
+        )
     }
 
     /// Has the table refuse this, as a full disk would.
@@ -143,7 +149,7 @@ fn a_database_of_the_first_schema_keeps_its_positions() {
         let library = Library::new(Some(shelf.media.0.clone()));
         store.remember(&mut library.videos().unwrap()).unwrap();
 
-        let kept = store.all().unwrap();
+        let kept = store.all(&Default::default()).unwrap();
         assert_eq!((kept[&id].position, kept["gone"].position), (100.0, 200.0));
         assert_eq!(store.path(&id).unwrap(), Some(PathBuf::from("other.mkv")));
     }
@@ -506,7 +512,7 @@ fn under_an_emptied_folder_only_the_very_file_gives_its_position() {
     // The folder goes too: what was left there is not lost, nor kept twice.
     fs::remove_dir(shelf.media.0.join("disk")).unwrap();
     assert_eq!(shelf.left("a.mkv"), Some(300.0));
-    assert_eq!(shelf.store.all().unwrap().len(), 1);
+    assert_eq!(shelf.store.all(&Default::default()).unwrap().len(), 1);
 }
 
 #[test]
@@ -541,7 +547,7 @@ fn of_two_positions_the_newer_stays() {
         shelf.rename("a.mkv", "b.mkv");
 
         assert_eq!(shelf.left("b.mkv"), Some(expected));
-        assert_eq!(shelf.store.all().unwrap().len(), 1);
+        assert_eq!(shelf.store.all(&Default::default()).unwrap().len(), 1);
     }
 }
 
@@ -640,5 +646,5 @@ fn a_table_that_cannot_be_written_still_says_which_disk_is_unmounted() {
     assert_eq!(listing.skipped, [PathBuf::from("disk")]);
     assert_eq!(listing.videos.len(), 2);
     // All of it or nothing.
-    assert_eq!(shelf.store.all().unwrap().len(), 1);
+    assert_eq!(shelf.store.all(&Default::default()).unwrap().len(), 1);
 }

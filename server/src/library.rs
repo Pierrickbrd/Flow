@@ -35,6 +35,9 @@ pub struct Video {
     pub category: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work: Option<String>,
+    /// Where its end credits start, in seconds, when known: filled in likewise.
+    #[serde(rename = "seenFrom", skip_serializing_if = "Option::is_none")]
+    pub seen_from: Option<f64>,
     /// Relative to the root. Never sent, the application having no business with the disk:
     /// only what it says of the video is.
     #[serde(flatten, serialize_with = "recognized")]
@@ -195,6 +198,7 @@ fn add(
             progress: None,
             category: None,
             work: None,
+            seen_from: None,
             path: relative.to_owned(),
             modified: metadata.mtime(),
         });

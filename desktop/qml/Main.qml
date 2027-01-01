@@ -36,7 +36,7 @@ Window {
         else if (window.local)
             player.open(window.paths);
         else if (window.chosen)
-            player.stream(window.address, window.name, window.startAt);
+            player.stream(window.address, window.name, window.startAt, library.seenFrom(window.videoId));
     }
 
     function leave() {

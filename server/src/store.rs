@@ -1,6 +1,7 @@
 //! The videos seen and where each was left, in `flow.db`, in the folder the server is given;
 //! what TMDB says of them in `works`.
 
+mod markers;
 mod works;
 
 pub use works::Stored;
@@ -25,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     library::{Listing, Video},
+    markers::seen_past,
     names::{Recognized, recognize},
 };
 
@@ -36,8 +38,6 @@ const PROFILE: i64 = 1;
 
 /// Under these seconds nothing is written. The client holds the same: desktop/src/catalogue.cpp.
 const FIRST_KEPT: f64 = 30.0;
-/// Past this share of its duration a video is seen. The client holds the same.
-const SEEN_PAST: f64 = 0.9;
 
 pub type StoreError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -361,6 +361,8 @@ impl Store {
         if version < 3 {
             preparation.execute_batch(works::TABLES)?;
         }
+        // Each time: schema 3 is not released, and a build of it may have run without this one.
+        preparation.execute_batch(markers::TABLE)?;
         preparation.pragma_update(None, "user_version", SCHEMA)?;
         preparation.commit()?;
         // Only now: a database that could not be prepared is left with its log.
@@ -401,22 +403,28 @@ impl Store {
         Ok(())
     }
 
-    /// What can be taken up again: past [`SEEN_PAST`] a video is seen, and its row stays.
-    pub fn all(&self) -> Result<HashMap<String, Progress>, StoreError> {
+    /// What can be taken up again: past [`seen_past`] a video is seen, and its row stays.
+    /// `credits` is where the end credits start, by video, when known.
+    pub fn all(
+        &self,
+        credits: &HashMap<String, f64>,
+    ) -> Result<HashMap<String, Progress>, StoreError> {
         let database = self.database();
-        let mut query = database.prepare(
-            "SELECT video_id, position, duration FROM progress
-             WHERE profile_id = ?1 AND position <= duration * ?2",
-        )?;
-        let rows = query.query_map((PROFILE, SEEN_PAST), |row| {
+        let mut query = database
+            .prepare("SELECT video_id, position, duration FROM progress WHERE profile_id = ?1")?;
+        let rows = query.query_map([PROFILE], |row| {
             let progress = Progress {
                 position: row.get(1)?,
                 duration: row.get(2)?,
                 age: 0,
             };
-            Ok((row.get(0)?, progress))
+            Ok((row.get::<_, String>(0)?, progress))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut kept: HashMap<String, Progress> = rows.collect::<Result<_, _>>()?;
+        kept.retain(|id, progress| {
+            progress.position <= seen_past(progress.duration, credits.get(id).copied())
+        });
+        Ok(kept)
     }
 
     /// Takes note of what a whole reading of the media folder found. What is not there any more

@@ -4,6 +4,7 @@ mod correct;
 mod works;
 
 use std::{
+    collections::HashMap,
     io,
     net::{Ipv4Addr, Ipv6Addr},
     path::{Path, PathBuf},
@@ -26,6 +27,7 @@ use tower_http::services::ServeFile;
 use crate::{
     images::Images,
     library::{Library, Listing, is_gone, is_identifier},
+    markers::key_of,
     matching::settled_names,
     store::{Progress, Store, StoreError},
     tmdb::Tmdb,
@@ -205,20 +207,31 @@ async fn videos(State(app): State<App>) -> Response {
         Err(answer) => return answer,
     };
     // Without what was kept there is no list: a video would start over, and be written over.
-    let read = |store: &Store| Ok((store.all()?, store.classified()?, store.corrected()?));
-    match stored(&app, read).await {
-        Ok((kept, classified, corrected)) => {
-            let paths = listing.videos.iter().map(|video| video.path.as_path());
-            let names = settled_names(paths, &corrected);
-            for (video, name) in listing.videos.iter_mut().zip(names) {
-                video.progress = kept.get(&video.id).copied();
-                if let Some((work, category)) = name.and_then(|name| classified.get(&name)) {
-                    video.category = Some(category.as_str());
-                    video.work = Some(work.clone());
+    let complete = move |store: &Store| {
+        let (classified, corrected) = (store.classified()?, store.corrected()?);
+        let credits = store.credits()?;
+        let paths = listing.videos.iter().map(|video| video.path.as_path());
+        let names = settled_names(paths, &corrected);
+        let mut seen_from = HashMap::new();
+        for (video, name) in listing.videos.iter_mut().zip(names) {
+            if let Some((work, category)) = name.and_then(|name| classified.get(&name)) {
+                video.category = Some(category.as_str());
+                video.work = Some(work.clone());
+                let key = key_of(&video.path, work);
+                video.seen_from = key.and_then(|key| credits.get(&key).copied());
+                if let Some(from) = video.seen_from {
+                    seen_from.insert(video.id.clone(), from);
                 }
             }
-            Json(listing).into_response()
         }
+        let kept = store.all(&seen_from)?;
+        for video in &mut listing.videos {
+            video.progress = kept.get(&video.id).copied();
+        }
+        Ok(listing)
+    };
+    match stored(&app, complete).await {
+        Ok(listing) => Json(listing).into_response(),
         Err(answer) => answer,
     }
 }
@@ -599,7 +612,12 @@ mod tests {
         drop(places);
 
         let kept = tokio::time::timeout(LONG / 6, async {
-            while !app.store.all().unwrap().contains_key(&id) {
+            while !app
+                .store
+                .all(&Default::default())
+                .unwrap()
+                .contains_key(&id)
+            {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         });

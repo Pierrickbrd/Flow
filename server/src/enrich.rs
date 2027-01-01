@@ -1,5 +1,6 @@
-//! Completes what the list has seen with what TMDB says of it, images included, one request
-//! after the other, on a thread of its own: no answer waits for it.
+//! Completes what the list has seen with what TMDB says of it, images included, then with where
+//! the end credits start, one request after the other, on a thread of its own: no answer waits
+//! for it.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,12 +12,14 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
+    credits::{Credits, Found, Media},
     document::{Category, Document, candidates, pages, season_list},
     images::Images,
+    markers::{self, Key, MARKER_AGE, key_of},
     matching::{
         Choice, Kind, Match, Name, Step, choose, is_stale, next_step, oldest_kept, parse_work,
         settled_names, work_id,
@@ -27,6 +30,8 @@ use crate::{
 
 /// After a failure, nothing is asked before this long.
 const PAUSE: Duration = Duration::from_secs(300);
+/// A video some service could not answer for is asked again after this long.
+const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
 /// A pass is made even when no list is asked for: what expires must be dropped.
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// French first, which the titles are kept in; then English, which many files are named in.
@@ -40,6 +45,8 @@ pub struct Enricher {
     pub images: Images,
     /// None without a token: what was kept still expires.
     pub tmdb: Option<Tmdb>,
+    /// None asks for no marker: only `main` gives the real services.
+    pub credits: Option<Credits>,
     pub log: fn(&str),
     /// The name the last pass stopped at: the next one starts after it, so that a work TMDB
     /// always fails on does not keep the others waiting for ever.
@@ -57,6 +64,7 @@ impl Enricher {
             store,
             images,
             tmdb,
+            credits: None,
             log,
             stalled: Mutex::new(None),
             refused: Mutex::default(),
@@ -98,6 +106,8 @@ impl Enricher {
     }
 
     fn complete(&self, now: i64) -> Result<(), StoreError> {
+        // `now` is that of the start: what comes late in a long pass counts the time since.
+        let started = Instant::now();
         self.store.drop_works_before(oldest_kept(now))?;
         // What is kept of TMDB expires whole: its images go with it.
         let wanted = self.wanted_images()?;
@@ -106,9 +116,16 @@ impl Enricher {
         if let Err(error) = self.images.keep_only(&wanted, oldest_kept(now)) {
             (self.log)(&format!("the images could not be removed: {error}"));
         }
-        let Some(tmdb) = &self.tmdb else {
-            return Ok(());
-        };
+        // Markers after TMDB, whose works they are of; whether or not it could be asked.
+        let completed = self
+            .tmdb
+            .as_ref()
+            .map_or(Ok(()), |tmdb| self.complete_works(tmdb, now));
+        let marked = self.complete_markers(now, started);
+        completed.and(marked)
+    }
+
+    fn complete_works(&self, tmdb: &Tmdb, now: i64) -> Result<(), StoreError> {
         let named = self.complete_names(tmdb, now);
         // Even after a name that failed, or one that always does would leave them waiting;
         // not when TMDB asks to wait.
@@ -128,6 +145,53 @@ impl Enricher {
             return Err(names);
         }
         named
+    }
+
+    /// Asks where the credits start of each film and episode there is whose work is kept.
+    fn complete_markers(&self, now: i64, started: Instant) -> Result<(), StoreError> {
+        let Some(credits) = &self.credits else {
+            return Ok(());
+        };
+        for (key, kind, tmdb) in self.marked()? {
+            let dated = self.store.marker_fetched_at(&key)?;
+            if dated.is_some_and(|at| !markers::is_due(at, now)) {
+                continue;
+            }
+            let imdb = self.store.work(&key.work)?;
+            let imdb = imdb.and_then(|kept| kept.document.imdb_id);
+            let media = Media {
+                kind,
+                tmdb,
+                imdb: imdb.as_deref(),
+                season: key.season,
+                episode: key.episode,
+            };
+            // A wait a service asks for starts when it asks.
+            let now = now.saturating_add_unsigned(started.elapsed().as_secs());
+            match credits.find(&media, now, self.log) {
+                Found::Marker(at) => self.store.save_marker(&key, Some(at), now)?,
+                Found::Nothing => self.store.save_marker(&key, None, now)?,
+                Found::Partly => {
+                    let week = WEEK.as_secs().cast_signed();
+                    self.store.date_marker(&key, now - MARKER_AGE + week)?;
+                }
+                Found::Unasked => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The films and episodes there are whose work is kept, with what TMDB names them by.
+    fn marked(&self) -> Result<BTreeSet<(Key, Kind, u64)>, StoreError> {
+        let classified = self.store.classified()?;
+        let paths = self.store.present_paths()?;
+        let names = settled_names(paths.iter().map(PathBuf::as_path), &self.store.corrected()?);
+        let keys = paths.iter().zip(names).filter_map(|(path, name)| {
+            let (work, _) = classified.get(&name?)?;
+            let (kind, tmdb) = parse_work(work)?;
+            Some((key_of(path, work)?, kind, tmdb))
+        });
+        Ok(keys.collect())
     }
 
     /// The images of the works that are kept and that a name leads to, with their widths.
@@ -337,6 +401,8 @@ fn is_of_this_one(error: &StoreError) -> bool {
     match error.downcast_ref() {
         Some(tmdb::Error::Status(status)) => !matches!(status, 401 | 403 | 429 | 500..),
         Some(tmdb::Error::TooLarge | tmdb::Error::Unreadable | tmdb::Error::BadName) => true,
-        Some(tmdb::Error::Busy(_) | tmdb::Error::Unreachable(_)) | None => false,
+        Some(tmdb::Error::Busy(_) | tmdb::Error::Unreachable(_) | tmdb::Error::TimedOut) | None => {
+            false
+        }
     }
 }

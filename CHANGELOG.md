@@ -11,7 +11,7 @@ the server, the application and the API share one version.
 - The server lists the videos of one folder and sends them, whole or in part. `install.sh server --media <folder>`
   names it; in a home folder, the service is shown that folder and nothing else there.
 - The server keeps where each video was left, and gives it back with the list. Under 30 seconds nothing is written;
-  past nine tenths a video is seen.
+  from the start of its end credits, which TheIntroDB or IntroDB give, or else past nine tenths, a video is seen.
 - The position follows a video that is renamed, moved, or replaced by another file of the same film or episode, when
   only one file can be it. A folder that held videos and is now empty, as an unmounted disk is, is listed with those
   that cannot be read, and nothing in it is forgotten. Removing an empty folder that is not wanted clears it.

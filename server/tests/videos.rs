@@ -492,7 +492,13 @@ async fn a_progress_for_no_video_is_a_404() {
 
     let gone = r#"{"error":"no such video"}"#.to_owned();
     assert_eq!(answered, (StatusCode::NOT_FOUND, gone));
-    assert!(Store::open(&data.0).unwrap().all().unwrap().is_empty());
+    assert!(
+        Store::open(&data.0)
+            .unwrap()
+            .all(&Default::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -634,7 +640,13 @@ async fn a_web_page_cannot_write_a_progress() {
         .unwrap();
 
     assert_eq!(answer.status(), StatusCode::FORBIDDEN);
-    assert!(Store::open(&data.0).unwrap().all().unwrap().is_empty());
+    assert!(
+        Store::open(&data.0)
+            .unwrap()
+            .all(&Default::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// What is answered for this file, once the videos have been listed.

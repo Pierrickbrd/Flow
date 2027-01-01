@@ -823,6 +823,32 @@ private slots:
         QCOMPARE(progress.size(), 2);
     }
 
+    void past_its_end_credits_a_video_is_seen()
+    {
+        FileServer server({});
+        server.others["/videos"] =
+            R"({"videos":[{"id":"0000000000000001","name":"a","seenFrom":95},)"
+            R"({"id":"0000000000000002","name":"b","seenFrom":40}]})";
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.reload();
+        QTRY_VERIFY(!catalogue.loading());
+        const QString marked = u"0000000000000001"_s;
+        const QString early = u"0000000000000002"_s;
+        QCOMPARE(catalogue.seenFrom(marked), 95.0);
+        QCOMPARE(catalogue.seenFrom(u"0000000000000003"_s), 0.0);
+        server.silent = true;
+        catalogue.keep(marked, 95, 100);
+        QVERIFY(catalogue.progress().contains(marked));
+        catalogue.keep(marked, 96, 100);
+        QVERIFY(catalogue.progress().isEmpty());
+        // Before half the duration: ignored.
+        catalogue.keep(early, 60, 100);
+        QVERIFY(catalogue.progress().contains(early));
+        catalogue.keep(early, 91, 100);
+        QVERIFY(catalogue.progress().isEmpty());
+    }
+
     void a_list_asked_before_a_position_left_is_asked_again()
     {
         FileServer server({});
