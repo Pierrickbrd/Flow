@@ -2,6 +2,7 @@
 
 mod correct;
 mod home;
+mod search;
 mod works;
 
 use std::{
@@ -72,6 +73,8 @@ static KEEPS: Semaphore = Semaphore::const_new(8);
 /// arrive.
 const BODY_BYTES: usize = 1024;
 const BODY_WAIT: Duration = Duration::from_secs(10);
+/// A title is far shorter.
+const QUERY_CHARS: usize = 200;
 
 /// What is read, as the answers and the log name it.
 struct About {
@@ -101,7 +104,7 @@ pub fn router(app: App) -> Router {
             "/videos/{id}/work",
             put(correct::work).layer(DefaultBodyLimit::max(BODY_BYTES)),
         )
-        .route("/search", get(correct::search))
+        .route("/search", get(search::search))
         .route("/home", get(home::page))
         .route("/works", get(works::list))
         .route("/works/filters", get(works::filters))
@@ -327,6 +330,11 @@ async fn object_in(
         Err(_) => StatusCode::REQUEST_TIMEOUT,
     };
     Err(failure(status, sentence))
+}
+
+/// The title sought, unless there is none or it is too long.
+fn title_in(q: &str) -> Option<&str> {
+    Some(q.trim()).filter(|title| (1..=QUERY_CHARS).contains(&title.chars().count()))
 }
 
 /// The database writes to the disk and waits for it: off the asynchronous threads too.

@@ -10,11 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{
-    App, WAIT,
-    correct::{relayed, title_in},
-    failure, no_such, send, stored,
-};
+use super::{App, WAIT, failure, no_such, search::relayed, send, stored, title_in};
 use crate::{
     document::Category,
     store::{Store, StoreError, Stored},
