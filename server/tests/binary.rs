@@ -50,7 +50,10 @@ fn a_command_it_cannot_read_is_refused() {
 /// `serve` over this media folder, once it says it listens. Its data folder is gone with the
 /// test, the server keeping what it has open.
 fn serving(media: Option<&OsStr>) -> (Child, u16) {
-    let data = Folder::new();
+    serving_over(&Folder::new(), media)
+}
+
+fn serving_over(data: &Folder, media: Option<&OsStr>) -> (Child, u16) {
     let port = free_port();
     let mut command = server();
     command
@@ -215,4 +218,29 @@ fn it_stops_while_a_file_is_still_being_sent() {
     let taken = asked.elapsed();
     assert!(taken < Duration::from_secs(10), "{taken:?}");
     assert_eq!(&start, b"HTTP/1.1 200");
+}
+
+#[test]
+fn a_refused_token_file_is_said_once_at_the_start() {
+    let data = Folder::new();
+    std::fs::write(data.0.join("tmdb-token"), "two words").unwrap();
+    let (child, port) = serving_over(&data, None);
+
+    get(port, "/videos");
+    get(port, "/videos");
+
+    assert_eq!(stop(child), "flow-server: tmdb-token holds no token\n");
+}
+
+#[test]
+fn stopped_it_leaves_everything_in_the_database_file() {
+    let (data, media) = (Folder::new(), Folder::new());
+    media.file("a.mkv");
+    let (child, port) = serving_over(&data, Some(media.0.as_os_str()));
+
+    get(port, "/videos");
+
+    stop(child);
+    let log = std::fs::metadata(data.0.join("flow.db-wal"));
+    assert_eq!(log.map_or(0, |log| log.len()), 0);
 }

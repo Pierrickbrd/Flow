@@ -1,4 +1,9 @@
-//! The videos seen and where each was left, in `flow.db`, in the folder the server is given.
+//! The videos seen and where each was left, in `flow.db`, in the folder the server is given;
+//! what TMDB says of them in `works`.
+
+mod works;
+
+pub use works::Stored;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -24,7 +29,7 @@ use crate::{
 };
 
 /// Of the tables, in `PRAGMA user_version`: 0 is a database just made.
-const SCHEMA: i64 = 2;
+const SCHEMA: i64 = 3;
 
 /// The one profile there is until there are profiles.
 const PROFILE: i64 = 1;
@@ -353,6 +358,9 @@ impl Store {
                  );",
             )?;
         }
+        if version < 3 {
+            preparation.execute_batch(works::TABLES)?;
+        }
         preparation.pragma_update(None, "user_version", SCHEMA)?;
         preparation.commit()?;
         // Only now: a database that could not be prepared is left with its log.
@@ -486,6 +494,13 @@ impl Store {
             )
             .optional()?;
         Ok(found.map(path))
+    }
+
+    /// Merges the log into `flow.db`, which alone then holds everything: a thread that still
+    /// has the store when the server stops keeps it from being closed, which would do it.
+    pub fn checkpoint(&self) -> rusqlite::Result<()> {
+        self.database()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     /// Each use is one statement or one transaction: a panic elsewhere leaves nothing half done.

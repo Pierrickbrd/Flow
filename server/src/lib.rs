@@ -2,7 +2,10 @@
 
 pub mod api;
 pub mod config;
+pub mod document;
+pub mod enrich;
 pub mod library;
+pub mod matching;
 pub mod names;
 pub mod serve;
 pub mod store;

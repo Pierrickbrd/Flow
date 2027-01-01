@@ -34,6 +34,7 @@ fn routes(media: Option<PathBuf>, data: &Folder) -> Router {
     api::router(api::App {
         library: Arc::new(Library::new(media)),
         store: Arc::new(Store::open(&data.0).unwrap()),
+        wake: None,
         log: |line| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned())),
     })
 }
@@ -704,4 +705,26 @@ async fn a_video_renamed_is_listed_where_it_was_left() {
     fs::rename(films.join("a.mkv"), films.join("b.mkv")).unwrap();
 
     assert_eq!(kept(&routes).await["position"], 100.0);
+}
+
+#[tokio::test]
+async fn each_list_wakes_what_completes_it_without_waiting_for_it() {
+    let (media, data) = (Folder::new(), Folder::new());
+    media.file("a.mkv");
+    let (wake, wakes) = std::sync::mpsc::sync_channel(1);
+    let routes = api::router(api::App {
+        library: Arc::new(Library::new(Some(media.0.clone()))),
+        store: Arc::new(Store::open(&data.0).unwrap()),
+        wake: Some(wake),
+        log: |_| {},
+    });
+
+    // Twice: the second finds the wake already there, and answers all the same.
+    for _ in 0..2 {
+        let request = get("/videos").body(Body::empty()).unwrap();
+        let (status, _) = said(routes.clone().oneshot(request).await.unwrap()).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    assert_eq!(wakes.try_iter().count(), 1);
 }

@@ -4,7 +4,7 @@ use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, mpsc::SyncSender},
     time::{Duration, SystemTime},
 };
 
@@ -29,6 +29,8 @@ use crate::{
 pub struct App {
     pub library: Arc<Library>,
     pub store: Arc<Store>,
+    /// Asks for what was listed to be completed, by `enrich`.
+    pub wake: Option<SyncSender<()>>,
     /// Writes what the caller is not told. Given by `main`, the only one that prints.
     pub log: fn(&str),
 }
@@ -137,6 +139,10 @@ async fn listed(app: &App) -> Result<Listing, Response> {
     .await?;
     if let Err(error) = noted {
         (app.log)(&format!("the videos seen could not be noted: {error}"));
+    }
+    if let Some(wake) = &app.wake {
+        // Full, a pass is already asked for: the list never waits.
+        let _ = wake.try_send(());
     }
     Ok(listing)
 }
@@ -517,6 +523,7 @@ mod tests {
         let app = App {
             library,
             store: Arc::new(Store::open(&folder.join("data")).unwrap()),
+            wake: None,
             log: unheard,
         };
         let request = Request::builder()

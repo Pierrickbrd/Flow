@@ -204,7 +204,7 @@ fn refused_with_its_log(sql: &str) -> String {
 
 #[test]
 fn a_newer_database_is_refused_and_left_as_it_is() {
-    let refused = refused_with_its_log("PRAGMA user_version = 3;");
+    let refused = refused_with_its_log("PRAGMA user_version = 4;");
 
     assert!(refused.contains("newer"), "{refused}");
 }
@@ -223,7 +223,7 @@ fn a_version_written_while_it_was_opening_is_seen() {
     let folder = Folder::new();
     let writer = Connection::open(folder.0.join("flow.db")).unwrap();
     writer
-        .execute_batch("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; PRAGMA user_version = 3;")
+        .execute_batch("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; PRAGMA user_version = 4;")
         .unwrap();
     let newer = thread::spawn(move || {
         thread::sleep(Duration::from_millis(500));
@@ -244,4 +244,63 @@ fn a_file_that_is_not_a_database_is_refused_and_left_as_it_is() {
     assert!(is_permanent(&Store::open(&folder.0).err().unwrap()));
 
     assert_eq!(fs::read(path).unwrap(), b"film");
+}
+
+/// A database of an earlier schema, one position in it, opened by this server.
+fn taken_up(tables: &str, version: i64) {
+    let folder = Folder::new();
+    let old = Connection::open(folder.0.join("flow.db")).unwrap();
+    old.execute_batch(&format!(
+        "CREATE TABLE progress (profile_id INTEGER NOT NULL, video_id TEXT NOT NULL,
+             position REAL NOT NULL, duration REAL NOT NULL, updated_at INTEGER NOT NULL,
+             PRIMARY KEY (profile_id, video_id));
+         {tables}
+         INSERT INTO progress VALUES (1, 'a', 100, 1000, 0);
+         PRAGMA user_version = {version};"
+    ))
+    .unwrap();
+    drop(old);
+
+    let store = Store::open(&folder.0).unwrap();
+
+    assert_eq!(position(&store), Some(100.0));
+    let now = Connection::open(folder.0.join("flow.db")).unwrap();
+    let counted: i64 = now
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM matches) + (SELECT COUNT(*) FROM works)
+                 + (SELECT COUNT(*) FROM videos) + (SELECT user_version FROM pragma_user_version)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(counted, 3 + i64::from(version == 2));
+}
+
+#[test]
+fn a_database_of_the_first_schema_keeps_its_positions() {
+    taken_up("", 1);
+}
+
+#[test]
+fn a_database_of_the_second_schema_keeps_its_positions_and_videos() {
+    taken_up(
+        "CREATE TABLE videos (id TEXT PRIMARY KEY NOT NULL, path BLOB NOT NULL,
+             size INTEGER NOT NULL, modified INTEGER NOT NULL, present INTEGER NOT NULL);
+         INSERT INTO videos VALUES ('a', x'61', 1, 1, 1);",
+        2,
+    );
+}
+
+#[test]
+fn a_checkpoint_leaves_everything_in_the_database_file_while_it_is_open() {
+    let folder = Folder::new();
+    let store = Store::open(&folder.0).unwrap();
+    store.keep("a", at(100.0), SystemTime::now()).unwrap();
+
+    store.checkpoint().unwrap();
+
+    // The file alone, as a copy of it would be.
+    let copy = Folder::new();
+    fs::copy(folder.0.join("flow.db"), copy.0.join("flow.db")).unwrap();
+    assert_eq!(position(&Store::open(&copy.0).unwrap()), Some(100.0));
 }

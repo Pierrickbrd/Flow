@@ -16,7 +16,10 @@ use ureq::{
     tls::{TlsConfig, TlsProvider},
 };
 
-use crate::token_rule::{TOKEN_BYTES, is_token};
+use crate::{
+    matching::Kind,
+    token_rule::{TOKEN_BYTES, is_token},
+};
 
 /// `MASKED` and `MASK`, written by build.rs: both empty when the build was given no token.
 /// Masking keeps the token from being read in the program; it is no protection against whoever
@@ -158,12 +161,25 @@ impl Tmdb {
         Self { agent, token, base }
     }
 
-    pub fn search_movie(&self, title: &str, year: Option<u32>) -> Result<Value, Error> {
-        self.search("movie", "primary_release_year", title, year)
-    }
-
-    pub fn search_show(&self, title: &str, year: Option<u32>) -> Result<Value, Error> {
-        self.search("tv", "first_air_date_year", title, year)
+    /// `year` is the one of the release, or of the first episode: TMDB holds to it.
+    pub fn search(
+        &self,
+        kind: Kind,
+        title: &str,
+        year: Option<u32>,
+        language: &str,
+        page: u32,
+    ) -> Result<Value, Error> {
+        let year = year.map(|year| year.to_string());
+        let page = (page > 1).then(|| page.to_string());
+        let year_name = match kind {
+            Kind::Movie => "primary_release_year",
+            Kind::Show => "first_air_date_year",
+        };
+        let mut query = vec![("language", language), ("query", title)];
+        query.extend(year.as_deref().map(|year| (year_name, year)));
+        query.extend(page.as_deref().map(|page| ("page", page)));
+        self.ask(&format!("search/{}", kind.as_str()), &query)
     }
 
     pub fn movie(&self, id: u64) -> Result<Value, Error> {
@@ -186,19 +202,6 @@ impl Tmdb {
         }
         let url = format!("{}/{size}/{name}", self.base.images);
         read(self.agent.get(url).call()?)
-    }
-
-    fn search(
-        &self,
-        kind: &str,
-        year_name: &str,
-        title: &str,
-        year: Option<u32>,
-    ) -> Result<Value, Error> {
-        let year = year.map(|year| year.to_string());
-        let mut query = vec![LANGUAGE, ("query", title)];
-        query.extend(year.as_deref().map(|year| (year_name, year)));
-        self.ask(&format!("search/{kind}"), &query)
     }
 
     fn details(&self, path: &str) -> Result<Value, Error> {

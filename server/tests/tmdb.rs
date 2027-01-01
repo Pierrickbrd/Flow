@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use flow_server::tmdb::{Base, Error, Tmdb, token, written_token};
+use flow_server::{
+    matching::Kind,
+    tmdb::{Base, Error, Tmdb, token, written_token},
+};
 use serde_json::{Value, json};
 
 mod common;
@@ -63,7 +66,8 @@ fn the_token_of_the_file_is_sent_as_a_bearer() {
     let answer = json!({"results": [], "a field nobody knows": 1});
     let (base, requests) = fake(vec![ok(&answer)]);
 
-    let found = client("  invented.token-1\n", base).search_movie("A film", None);
+    let found =
+        client("  invented.token-1\n", base).search(Kind::Movie, "A film", None, "fr-FR", 1);
 
     assert_eq!(found, Ok(answer));
     let head = requests.recv().unwrap().to_lowercase();
@@ -78,10 +82,13 @@ fn each_question_is_asked_where_tmdb_answers_it() {
     let (base, requests) = fake((0..7).map(|_| ok(&json!({}))).collect());
     let tmdb = client("invented", base);
 
-    tmdb.search_movie("A film & more", Some(2001)).unwrap();
-    tmdb.search_movie("A film", None).unwrap();
-    tmdb.search_show("A show", Some(2002)).unwrap();
-    tmdb.search_show("A show", None).unwrap();
+    tmdb.search(Kind::Movie, "A film & more", Some(2001), "fr-FR", 1)
+        .unwrap();
+    tmdb.search(Kind::Movie, "A film", None, "en-US", 1)
+        .unwrap();
+    tmdb.search(Kind::Show, "A show", Some(2002), "fr-FR", 1)
+        .unwrap();
+    tmdb.search(Kind::Show, "A show", None, "fr-FR", 3).unwrap();
     tmdb.movie(11).unwrap();
     tmdb.show(12).unwrap();
     tmdb.season(12, 3).unwrap();
@@ -91,9 +98,9 @@ fn each_question_is_asked_where_tmdb_answers_it() {
     for expected in [
         "/3/search/movie?language=fr-FR&query=A%20film%20%26%20more&primary_release_year=2001"
             .to_owned(),
-        "/3/search/movie?language=fr-FR&query=A%20film".to_owned(),
+        "/3/search/movie?language=en-US&query=A%20film".to_owned(),
         "/3/search/tv?language=fr-FR&query=A%20show&first_air_date_year=2002".to_owned(),
-        "/3/search/tv?language=fr-FR&query=A%20show".to_owned(),
+        "/3/search/tv?language=fr-FR&query=A%20show&page=3".to_owned(),
         format!("/3/movie/11?{details}"),
         format!("/3/tv/12?{details}"),
         "/3/tv/12/season/3?language=fr-FR".to_owned(),

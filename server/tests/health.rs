@@ -16,6 +16,7 @@ async fn get(uri: &str) -> Response {
     let app = api::App {
         library: Arc::new(Library::new(None)),
         store: Arc::new(Store::open(&data.0).unwrap()),
+        wake: None,
         log: |_| {},
     };
     let request = Request::get(uri).header(header::HOST, "localhost");

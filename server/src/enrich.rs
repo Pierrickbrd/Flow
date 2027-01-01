@@ -1,0 +1,216 @@
+//! Completes what the list has seen with what TMDB says of it, one request after the other,
+//! on a thread of its own: no answer waits for it.
+
+use std::{
+    collections::BTreeSet,
+    ops::Bound::{Excluded, Unbounded},
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+    },
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use crate::{
+    document::{Category, Document, candidates, pages, season_list},
+    matching::{
+        Choice, Kind, Name, Step, choose, is_stale, name_of, next_step, oldest_kept, parse_work,
+        work_id,
+    },
+    store::{Store, StoreError},
+    tmdb::{self, Tmdb},
+};
+
+/// After a failure, nothing is asked before this long.
+const PAUSE: Duration = Duration::from_secs(300);
+/// A pass is made even when no list is asked for: what expires must be dropped.
+const DAY: Duration = Duration::from_secs(24 * 3600);
+/// French first, which the titles are kept in; then English, which many files are named in.
+const LANGUAGES: [&str; 2] = ["fr-FR", "en-US"];
+/// shortcut: a homonym past these pages of results, sorted by popularity, is not seen. To lift
+/// if one is taken for another.
+const PAGES: u32 = 5;
+
+pub struct Enricher {
+    pub store: Arc<Store>,
+    /// None without a token: what was kept still expires.
+    pub tmdb: Option<Tmdb>,
+    pub log: fn(&str),
+    /// The name the last pass stopped at: the next one starts after it, so that a work TMDB
+    /// always fails on does not keep the others waiting for ever.
+    stalled: Mutex<Option<Name>>,
+}
+
+impl Enricher {
+    pub fn new(store: Arc<Store>, tmdb: Option<Tmdb>, log: fn(&str)) -> Self {
+        Self {
+            store,
+            tmdb,
+            log,
+            stalled: Mutex::new(None),
+        }
+    }
+
+    /// Runs on a thread of its own from now on. A message, which never waits, asks for a pass.
+    pub fn spawn(self) -> SyncSender<()> {
+        // One pass asked for is enough, whatever the number of lists.
+        let (wake, wakes) = sync_channel(1);
+        thread::spawn(move || self.run(wakes, thread::sleep));
+        wake
+    }
+
+    /// A pass at once, then at each wake, until nobody can wake it.
+    pub fn run(&self, wakes: Receiver<()>, pause: impl Fn(Duration)) {
+        loop {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = now.map_or(0, |now| now.as_secs().cast_signed());
+            // A panic, said by its hook, must not end every later pass.
+            let passed = catch_unwind(AssertUnwindSafe(|| self.pass(now)));
+            if let Err(wait) = passed.unwrap_or(Err(PAUSE)) {
+                pause(wait);
+            }
+            if wakes.recv_timeout(DAY) == Err(RecvTimeoutError::Disconnected) {
+                return;
+            }
+        }
+    }
+
+    /// Every name the list has seen, once. An error stops it, and says how long not to start
+    /// over; what was done stays done.
+    pub fn pass(&self, now: i64) -> Result<(), Duration> {
+        self.complete(now).map_err(|error| {
+            (self.log)(&format!("the works could not be completed: {error}"));
+            match error.downcast_ref() {
+                Some(tmdb::Error::Busy(Some(told))) => PAUSE.max(*told),
+                _ => PAUSE,
+            }
+        })
+    }
+
+    fn complete(&self, now: i64) -> Result<(), StoreError> {
+        self.store.drop_works_before(oldest_kept(now))?;
+        let Some(tmdb) = &self.tmdb else {
+            return Ok(());
+        };
+        let paths = self.store.present_paths()?;
+        let names: BTreeSet<Name> = paths.iter().filter_map(|path| name_of(path)).collect();
+        let mut stalled = self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
+        let after = stalled.take();
+        let from = after.as_ref().map_or(Unbounded, Excluded);
+        let wrapped = after.iter().flat_map(|after| names.range(..=after));
+        for name in names.range((from, Unbounded)).chain(wrapped) {
+            match self.complete_one(tmdb, name, now) {
+                Ok(()) => {}
+                Err(error) if is_of_this_one(&error) => {
+                    // Quoted: a title comes from a file's name, and may hold a newline.
+                    (self.log)(&format!("{:?}: {error}", name.title));
+                    self.store.note_failure(name, now)?;
+                }
+                Err(error) => {
+                    *stalled = Some(name.clone());
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn complete_one(&self, tmdb: &Tmdb, name: &Name, now: i64) -> Result<(), StoreError> {
+        let existing = self.store.matched(name)?;
+        let (work, searched) = match next_step(existing.as_ref(), now) {
+            Step::Leave => return Ok(()),
+            Step::Have(work) => (Some(work.to_owned()), false),
+            Step::Search => {
+                let id = match name.tmdb {
+                    Some(id) => Some(id),
+                    None => search(tmdb, name)?,
+                };
+                (id.map(|id| work_id(name.kind, id)), true)
+            }
+        };
+        if let Some(work) = &work
+            && !self.have(tmdb, work, now)?
+        {
+            self.store.save_match(name, None, now)?;
+            self.store.note_failure(name, now)?;
+        } else if searched {
+            // After the work is kept: a match never leads to one that was not fetched.
+            self.store.save_match(name, work.as_deref(), now)?;
+        }
+        Ok(())
+    }
+
+    /// Fetches a work unless it is kept and fresh. False when TMDB has no such work.
+    fn have(&self, tmdb: &Tmdb, work: &str, now: i64) -> Result<bool, StoreError> {
+        let kept = self.store.fetched_at(work)?;
+        if kept.is_some_and(|fetched_at| !is_stale(fetched_at, now)) {
+            return Ok(true);
+        }
+        let Some((kind, id)) = parse_work(work) else {
+            return Ok(false);
+        };
+        let details = match kind {
+            Kind::Movie => tmdb.movie(id),
+            Kind::Show => tmdb.show(id),
+        };
+        let Some(details) = found(details)? else {
+            return Ok(false);
+        };
+        let mut document = Document::of(&details).ok_or(tmdb::Error::Unreadable)?;
+        if kind == Kind::Show {
+            for (number, title) in season_list(&details) {
+                let answer = found(tmdb.season(id, number))?.unwrap_or_default();
+                document.add_season(number, title, &answer);
+            }
+        }
+        let category = Category::of(kind, &details);
+        self.store.save_work(work, category, &document, now)?;
+        Ok(true)
+    }
+}
+
+/// In each language, with the year first, which TMDB then holds to; without it if that finds
+/// nothing, for a year one off. A doubt ends the search.
+fn search(tmdb: &Tmdb, name: &Name) -> Result<Option<u64>, tmdb::Error> {
+    let years = [name.year, None];
+    let years = &years[..1 + usize::from(name.year.is_some())];
+    for language in LANGUAGES {
+        for &year in years {
+            let mut found = Vec::new();
+            for page in 1..=PAGES {
+                let answer = tmdb.search(name.kind, &name.title, year, language, page)?;
+                found.extend(candidates(&answer));
+                // With a year TMDB holds to, the homonyms are on the first page.
+                if year.is_some() || u64::from(page) >= pages(&answer) {
+                    break;
+                }
+            }
+            match choose(&name.title, name.year, &found) {
+                Choice::One(id) => return Ok(Some(id)),
+                Choice::Doubt => return Ok(None),
+                Choice::Nothing => {}
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// `None` for what TMDB does not have.
+fn found<T>(answer: Result<T, tmdb::Error>) -> Result<Option<T>, tmdb::Error> {
+    match answer {
+        Err(tmdb::Error::Status(404)) => Ok(None),
+        answer => answer.map(Some),
+    }
+}
+
+/// Whether the next name may well succeed where this one failed: not when TMDB is away, asks
+/// to wait or refuses the token, nor when the database fails.
+fn is_of_this_one(error: &StoreError) -> bool {
+    match error.downcast_ref() {
+        Some(tmdb::Error::Status(status)) => !matches!(status, 401 | 403 | 429 | 500..),
+        Some(tmdb::Error::TooLarge | tmdb::Error::Unreadable | tmdb::Error::BadName) => true,
+        Some(tmdb::Error::Busy(_) | tmdb::Error::Unreachable(_)) | None => false,
+    }
+}

@@ -9,9 +9,11 @@ use std::{
 
 use flow_server::{
     VERSION, api, config,
+    enrich::Enricher,
     library::Library,
     serve::{self, Limits},
     store::{self, Store},
+    tmdb::{self, Base, Tmdb},
 };
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -77,16 +79,24 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
             });
         }
     };
-    let app = api::App {
-        library: Arc::new(Library::new(media)),
-        store: Arc::new(store),
-        log,
-    };
+    let store = Arc::new(store);
+    // The token of the build is used in place of a refused file: the refusal is said.
+    if let Err(error) = tmdb::written_token(&data) {
+        log(&error.to_string());
+    }
+    let tmdb = tmdb::token(&data).map(|token| Tmdb::new(token, Base::default()));
+    let enricher = Enricher::new(store.clone(), tmdb, log);
     // Listened for before the socket is open, so that a stop can never arrive unheard.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("flow-server {VERSION} listens on http://{address}");
+    let app = api::App {
+        library: Arc::new(Library::new(media)),
+        store: store.clone(),
+        wake: Some(enricher.spawn()),
+        log,
+    };
     let stop = async move {
         tokio::select! {
             _ = terminate.recv() => {}
@@ -100,5 +110,6 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
         });
     };
     serve::serve(listener, api::router(app), LIMITS, log, stop).await;
+    store.checkpoint()?;
     Ok(ExitCode::SUCCESS)
 }

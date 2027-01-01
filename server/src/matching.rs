@@ -1,0 +1,184 @@
+//! Which work of TMDB a name is, and when to ask again: no request and no database here.
+
+use std::path::Path;
+
+use unicode_normalization::UnicodeNormalization;
+
+use crate::names::{self, Recognized};
+
+const DAY: i64 = 24 * 3600;
+/// A name that found nothing is searched again after this long.
+const RETRY: i64 = 7 * DAY;
+/// TMDB lets its answers be kept six months: fetched again before, dropped after.
+const STALE: i64 = 150 * DAY;
+const EXPIRED: i64 = 180 * DAY;
+/// A date this far ahead is the clock's own drift; further, the clock has been set back.
+const SKEW: i64 = DAY;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Movie,
+    Show,
+}
+
+impl Kind {
+    /// As TMDB's addresses name it, and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Show => "tv",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Movie, Self::Show]
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+    }
+}
+
+/// What a match holds for: a film, or every episode of a series.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Name {
+    pub kind: Kind,
+    pub title: String,
+    pub year: Option<u32>,
+    /// The identifier written in the name: two homonyms told apart by it are two names.
+    pub tmdb: Option<u64>,
+}
+
+/// What a path is searched under.
+pub fn name_of(path: &Path) -> Option<Name> {
+    let (kind, title, year) = match names::recognize(path) {
+        Recognized::Film { title, year } => (Kind::Movie, title, Some(year)),
+        Recognized::Episode { series, year, .. } => (Kind::Show, series, year),
+        Recognized::Unknown => return None,
+    };
+    Some(Name {
+        kind,
+        title,
+        year,
+        tmdb: names::tmdb_id(path),
+    })
+}
+
+/// `movie-12` or `tv-12`.
+pub fn work_id(kind: Kind, id: u64) -> String {
+    format!("{}-{id}", kind.as_str())
+}
+
+pub fn parse_work(work: &str) -> Option<(Kind, u64)> {
+    let (kind, id) = work.split_once('-')?;
+    Some((Kind::parse(kind)?, id.parse().ok()?))
+}
+
+/// One result of a search.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub id: u64,
+    pub title: String,
+    pub original_title: String,
+    pub year: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    One(u64),
+    /// Several could be it: none is taken.
+    Doubt,
+    Nothing,
+}
+
+/// The candidate of this title, or original title, and of this year, or else one year off.
+pub fn choose(title: &str, year: Option<u32>, candidates: &[Candidate]) -> Choice {
+    let title = folded(title);
+    if title.is_empty() {
+        return Choice::Nothing;
+    }
+    let mut found: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|found| folded(&found.title) == title || folded(&found.original_title) == title)
+        .collect();
+    if let Some(year) = year {
+        found.retain(|found| found.year.is_some_and(|its| its.abs_diff(year) <= 1));
+        if found.iter().any(|found| found.year == Some(year)) {
+            found.retain(|found| found.year == Some(year));
+        }
+    }
+    let mut ids: Vec<u64> = found.iter().map(|found| found.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    match ids[..] {
+        [] => Choice::Nothing,
+        [id] => Choice::One(id),
+        _ => Choice::Doubt,
+    }
+}
+
+/// Without case, accents or punctuation. Only the accents of U+0300 to U+036F: the other marks,
+/// those of Japanese among them, change the word.
+fn folded(title: &str) -> String {
+    let plain: String = title
+        .nfd()
+        .filter(|mark| !('\u{300}'..='\u{36f}').contains(mark))
+        .map(|letter| {
+            let kana_mark = ('\u{3099}'..='\u{309a}').contains(&letter);
+            if letter.is_alphanumeric() || kana_mark {
+                letter
+            } else {
+                ' '
+            }
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What was found for a name.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Match {
+    /// None: nothing was found or, by hand, there is nothing to find.
+    pub work: Option<String>,
+    pub manual: bool,
+    /// The last time nothing came of asking, 0 otherwise.
+    pub tried_at: i64,
+}
+
+/// What there is to do for a name.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Step<'a> {
+    Leave,
+    Search,
+    /// Fetch this work, unless it is kept and fresh.
+    Have(&'a str),
+}
+
+/// A name that gave nothing waits; a correction by hand is never searched over.
+pub fn next_step(existing: Option<&Match>, now: i64) -> Step<'_> {
+    let Some(found) = existing else {
+        return Step::Search;
+    };
+    if within(now - found.tried_at, RETRY) {
+        return Step::Leave;
+    }
+    match &found.work {
+        Some(work) => Step::Have(work),
+        None if found.manual => Step::Leave,
+        None => Step::Search,
+    }
+}
+
+/// A date from too far ahead is no age at all: it is as old as can be.
+fn within(age: i64, limit: i64) -> bool {
+    (-SKEW..limit).contains(&age)
+}
+
+pub fn is_stale(fetched_at: i64, now: i64) -> bool {
+    !within(now - fetched_at, STALE)
+}
+
+/// What was fetched before this is dropped.
+// A date ahead of the clock is no proof of age: a dead clock battery must not wipe the library.
+pub fn oldest_kept(now: i64) -> i64 {
+    now - EXPIRED
+}
