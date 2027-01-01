@@ -9,7 +9,6 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{App, WAIT, no_such, send, stored};
@@ -17,15 +16,8 @@ use crate::{
     document::{Category, Document},
     matching::folded,
     store::{Store, StoreError, Stored},
+    view::{self, File, Page},
 };
-
-#[derive(Serialize)]
-struct Work {
-    id: String,
-    category: &'static str,
-    #[serde(flatten)]
-    document: Document,
-}
 
 /// The works of the videos there are, sorted by title.
 pub(super) async fn list(State(app): State<App>) -> Response {
@@ -68,23 +60,30 @@ pub(super) async fn one(
     State(app): State<App>,
     extract::Path(id): extract::Path<String>,
 ) -> Response {
-    let sought = id.clone();
-    match stored(&app, move |store| store.work(&sought)).await {
-        Ok(Some(Stored {
-            category, document, ..
-        })) => Json(Work {
-            id,
-            category: category.as_str(),
-            // Only the database needs to know which server kept it.
-            document: Document {
-                version: 0,
-                ..document
-            },
-        })
-        .into_response(),
+    match stored(&app, move |store| whole(store, id)).await {
+        Ok(Some(page)) => Json(page).into_response(),
         Ok(None) => no_such("work"),
         Err(answer) => answer,
     }
+}
+
+fn whole(store: &Store, id: String) -> Result<Option<Page>, StoreError> {
+    let Some(Stored {
+        category, document, ..
+    }) = store.work(&id)?
+    else {
+        return Ok(None);
+    };
+    let files = store.files()?;
+    let works = store.works_of(files.iter().map(|file| file.path.as_path()))?;
+    let files: Vec<File> = files
+        .into_iter()
+        .zip(works)
+        .filter(|(_, work)| work.as_ref().is_some_and(|(work, _)| *work == id))
+        .map(|(file, _)| file)
+        .collect();
+    let credits = store.credits()?;
+    Ok(Some(view::page(id, category, document, &files, &credits)))
 }
 
 /// One that is missing is fetched by the next pass, which is asked for.

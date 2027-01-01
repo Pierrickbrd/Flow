@@ -1,0 +1,244 @@
+//! What the screens show of the works, from what is kept and what is on the disk: the rules,
+//! apart from what is asked and read.
+
+use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
+
+use serde::Serialize;
+
+use crate::{
+    document::{self, Category, Document},
+    markers::{Key, key_of},
+    matching::{Kind, parse_work},
+    names::{Recognized, recognize},
+    store::Progress,
+};
+
+/// A video that is there.
+#[derive(Clone, Debug)]
+pub struct File {
+    pub id: String,
+    /// Relative to the media folder.
+    pub path: PathBuf,
+    pub left: Option<Left>,
+}
+
+/// Where a video was left, seen or not.
+#[derive(Clone, Copy, Debug)]
+pub struct Left {
+    pub progress: Progress,
+    /// In seconds since 1970.
+    pub updated_at: i64,
+}
+
+/// What there is to play of a film or of an episode, and how far it was watched.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct State {
+    /// None when it is not on the disk.
+    pub video: Option<String>,
+    /// Where to take it up again: None once seen.
+    pub progress: Option<Progress>,
+    pub seen: bool,
+    /// When it was last played.
+    #[serde(skip)]
+    pub updated_at: Option<i64>,
+}
+
+impl State {
+    fn of(file: &File, work: &str, credits: &HashMap<Key, f64>) -> Self {
+        let credits = key_of(&file.path, work).and_then(|key| credits.get(&key).copied());
+        let seen = file.left.is_some_and(|left| left.progress.is_seen(credits));
+        Self {
+            video: Some(file.id.clone()),
+            progress: file.left.map(|left| left.progress).filter(|_| !seen),
+            seen,
+            updated_at: file.left.map(|left| left.updated_at),
+        }
+    }
+}
+
+/// A season and an episode, in the order they are watched.
+type Place = (u32, u32);
+
+/// A film or an episode TMDB lists, on the disk or not.
+#[derive(Clone, Debug)]
+pub struct Card {
+    /// None for a film.
+    pub place: Option<Place>,
+    pub state: State,
+}
+
+impl Card {
+    fn is_special(&self) -> bool {
+        matches!(self.place, Some((0, _)))
+    }
+}
+
+/// The one card of a film, or those of a series in the order of its document. `files` are those
+/// of this work; `credits` is where the end credits start, when known.
+pub fn cards(
+    work: &str,
+    document: &Document,
+    files: &[File],
+    credits: &HashMap<Key, f64>,
+) -> Vec<Card> {
+    let mut files: Vec<&File> = files.iter().collect();
+    // Of several files for one card the last played is taken, else the first by path.
+    files.sort_by_key(|file| (Reverse(file.left.map(|left| left.updated_at)), &file.path));
+    let state = |file: Option<&File>| file.map(|file| State::of(file, work, credits));
+    if matches!(parse_work(work), Some((Kind::Movie, _))) {
+        let state = state(files.first().copied()).unwrap_or_default();
+        return vec![Card { place: None, state }];
+    }
+    let held = by_season(&files);
+    let card = |season: u32, episode: u32| {
+        let mut files = held.get(&season).into_iter().flatten();
+        let file = files.find(|(first, last, _)| (*first..=*last).contains(&episode));
+        Card {
+            place: Some((season, episode)),
+            state: state(file.map(|(.., file)| *file)).unwrap_or_default(),
+        }
+    };
+    let seasons = document.seasons.iter();
+    seasons
+        .flat_map(|season| {
+            season
+                .episodes
+                .iter()
+                .map(|its| card(season.number, its.number))
+        })
+        .collect()
+}
+
+/// The files of each season in the same order, with the first and the last episode of each: a
+/// name may claim any number of them, so they are never counted out.
+fn by_season<'a>(files: &[&'a File]) -> HashMap<u32, Vec<(u32, u32, &'a File)>> {
+    let mut seasons: HashMap<u32, Vec<_>> = HashMap::new();
+    for file in files {
+        if let Recognized::Episode {
+            season,
+            first,
+            last,
+            ..
+        } = recognize(&file.path)
+        {
+            seasons
+                .entry(season)
+                .or_default()
+                .push((first, last, *file));
+        }
+    }
+    seasons
+}
+
+/// The card to go on with: the last played of those not seen to their end, else the one after
+/// the last seen, else the first. It has a `progress` in the first case only. A special is
+/// taken up again, but never proposed.
+pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
+    let there = || cards.iter().filter(|card| card.state.video.is_some());
+    let regular = || there().filter(|card| !card.is_special());
+    let started = there()
+        .filter(|card| card.state.progress.is_some())
+        // A file of several episodes is taken up under the first.
+        .max_by_key(|card| (card.state.updated_at, Reverse(card.place)));
+    let last_seen = regular()
+        .filter(|card| card.state.seen)
+        .max_by_key(|card| (card.state.updated_at, card.place));
+    let next = || {
+        let after = last_seen?.place;
+        regular()
+            .filter(|card| card.place > after)
+            .min_by_key(|card| card.place)
+    };
+    started
+        .or_else(next)
+        .or_else(|| regular().min_by_key(|card| card.place))
+}
+
+/// What the button of a title page plays.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Resume {
+    pub video: String,
+    /// None, as `episode`, for a film.
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    /// In seconds, 0 to play from the start.
+    pub position: f64,
+}
+
+impl Resume {
+    /// None when it is not on the disk.
+    pub fn of(card: &Card) -> Option<Self> {
+        let (season, episode) = card.place.unzip();
+        Some(Self {
+            video: card.state.video.clone()?,
+            season,
+            episode,
+            position: card.state.progress.map_or(0.0, |left| left.position),
+        })
+    }
+}
+
+/// A work whole.
+#[derive(Debug, Serialize)]
+pub struct Page {
+    id: String,
+    category: &'static str,
+    /// Without its seasons, which are given below.
+    #[serde(flatten)]
+    document: Document,
+    seasons: Vec<Season>,
+    /// Of a film only.
+    #[serde(flatten)]
+    film: Option<State>,
+    resume: Option<Resume>,
+}
+
+#[derive(Debug, Serialize)]
+struct Season {
+    number: u32,
+    title: String,
+    episodes: Vec<Episode>,
+}
+
+#[derive(Debug, Serialize)]
+struct Episode {
+    #[serde(flatten)]
+    episode: document::Episode,
+    #[serde(flatten)]
+    state: State,
+}
+
+/// `files` and `credits` as for [`cards`].
+pub fn page(
+    id: String,
+    category: Category,
+    mut document: Document,
+    files: &[File],
+    credits: &HashMap<Key, f64>,
+) -> Page {
+    let cards = cards(&id, &document, files, credits);
+    let resume = to_take_up(&cards).and_then(Resume::of);
+    // Only the database needs to know which server kept it.
+    document.version = 0;
+    let seasons = std::mem::take(&mut document.seasons);
+    let (film, episodes): (Vec<Card>, Vec<Card>) =
+        cards.into_iter().partition(|card| card.place.is_none());
+    let mut states = episodes.into_iter().map(|card| card.state);
+    let seasons = seasons.into_iter().map(|season| Season {
+        number: season.number,
+        title: season.title,
+        // The episodes first: `zip` would otherwise take one state too many at the end of each.
+        episodes: (season.episodes.into_iter())
+            .zip(states.by_ref())
+            .map(|(episode, state)| Episode { episode, state })
+            .collect(),
+    });
+    Page {
+        seasons: seasons.collect(),
+        id,
+        category: category.as_str(),
+        document,
+        film: film.into_iter().next().map(|card| card.state),
+        resume,
+    }
+}

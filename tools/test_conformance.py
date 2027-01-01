@@ -59,14 +59,24 @@ class Conformance(unittest.TestCase):
         video = {"id": "0123456789abcdef", "name": "A film", "folder": "", "size": 0}
         self.assertIn("3 route(s)", self.driven([video], media))
 
-    def test_the_first_work_listed_is_asked_for_whole(self):
+    def test_the_first_film_and_the_first_series_listed_are_asked_for_whole(self):
         summary = {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
                    "originalLanguage": "", "year": None, "poster": None}
         whole = {**summary, "overview": "", "genres": [], "cast": [], "backdrop": None,
                  "logo": None, "imdbId": None, "seasons": [], "rating": 7.8, "runtime": 97, "endYear": None,
-                 "creators": ["Ana"], "certification": None}
-        more = {"/works/movie-7": whole}
-        self.assertIn("4 route(s)", self.driven([], {}, [summary], more))
+                 "creators": ["Ana"], "certification": None, "resume": None}
+        state = {"video": "0123456789abcdef", "progress": {"position": 60, "duration": 600}, "seen": False}
+        episode = {"number": 1, "title": "", "overview": "", "still": None, "runtime": None,
+                   "airDate": None, **state}
+        resume = {"video": state["video"], "season": 1, "episode": 1, "position": 60}
+        series = {**whole, "id": "tv-9", "resume": resume,
+                  "seasons": [{"number": 1, "title": "", "episodes": [episode]}]}
+        listed = [summary, {**summary, "id": "movie-8"}, {**summary, "id": "tv-9"}]
+        more = {"/works/movie-7": {**whole, **state}, "/works/tv-9": series}
+        self.assertIn("5 route(s)", self.driven([], {}, listed, more))
+        del episode["seen"]
+        with self.assertRaisesRegex(Exception, "required"):
+            self.driven([], {}, listed, more)
         with self.assertRaisesRegex(Exception, "required"):
             self.driven([], {}, [summary], {"/works/movie-7": summary})
 

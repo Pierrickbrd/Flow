@@ -1,8 +1,11 @@
 //! The works and their images, as the routes give them.
 
-use std::sync::{
-    Arc,
-    mpsc::{Receiver, sync_channel},
+use std::{
+    sync::{
+        Arc,
+        mpsc::{Receiver, sync_channel},
+    },
+    time::SystemTime,
 };
 
 use axum::{
@@ -15,8 +18,9 @@ use flow_server::{
     document::{Category, Document},
     images::Images,
     library::Library,
+    markers::key_of,
     matching::{Kind, Name},
-    store::Store,
+    store::{Progress, Store},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -30,7 +34,7 @@ const EPISODE: &str = "Salt Road/Season 1/Salt Road S01E01.mkv";
 /// video that says nothing.
 struct Setup {
     data: Folder,
-    _media: Folder,
+    media: Folder,
     store: Arc<Store>,
     routes: Router,
     wakes: Receiver<()>,
@@ -54,7 +58,7 @@ impl Setup {
         });
         Self {
             data,
-            _media: media,
+            media,
             store,
             routes,
             wakes,
@@ -197,7 +201,7 @@ async fn a_work_is_given_whole() {
                "originalLanguage": "ja", "year": 2002, "overview": "", "genres": [], "cast": [],
                "poster": "salt.jpg", "backdrop": null, "logo": null, "imdbId": null,
                "seasons": [], "rating": null, "runtime": null, "endYear": null, "creators": [],
-               "certification": null})
+               "certification": null, "resume": null})
     );
     for unknown in ["/works/tv-1", "/works/nonsense"] {
         let (status, body) = setup.read(unknown).await;
@@ -292,4 +296,74 @@ async fn a_work_whole_says_what_the_screens_show_and_not_its_version() {
         (Some(&Value::Null), Some(&Value::Null))
     );
     assert_eq!(work.get("version"), None);
+}
+
+#[tokio::test]
+async fn a_work_whole_says_what_is_on_the_disk_and_where_it_was_left() {
+    let setup = two_works().await;
+    let mut document = Document::of(&json!({"name": "Salt Road"})).unwrap();
+    let season = json!({"episodes": [{"episode_number": 1}, {"episode_number": 2}]});
+    document.add_season(1, String::new(), &season);
+    setup
+        .store
+        .save_work("tv-9", Category::Animes, &document, 0)
+        .unwrap();
+    let (episode, film) = (
+        setup.video("Salt Road S01E01").await["id"].clone(),
+        setup.video("Low Tide (2001)").await["id"].clone(),
+    );
+    let progress = Progress {
+        position: 600.0,
+        duration: 3600.0,
+        age: 0,
+    };
+    for id in [&episode, &film] {
+        let id = id.as_str().unwrap();
+        setup.store.keep(id, progress, SystemTime::now()).unwrap();
+    }
+
+    let (_, series) = setup.read("/works/tv-9").await;
+    let (_, movie) = setup.read("/works/movie-7").await;
+
+    let kept = json!({"position": 600.0, "duration": 3600.0});
+    let [first, second] = [0, 1].map(|at| &series["seasons"][0]["episodes"][at]);
+    assert_eq!(
+        (&first["video"], &first["progress"], &first["seen"]),
+        (&episode, &kept, &json!(false))
+    );
+    assert_eq!(
+        (&second["video"], &second["progress"], &second["seen"]),
+        (&Value::Null, &Value::Null, &json!(false))
+    );
+    assert_eq!(
+        series["resume"],
+        json!({"video": episode, "season": 1, "episode": 1, "position": 600.0})
+    );
+    assert_eq!((&movie["video"], &movie["progress"]), (&film, &kept));
+
+    // Its end credits are found to start before that.
+    let key = key_of(EPISODE.as_ref(), "tv-9").unwrap();
+    let later = Progress {
+        position: 2000.0,
+        ..progress
+    };
+    let id = episode.as_str().unwrap();
+    setup.store.keep(id, later, SystemTime::now()).unwrap();
+    setup.store.save_marker(&key, Some(1900.0), 0).unwrap();
+    let (_, series) = setup.read("/works/tv-9").await;
+    assert_eq!(series["seasons"][0]["episodes"][0]["seen"], true);
+}
+
+#[tokio::test]
+async fn a_video_that_is_gone_is_not_on_the_page_of_its_work() {
+    let setup = two_works().await;
+    std::fs::remove_file(setup.media.0.join("Low Tide (2001).mkv")).unwrap();
+    setup.read("/videos").await;
+
+    let (_, film) = setup.read("/works/movie-7").await;
+
+    assert_eq!(
+        (&film["video"], &film["resume"]),
+        (&Value::Null, &Value::Null)
+    );
 }

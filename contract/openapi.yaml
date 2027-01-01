@@ -606,7 +606,7 @@ components:
       type: object
       required: [id, category, title, originalTitle, originalLanguage, year, overview, genres,
                  cast, poster, backdrop, logo, imdbId, seasons, rating, runtime, endYear,
-                 creators, certification]
+                 creators, certification, resume]
       additionalProperties: false
       properties:
         id:
@@ -679,6 +679,54 @@ components:
         certification:
           description: As France rates it
           type: [string, "null"]
+        video:
+          description: Of a film, absent for a series, as `progress` and `seen`
+          $ref: "#/components/schemas/VideoOrNone"
+        progress:
+          $ref: "#/components/schemas/ProgressOrNone"
+        seen:
+          $ref: "#/components/schemas/Seen"
+        resume:
+          description: >
+            What to go on with: the last played of those not seen to their end, else the episode
+            on the disk after the last one seen, else the first. Specials are only ever taken up
+            again. Null when there is nothing to play
+          oneOf:
+            - $ref: "#/components/schemas/Resume"
+            - type: "null"
+    Resume:
+      type: object
+      required: [video, season, episode, position]
+      additionalProperties: false
+      properties:
+        video:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        season:
+          description: Null, as `episode`, for a film
+          type: [integer, "null"]
+          minimum: 0
+        episode:
+          type: [integer, "null"]
+          minimum: 0
+        position:
+          description: In seconds, 0 to play from the start
+          type: number
+          minimum: 0
+    VideoOrNone:
+      description: >
+        The video to play, null when it is not on the disk. Of several files, the last played,
+        else the first by path; a file of several episodes is that of each
+      type: [string, "null"]
+      pattern: "^[0-9a-f]{16}$"
+    ProgressOrNone:
+      description: Where the video was left, null when it was not started or is seen
+      oneOf:
+        - $ref: "#/components/schemas/Progress"
+        - type: "null"
+    Seen:
+      description: Whether the video was left past the start of its end credits, or nine tenths
+      type: boolean
     Season:
       type: object
       required: [number, title, episodes]
@@ -696,7 +744,7 @@ components:
             $ref: "#/components/schemas/Episode"
     Episode:
       type: object
-      required: [number, title, overview, still, runtime, airDate]
+      required: [number, title, overview, still, runtime, airDate, video, progress, seen]
       additionalProperties: false
       properties:
         number:
@@ -713,6 +761,12 @@ components:
           type: [integer, "null"]
         airDate:
           type: [string, "null"]
+        video:
+          $ref: "#/components/schemas/VideoOrNone"
+        progress:
+          $ref: "#/components/schemas/ProgressOrNone"
+        seen:
+          $ref: "#/components/schemas/Seen"
     Image:
       description: The name to ask `/images/{name}` for, null when there is none
       type: [string, "null"]

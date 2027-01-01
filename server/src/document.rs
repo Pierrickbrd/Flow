@@ -73,7 +73,8 @@ pub struct Document {
     pub backdrop: Option<String>,
     pub logo: Option<String>,
     pub imdb_id: Option<String>,
-    /// Empty for a film.
+    /// Empty for a film, and then not written: the API gives its own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub seasons: Vec<Season>,
     /// Out of ten.
     pub rating: Option<f32>,

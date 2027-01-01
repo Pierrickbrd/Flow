@@ -28,6 +28,7 @@ use crate::{
     library::{Listing, Video},
     markers::seen_past,
     names::{Recognized, recognize},
+    view::{File, Left},
 };
 
 /// Of the tables, in `PRAGMA user_version`: 0 is a database just made.
@@ -81,6 +82,11 @@ impl Progress {
         self.duration.is_finite()
             && self.duration > 0.0
             && (0.0..=self.duration).contains(&self.position)
+    }
+
+    /// `credits` is where the end credits start, when known.
+    pub fn is_seen(self, credits: Option<f64>) -> bool {
+        self.position > seen_past(self.duration, credits)
     }
 }
 
@@ -421,10 +427,37 @@ impl Store {
             Ok((row.get::<_, String>(0)?, progress))
         })?;
         let mut kept: HashMap<String, Progress> = rows.collect::<Result<_, _>>()?;
-        kept.retain(|id, progress| {
-            progress.position <= seen_past(progress.duration, credits.get(id).copied())
-        });
+        kept.retain(|id, progress| !progress.is_seen(credits.get(id).copied()));
         Ok(kept)
+    }
+
+    /// The videos that are there, each with where it was left, seen or not.
+    pub fn files(&self) -> Result<Vec<File>, StoreError> {
+        let database = self.database();
+        let mut query = database.prepare(
+            "SELECT id, path, updated_at, position, duration
+             FROM videos LEFT JOIN progress ON video_id = id AND profile_id = ?1
+             WHERE present = 1",
+        )?;
+        let files = query.query_map([PROFILE], |row| {
+            let left = match row.get(2)? {
+                Some(updated_at) => Some(Left {
+                    progress: Progress {
+                        position: row.get(3)?,
+                        duration: row.get(4)?,
+                        age: 0,
+                    },
+                    updated_at,
+                }),
+                None => None,
+            };
+            Ok(File {
+                id: row.get(0)?,
+                path: path(row.get(1)?),
+                left,
+            })
+        })?;
+        Ok(files.collect::<Result<_, _>>()?)
     }
 
     /// Takes note of what a whole reading of the media folder found. What is not there any more
