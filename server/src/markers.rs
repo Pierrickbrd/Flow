@@ -58,7 +58,8 @@ pub struct Key {
     pub episode: u32,
 }
 
-/// `what` is what the file was recognised as. None for a file of several episodes, whose credits are those of its last one only.
+/// `what` is what the file was recognised as. None for a file of several episodes, whose credits are
+/// those of its last one only.
 pub fn key_of(what: &Recognized, work: &str) -> Option<Key> {
     let (season, episode) = match what {
         Recognized::Film { .. } => (0, 0),
