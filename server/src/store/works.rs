@@ -10,6 +10,11 @@ use crate::{
     matching::{Kind, Match, Name},
 };
 
+/// The column `manual` of a match says who gave it: TMDB asked under this name (0), a hand (1),
+/// or the identifier a file of this title holds (2).
+const FOUND: u8 = 0;
+const COPIED: u8 = 2;
+
 pub(super) const TABLES: &str = "
     CREATE TABLE matches (
         kind TEXT NOT NULL,
@@ -55,7 +60,7 @@ impl Store {
         let found = self
             .database()
             .query_row(
-                "SELECT work, manual, tried_at FROM matches
+                "SELECT work, manual = 1, tried_at FROM matches
                  WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = ?4",
                 key(name),
                 |row| {
@@ -72,14 +77,41 @@ impl Store {
 
     /// What was found, never over a correction by hand, made meanwhile perhaps.
     pub fn save_match(&self, name: &Name, work: Option<&str>, now: i64) -> Result<(), StoreError> {
+        self.write_match(name, work, FOUND, now)
+    }
+
+    /// The work an identifier gave, kept under the title alone.
+    pub fn save_copy(&self, name: &Name, work: &str, now: i64) -> Result<(), StoreError> {
+        self.write_match(&name.untagged(), Some(work), COPIED, now)
+    }
+
+    /// Takes back what `save_copy` gave the title of this name, and nothing else.
+    pub fn forget_copy(&self, name: &Name) -> Result<(), StoreError> {
+        let untagged = name.untagged();
+        let (kind, title, year, tmdb) = key(&untagged);
+        self.database().execute(
+            "DELETE FROM matches
+             WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = ?4 AND manual = ?5",
+            (kind, title, year, tmdb, COPIED),
+        )?;
+        Ok(())
+    }
+
+    fn write_match(
+        &self,
+        name: &Name,
+        work: Option<&str>,
+        origin: u8,
+        now: i64,
+    ) -> Result<(), StoreError> {
         let (kind, title, year, tmdb) = key(name);
         let tried_at = if work.is_some() { 0 } else { now };
         self.database().execute(
-            "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
+            "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET work = excluded.work,
-                 tried_at = excluded.tried_at
-             WHERE manual = 0",
-            (kind, title, year, tmdb, work, tried_at),
+                 manual = excluded.manual, tried_at = excluded.tried_at
+             WHERE manual != 1",
+            (kind, title, year, tmdb, work, origin, tried_at),
         )?;
         Ok(())
     }

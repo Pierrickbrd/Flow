@@ -978,3 +978,53 @@ fn an_image_dated_ahead_of_the_clock_is_fetched_again_and_never_erased_for_it() 
 
     assert_eq!(setup.images_asked(), IMAGES);
 }
+
+#[test]
+fn the_wait_the_images_are_told_is_kept_when_a_name_failed_too() {
+    let setup = illustrated();
+    setup.enricher.pass(NOW).unwrap();
+    setup.media.file("Alpha (2000).mkv");
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    setup.enricher.store.remember(&mut listing).unwrap();
+    setup.fake.raw(
+        "search/movie?query=Alpha&primary_release_year=2000",
+        "500 Internal Server Error",
+        "",
+    );
+    std::fs::remove_file(setup.data.0.join("images/ana.jpg")).unwrap();
+    setup.fake.raw(
+        "/w185/ana.jpg",
+        "429 Too Many Requests\r\nRetry-After: 3600",
+        "",
+    );
+
+    let hour = Duration::from_secs(3600);
+    assert_eq!(setup.enricher.pass(NOW), Err(hour));
+
+    let logged = LOGGED.take();
+    assert!(logged.iter().any(|line| line.contains("500")), "{logged:?}");
+}
+
+#[test]
+fn a_second_identifier_takes_back_what_the_title_was_given_by_the_first() {
+    let setup = Setup::new(&["Salt Road S01E01 [tmdbid-9].mkv", "Salt Road S01E02.mkv"]);
+    setup.fake.says("tv/9", json!({"name": "Salt Road"}));
+    setup.fake.says("tv/8", json!({"name": "Salt Road"}));
+    setup.enricher.pass(NOW).unwrap();
+    assert_eq!(setup.matched(Kind::Show, "Salt Road", None), work("tv-9"));
+    setup.fake.asked();
+
+    setup.media.file("Salt Road S01E03 [tmdbid-8].mkv");
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    setup.enricher.store.remember(&mut listing).unwrap();
+    setup.enricher.pass(NOW + 1).unwrap();
+
+    // The untagged episode is searched on its own, and TMDB knows none: nothing.
+    assert_eq!(setup.matched(Kind::Show, "Salt Road", None), Some(None));
+    assert!(
+        setup
+            .fake
+            .asked()
+            .contains(&"search/tv?query=Salt%20Road".to_owned())
+    );
+}

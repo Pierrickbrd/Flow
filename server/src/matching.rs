@@ -50,6 +50,24 @@ pub struct Name {
     pub tmdb: Option<u64>,
 }
 
+impl Name {
+    /// The title alone, as a file without an identifier gives it.
+    pub fn untagged(&self) -> Self {
+        Self {
+            tmdb: None,
+            ..self.clone()
+        }
+    }
+
+    /// No other identifier, nor the lack of one, is found under this title and year.
+    pub fn is_alone<'a>(&self, names: impl IntoIterator<Item = &'a Name>) -> bool {
+        !names.into_iter().any(|other| {
+            (other.kind, &other.title, other.year) == (self.kind, &self.title, self.year)
+                && other.tmdb != self.tmdb
+        })
+    }
+}
+
 /// What a path is searched under.
 pub fn name_of(path: &Path) -> Option<Name> {
     let (kind, title, year) = match names::recognize(path) {

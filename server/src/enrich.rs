@@ -93,10 +93,7 @@ impl Enricher {
     pub fn pass(&self, now: i64) -> Result<(), Duration> {
         self.complete(now).map_err(|error| {
             (self.log)(&format!("the works could not be completed: {error}"));
-            match error.downcast_ref() {
-                Some(tmdb::Error::Busy(Some(told))) => PAUSE.max(*told),
-                _ => PAUSE,
-            }
+            wait_after(&error)
         })
     }
 
@@ -118,11 +115,17 @@ impl Enricher {
         let told_to_wait = named
             .as_ref()
             .is_err_and(|error| matches!(error.downcast_ref(), Some(tmdb::Error::Busy(_))));
-        if !told_to_wait && let Err(error) = self.fetch_images(tmdb, now) {
-            if named.is_ok() {
-                return Err(error);
+        if !told_to_wait && let Err(images) = self.fetch_images(tmdb, now) {
+            let Err(names) = named else {
+                return Err(images);
+            };
+            // The longer wait is the one to hold to.
+            if wait_after(&images) > wait_after(&names) {
+                (self.log)(&format!("the names could not be completed: {names}"));
+                return Err(images);
             }
-            (self.log)(&format!("the images could not be fetched: {error}"));
+            (self.log)(&format!("the images could not be fetched: {images}"));
+            return Err(names);
         }
         named
     }
@@ -183,6 +186,12 @@ impl Enricher {
         let paths = self.store.present_paths()?;
         let paths = paths.iter().map(PathBuf::as_path);
         let names: BTreeSet<Name> = names_of(paths).into_iter().flatten().collect();
+        // A second identifier under a title: what the first gave it no longer holds.
+        for name in &names {
+            if name.tmdb.is_some() && !name.is_alone(&names) {
+                self.store.forget_copy(name)?;
+            }
+        }
         let mut stalled = self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
         let after = stalled.take();
         let from = after.as_ref().map_or(Unbounded, Excluded);
@@ -237,13 +246,11 @@ impl Enricher {
         // The title of a series keeps the work its identifier gave: the one file that names
         // it may leave.
         if let Some(work) = &work
-            && is_the_only_series(name, names)
+            && name.kind == Kind::Show
+            && name.tmdb.is_some()
+            && name.is_alone(names)
         {
-            let untagged = Name {
-                tmdb: None,
-                ..name.clone()
-            };
-            self.store.save_match(&untagged, Some(work), now)?;
+            self.store.save_copy(name, work, now)?;
         }
         Ok(())
     }
@@ -278,14 +285,12 @@ impl Enricher {
     }
 }
 
-/// A series named by an identifier, and no other of its title and year.
-fn is_the_only_series(name: &Name, names: &BTreeSet<Name>) -> bool {
-    name.kind == Kind::Show
-        && name.tmdb.is_some()
-        && !names.iter().any(|other| {
-            (other.kind, &other.title, other.year) == (name.kind, &name.title, name.year)
-                && other.tmdb != name.tmdb
-        })
+/// How long not to start over after this error: what TMDB asks, when it is longer.
+fn wait_after(error: &StoreError) -> Duration {
+    match error.downcast_ref() {
+        Some(tmdb::Error::Busy(Some(told))) => PAUSE.max(*told),
+        _ => PAUSE,
+    }
 }
 
 /// In each language, with the year first, which TMDB then holds to; without it if that finds
