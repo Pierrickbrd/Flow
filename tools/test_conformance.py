@@ -38,6 +38,7 @@ class Conformance(unittest.TestCase):
         answers = {"/health": {"status": "ok", "version": "0.1.0"},
                    "/videos": {"videos": videos, "skipped": []},
                    "/works": {"works": list(works)},
+                   "/works?q=o": {"works": [], "files": []},
                    "/home": {"featured": [], "resume": [], "recent": []},
                    "/works/filters": {"genres": ["Drame"], "years": [2001]},
                    **dict(more)}
@@ -52,14 +53,14 @@ class Conformance(unittest.TestCase):
         return printed.getvalue()
 
     def test_a_server_without_media_may_list_nothing(self):
-        self.assertIn("5 route(s)", self.driven([], {}))
+        self.assertIn("6 route(s)", self.driven([], {}))
 
     def test_a_server_given_media_must_list_something(self):
         media = {"FLOW_MEDIA": "/srv/films"}
         with self.assertRaisesRegex(SystemExit, "lists nothing"):
             self.driven([], media)
         video = {"id": "0123456789abcdef", "name": "A film", "folder": "", "size": 0}
-        self.assertIn("5 route(s)", self.driven([video], media))
+        self.assertIn("6 route(s)", self.driven([video], media))
 
     def test_the_first_film_and_the_first_series_listed_are_asked_for_whole(self):
         common = {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
@@ -76,7 +77,7 @@ class Conformance(unittest.TestCase):
                   "seasons": [{"number": 1, "title": "", "episodes": [episode]}]}
         listed = [summary, {**summary, "id": "movie-8"}, {**summary, "id": "tv-9", "episodes": 2, "seenEpisodes": 1}]
         more = {"/works/movie-7": {**whole, **state}, "/works/tv-9": series}
-        self.assertIn("7 route(s)", self.driven([], {}, listed, more))
+        self.assertIn("8 route(s)", self.driven([], {}, listed, more))
         with self.assertRaisesRegex(Exception, "dependency"):
             self.driven([], {}, [{**summary, "episodes": 2}], more)
         del episode["seen"]
@@ -84,6 +85,15 @@ class Conformance(unittest.TestCase):
             self.driven([], {}, listed, more)
         with self.assertRaisesRegex(Exception, "required"):
             self.driven([], {}, [summary], {"/works/movie-7": summary})
+
+    def test_a_search_must_say_which_files_it_finds(self):
+        file = {"video": "0123456789abcdef", "title": "holiday"}
+        found = {"works": [], "files": [file]}
+        self.assertIn("✓ GET /works?q=o", self.driven([], {}, more={"/works?q=o": found}))
+        with self.assertRaisesRegex(SystemExit, "without a work"):
+            self.driven([], {}, more={"/works?q=o": {"works": []}})
+        with self.assertRaises(conformance.jsonschema.ValidationError):
+            self.driven([], {}, more={"/works?q=o": {"works": [], "files": [{**file, "video": 1}]}})
 
     def test_the_rows_of_the_home_page_are_checked(self):
         resume = {"video": "0123456789abcdef", "season": None, "episode": None, "position": 60}
@@ -94,7 +104,7 @@ class Conformance(unittest.TestCase):
         featured = {"id": "movie-7", "category": "films", "title": "Low Tide", "year": None,
                     "overview": "", "backdrop": "a.jpg", "logo": None, "resume": resume}
         home = {"featured": [featured], "resume": [episode, alone], "recent": []}
-        self.assertIn("5 route(s)", self.driven([], {}, more={"/home": home}))
+        self.assertIn("6 route(s)", self.driven([], {}, more={"/home": home}))
         for wrong in ({"resume": [{**alone, "workId": "holiday"}]}, {"resume": [resume]},
                       {"featured": [{**featured, "backdrop": None}]}, {"featured": [featured] * 6}):
             with self.assertRaises(conformance.jsonschema.ValidationError):

@@ -274,6 +274,10 @@ async fn a_query_that_is_not_one_is_refused() {
         "page=2",
         "sort=title&sort=year",
         "genre=a&genre=b",
+        "q=",
+        "q=+++",
+        "q=a&q=b",
+        &format!("q={}", "a".repeat(201)),
     ] {
         let (status, body) = setup.read(&format!("/works?{query}")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
@@ -572,4 +576,47 @@ async fn a_video_whose_work_cannot_be_read_back_is_taken_up_by_its_name() {
         ["Salt Road S01E01", "Low Tide (2001)", "holiday"]
     );
     assert_eq!(films["resume"], json!([]));
+}
+
+#[tokio::test]
+async fn a_search_finds_the_works_and_the_videos_without_one() {
+    let setup = two_works().await;
+    let holiday = setup.video("holiday").await["id"].clone();
+    let file = json!({"video": holiday, "title": "holiday"});
+
+    for (query, works, files) in [
+        // "Low Tide" and "holiday" both hold it.
+        ("q=l", &["movie-7", "tv-9"][..], json!([file])),
+        ("q=+HOLI%20day+", &[], json!([file])),
+        ("q=%E5%A1%A9", &["tv-9"], json!([])),
+        ("q=l&category=films", &["movie-7"], json!([])),
+        // The name of a file whose work is there finds the work, and not the file.
+        ("q=low+tide", &["movie-7"], json!([])),
+        ("q=low+tide+(2001)", &[], json!([])),
+    ] {
+        let uri = format!("/works?{query}");
+        assert_eq!(listed(&setup, &uri).await, works, "{query}");
+        let (_, body) = setup.read(&uri).await;
+        assert_eq!(body["files"], files, "{query}");
+    }
+    let long = "%C3%A9".repeat(200);
+    let (status, _) = setup.read(&format!("/works?q={long}")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_video_whose_work_cannot_be_read_back_is_found_by_its_name() {
+    let setup = two_works().await;
+    let film = setup.video("Low Tide (2001)").await["id"].clone();
+    let database = rusqlite::Connection::open(setup.data.0.join("flow.db")).unwrap();
+    database
+        .execute_batch("UPDATE works SET document = 'unreadable' WHERE id = 'movie-7'")
+        .unwrap();
+
+    let (_, body) = setup.read("/works?q=tide").await;
+
+    assert_eq!(
+        body,
+        json!({"works": [], "files": [{"video": film, "title": "Low Tide (2001)"}]})
+    );
 }

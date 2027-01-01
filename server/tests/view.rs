@@ -597,6 +597,80 @@ fn a_grid_holds_only_what_is_asked() {
     assert_eq!(shown(&unseen), ["movie-2", "movie-4", "movie-3"]);
 }
 
+fn sought(title: &str) -> Asked {
+    Asked {
+        q: Some(title.to_owned()),
+        ..Asked::default()
+    }
+}
+
+#[test]
+fn a_title_is_sought_without_accents_or_case_anywhere_in_it() {
+    assert_eq!(shown(&sought("DÉN")), ["movie-1", "movie-4"]);
+    assert_eq!(shown(&sought("a nvil")), ["movie-2"]);
+    assert_eq!(shown(&sought("salt")), [""; 0]);
+    // No letter in it: nothing, and not everything.
+    assert_eq!(shown(&sought("?!")), [""; 0]);
+    let of_1990 = Asked {
+        year: Some(1990),
+        ..sought("eden")
+    };
+    assert_eq!(shown(&of_1990), ["movie-4"]);
+
+    let mut salt = work("tv-9", "Route du sel", vec![file("a.mkv")]);
+    salt.document.original_title = "Salt Road".into();
+    let found = grid::grid(vec![salt], &HashMap::new(), &sought("salt road"));
+    assert_eq!(found.len(), 1);
+}
+
+/// The videos without a work that are found, by their identifier and the title they have.
+fn found(asked: &Asked) -> Value {
+    let alone = [
+        file("Trips/Été 2.mkv"),
+        left("été 1.mkv", SEEN, 1),
+        file("Été/well.mkv"),
+    ];
+    serde_json::to_value(grid::files(&alone, asked)).unwrap()
+}
+
+#[test]
+fn a_video_without_a_work_is_found_by_the_name_of_its_file() {
+    let (first, second) = (
+        json!({"video": "été 1.mkv", "title": "été 1"}),
+        json!({"video": "Trips/Été 2.mkv", "title": "Été 2"}),
+    );
+    assert_eq!(found(&sought("ete")), json!([first, second]));
+    // Neither the extension nor the folder is its name.
+    assert_eq!(found(&sought("mkv")), json!([]));
+    assert_eq!(found(&sought("?!")), json!([]));
+    assert_eq!(found(&Asked::default()), Value::Null);
+    let unseen = Asked {
+        unseen: true,
+        ..sought("ete")
+    };
+    assert_eq!(found(&unseen), json!([second]));
+}
+
+#[test]
+fn a_video_without_a_work_has_no_category_genre_or_year() {
+    for asked in [
+        Asked {
+            category: Some(Category::Films),
+            ..sought("ete")
+        },
+        Asked {
+            genre: Some("Drame".into()),
+            ..sought("ete")
+        },
+        Asked {
+            year: Some(2001),
+            ..sought("ete")
+        },
+    ] {
+        assert_eq!(found(&asked), json!([]), "{asked:?}");
+    }
+}
+
 #[test]
 fn the_filters_are_the_genres_by_name_and_the_newest_years_first_each_once() {
     let mut works = shelf();

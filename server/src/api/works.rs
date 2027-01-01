@@ -10,33 +10,51 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{App, WAIT, correct::relayed, failure, no_such, send, stored};
+use super::{
+    App, WAIT,
+    correct::{relayed, title_in},
+    failure, no_such, send, stored,
+};
 use crate::{
     document::Category,
     store::{Store, StoreError, Stored},
     view::{
         self, File, Page,
-        grid::{self, Asked, Work},
+        grid::{self, Asked, Found, Summary, Work},
     },
 };
 
-/// The works of the videos there are, those asked for.
+#[derive(Serialize)]
+struct Shown {
+    works: Vec<Summary>,
+    /// Only when a title is sought.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<Found>>,
+}
+
+/// The works of the videos there are, those asked for; then, when a title is sought, the
+/// videos without a work that have it.
 pub(super) async fn list(
     State(app): State<App>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Response {
-    let Ok(Query(asked)) = asked else {
+    let is_title = |asked: &Asked| (asked.q.as_deref()).is_none_or(|q| title_in(q).is_some());
+    let Some(asked) = asked.ok().map(|Query(asked)| asked).filter(is_title) else {
         return failure(
             StatusCode::BAD_REQUEST,
-            "works are asked by category, genre, year, unseen=true and sort=title, added or year",
+            "works are asked by q of 1 to 200 characters, category, genre, year, unseen=true \
+             and sort=title, added or year",
         );
     };
     let shown = move |store: &Store| {
-        let (works, _) = present(store, asked.category)?;
-        Ok(grid::grid(works, &store.credits()?, &asked))
+        let (works, alone) = present(store, asked.category)?;
+        Ok(Shown {
+            works: grid::grid(works, &store.credits()?, &asked),
+            files: grid::files(&alone, &asked),
+        })
     };
     match stored(&app, shown).await {
-        Ok(works) => Json(BTreeMap::from([("works", works)])).into_response(),
+        Ok(shown) => Json(shown).into_response(),
         Err(answer) => answer,
     }
 }

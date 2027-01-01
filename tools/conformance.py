@@ -7,8 +7,8 @@ Every path of the contract that takes a GET needing no parameter is asked, and i
 validated against the schema given for 200. It says how many it drove, and refuses to drive
 none: a check that reads nothing would pass everything. Likewise, told by FLOW_MEDIA that the
 server has videos, it refuses an empty list: no item of it would be checked. The first film
-and the first series listed are asked for whole: the only route with a parameter that is
-driven. Only a server on this machine is asked: http://127.0.0.1:<port>, localhost or [::1].
+and the first series listed are asked for whole, and a letter is sought among the works: no
+other route is driven with a parameter. Only a server on this machine is asked: http://127.0.0.1:<port>, localhost or [::1].
 """
 
 import json
@@ -22,6 +22,7 @@ import jsonschema
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+SOUGHT = "/works?q=o"
 
 
 def checks(contract):
@@ -90,6 +91,9 @@ def main(argv):
             raise SystemExit("GET /videos lists nothing, while FLOW_MEDIA names a folder of videos")
         driven += 1
         if path == "/works":
+            if "files" not in asked(address, SOUGHT, schema):
+                raise SystemExit(f"GET {SOUGHT} says nothing of the files without a work")
+            driven += 1
             for work in firsts(answer["works"]):
                 asked(address, work, answered(contract, "/works/{id}"))
                 driven += 1

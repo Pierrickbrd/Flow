@@ -13,6 +13,8 @@ the server, the application and the API share one version.
   give them. A work whole also has its rating, a film's running time, the year a series ended, its creators or
   directors and the French certification, what of it is on the disk, the
   episodes TMDB does not list included, where each video was left, and what to go on with.
+  `GET /works?q=` searches the titles and original titles, without regard to accents or case, and the file names of the
+  videos that were not recognised.
   The list can be asked by category, genre, year or what is not seen yet, and sorted by title, date added or year; it
   says how much of each work is seen, and `GET /works/filters` gives the genres and years there are.
   `GET /home` gives the home page, or that of a category: what to take up again, what was added last, and a few works

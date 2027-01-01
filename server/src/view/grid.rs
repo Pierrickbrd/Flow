@@ -12,6 +12,7 @@ use crate::{
     document::{Category, Document},
     markers::Key,
     matching::folded,
+    names::bare,
 };
 
 /// A work of which something is on the disk: `files`, never empty.
@@ -37,6 +38,8 @@ pub enum Sort {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Asked {
+    /// Part of a title, without regard to accents or case.
+    pub q: Option<String>,
     pub category: Option<Category>,
     pub genre: Option<String>,
     pub year: Option<u32>,
@@ -45,12 +48,26 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// All that is asked but `unseen`, which takes the files.
+    /// All that is asked but `unseen`, which takes the files, and `q`.
     fn suits(&self, work: &Work) -> bool {
         let Document { genres, year, .. } = &work.document;
         self.category.is_none_or(|asked| work.category == asked)
             && self.year.is_none_or(|asked| *year == Some(asked))
             && (self.genre.as_ref()).is_none_or(|asked| genres.contains(asked))
+    }
+}
+
+/// What is sought in the titles, folded once for all of them.
+struct Sought(String);
+
+impl Sought {
+    fn of(asked: &Asked) -> Option<Self> {
+        asked.q.as_deref().map(folded).map(Self)
+    }
+
+    /// Signs alone are in no title, rather than in all.
+    fn is_in(&self, title: &str) -> bool {
+        !self.0.is_empty() && folded(title).contains(&self.0)
     }
 }
 
@@ -124,8 +141,13 @@ impl Summary {
 /// The works that suit what is asked, in the order asked.
 /// `credits` is where the end credits start, when known.
 pub fn grid(works: Vec<Work>, credits: &HashMap<Key, f64>, asked: &Asked) -> Vec<Summary> {
+    let sought = Sought::of(asked);
+    let is_sought = |its: &Document| {
+        (sought.as_ref())
+            .is_none_or(|sought| sought.is_in(&its.title) || sought.is_in(&its.original_title))
+    };
     let mut shown: Vec<Summary> = (works.into_iter())
-        .filter(|work| asked.suits(work))
+        .filter(|work| asked.suits(work) && is_sought(&work.document))
         .map(|work| {
             let cards = cards(&work.id, &work.document, &work.files, credits);
             Summary::of(work, &cards)
@@ -134,6 +156,34 @@ pub fn grid(works: Vec<Work>, credits: &HashMap<Key, f64>, asked: &Asked) -> Vec
         .collect();
     sort(&mut shown, asked.sort);
     shown
+}
+
+/// A video that belongs to no work, under the name of its file.
+#[derive(Debug, Serialize)]
+pub struct Found {
+    video: String,
+    title: String,
+}
+
+/// Those of `alone`, the videos that belong to no work, whose name holds what is sought, by
+/// name. None when nothing is sought.
+pub fn files(alone: &[File], asked: &Asked) -> Option<Vec<Found>> {
+    let sought = Sought::of(asked)?;
+    // Without a work a video has none of these.
+    if asked.category.is_some() || asked.genre.is_some() || asked.year.is_some() {
+        return Some(Vec::new());
+    }
+    let is_seen = |file: &File| file.left.is_some_and(|left| left.progress.is_seen(None));
+    let mut found: Vec<Found> = (alone.iter())
+        .filter(|file| !(asked.unseen && is_seen(file)))
+        .map(|file| Found {
+            video: file.id.clone(),
+            title: bare(&file.path),
+        })
+        .filter(|file| sought.is_in(&file.title))
+        .collect();
+    found.sort_by_cached_key(|file| (folded(&file.title), file.video.clone()));
+    Some(found)
 }
 
 /// Those that are equal in this order are by title.

@@ -359,6 +359,13 @@ paths:
         may be none.
       operationId: works
       parameters:
+        - name: q
+          description: >
+            Part of the title or of the original title, 1 to 200 characters once trimmed. Only
+            letters and digits count, without accents or case: without any, nothing is found
+          in: query
+          schema:
+            type: string
         - $ref: "#/components/parameters/Category"
         - name: genre
           description: One of `/works/filters`, as it is written there
@@ -774,6 +781,23 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WorkSummary"
+        files:
+          description: >
+            With `q` only: the videos that belong to no work, or to one that cannot be read
+            back, whose file name holds it, always by name. None with a category, a genre or a
+            year, which they do not have
+          type: array
+          items:
+            type: object
+            required: [video, title]
+            additionalProperties: false
+            properties:
+              video:
+                type: string
+                pattern: "^[0-9a-f]{16}$"
+              title:
+                description: The file name without its extension
+                type: string
     Filters:
       type: object
       required: [genres, years]
