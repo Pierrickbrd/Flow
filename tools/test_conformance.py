@@ -69,6 +69,12 @@ class Conformance(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "required"):
             self.driven([], {}, [summary], {"/works/movie-7": summary})
 
+    def test_a_work_identifier_of_another_shape_is_not_asked(self):
+        self.assertEqual(conformance.work_path("tv-009"), "/works/tv-9")
+        for odd in ("movie-7/../../health", "movie-7?q=1", "person-7", "movie-"):
+            with self.assertRaisesRegex(SystemExit, "names no work"):
+                conformance.work_path(odd)
+
 
 if __name__ == "__main__":
     unittest.main()

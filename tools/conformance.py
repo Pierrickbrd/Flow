@@ -47,6 +47,15 @@ def server(url):
     raise SystemExit(f"{url!r} is not http://127.0.0.1:<port>: only this machine is asked")
 
 
+def work_path(identifier):
+    """The path of one work, made again from a kind known here and a number."""
+    for kind in ("movie", "tv"):
+        number = re.fullmatch(kind + "-([0-9]{1,19})", identifier)
+        if number:
+            return f"/works/{kind}-{int(number[1])}"
+    raise SystemExit(f"GET /works gives {identifier!r}, which names no work")
+
+
 def asked(address, path, schema):
     with urllib.request.urlopen(address + path, timeout=10) as response:
         answer = json.load(response)
@@ -73,8 +82,8 @@ def main(argv):
             raise SystemExit("GET /videos lists nothing, while FLOW_MEDIA names a folder of videos")
         driven += 1
         if path == "/works" and answer["works"]:
-            first = answer["works"][0]["id"]
-            asked(address, f"/works/{first}", answered(contract, "/works/{id}"))
+            first = work_path(answer["works"][0]["id"])
+            asked(address, first, answered(contract, "/works/{id}"))
             driven += 1
     if not driven:
         raise SystemExit("no route driven: this check is broken, not the server")
