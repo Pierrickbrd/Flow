@@ -10,7 +10,8 @@ the server, the application and the API share one version.
 - A server that answers `/health`, its Debian package and its systemd service.
 - With a TMDB token, the server looks up the films and series it recognised and keeps their titles, French
   overviews, cast and images, sorted into films, series and anime; `GET /works`, `/works/{id}` and `/images/{name}`
-  give them. A released server is to carry a token, masked but extractable; a file `tmdb-token` in the data folder
+  give them. A work whole also has its rating, a film's running time, the year a series ended, its creators or
+  directors and the French certification. A released server is to carry a token, masked but extractable; a file `tmdb-token` in the data folder
   replaces it. Nothing is kept more than 180 days without being fetched again.
 - A wrong match can be put right through the API (`GET /search`, `PUT /videos/{id}/work`), and stays put right.
 - Titles and years read from file names are sent to TMDB, TMDB and IMDb identifiers to TheIntroDB and IntroDB. The

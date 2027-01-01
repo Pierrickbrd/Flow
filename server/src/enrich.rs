@@ -407,11 +407,11 @@ impl Enricher {
         Ok(())
     }
 
-    /// Fetches a work unless it is kept and fresh. False when TMDB has no such work.
+    /// Fetches a work unless it is kept, current and fresh. False when TMDB has no such work.
     fn have(&self, tmdb: &Tmdb, work: &str, now: i64) -> Result<bool, StoreError> {
         // One that cannot be read back is as good as not there.
         let kept = self.store.work(work)?;
-        if kept.is_some_and(|kept| !is_stale(kept.fetched_at, now)) {
+        if kept.is_some_and(|kept| kept.document.is_current() && !is_stale(kept.fetched_at, now)) {
             return Ok(true);
         }
         let Some((kind, id)) = parse_work(work) else {

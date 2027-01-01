@@ -393,6 +393,35 @@ fn a_work_is_refreshed_at_150_days_and_kept_when_that_fails() {
     assert_eq!(setup.fetched_at("movie-7"), Some(NOW + 151 * DAY));
 }
 
+/// As a server from before `version` left it.
+const AGED: &str = "UPDATE works SET document = json_remove(document, '$.version')";
+
+#[test]
+fn a_work_kept_by_an_older_server_is_asked_again_and_stays_with_its_date_until_then() {
+    for sql in [
+        AGED,
+        "UPDATE matches SET manual = 1; UPDATE works SET document = json_remove(document, '$.version')",
+    ] {
+        let setup = Setup::new(&["Low Tide (2001).mkv"]);
+        setup.fake.film(7, "Low Tide", 2001);
+        setup.enricher.pass(NOW).unwrap();
+        setup.sql(sql);
+        setup.fake.raw("movie/7", "503 Service Unavailable", "");
+        setup.fake.asked();
+
+        assert!(setup.enricher.pass(NOW + 1).is_err());
+        assert_eq!(setup.fetched_at("movie-7"), Some(NOW), "{sql}");
+
+        setup.fake.says("movie/7", json!({"title": "Low Tide"}));
+        setup.enricher.pass(NOW + 2).unwrap();
+        assert_eq!(setup.fetched_at("movie-7"), Some(NOW + 2), "{sql}");
+        setup.fake.asked();
+
+        setup.enricher.pass(NOW + 3).unwrap();
+        assert!(setup.fake.asked().is_empty(), "{sql}");
+    }
+}
+
 #[test]
 fn past_180_days_a_work_is_dropped_even_without_a_token_and_the_match_stays() {
     let mut setup = Setup::new(&["Low Tide (2001).mkv"]);

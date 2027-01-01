@@ -208,3 +208,98 @@ fn what_was_kept_before_a_field_was_added_is_still_read() {
 
     assert_eq!((document.title.as_str(), document.poster), ("A", None));
 }
+
+#[test]
+fn a_film_keeps_its_rating_runtime_directors_and_french_certification() {
+    let film = Document::of(&json!({
+        "title": "Marée basse", "vote_average": 7.5, "vote_count": 12, "runtime": 97,
+        "status": "Released",
+        "created_by": [],
+        "credits": {"crew": [
+            {"job": "Director", "name": "Ana"},
+            {"job": "Writer", "name": "Bo"},
+            {"job": "Director", "name": ""},
+            {"job": "Director", "name": "Cy"},
+        ]},
+        "release_dates": {"results": [
+            {"iso_3166_1": "US", "release_dates": [{"certification": "R"}]},
+            {"iso_3166_1": "FR", "release_dates": [{"certification": ""}, {"certification": "12"}]},
+        ]},
+    }))
+    .unwrap();
+
+    assert_eq!(film.rating, Some(7.5));
+    assert_eq!(film.runtime, Some(97));
+    assert_eq!(film.end_year, None);
+    assert_eq!(film.creators, ["Ana", "Cy"]);
+    assert_eq!(film.certification.as_deref(), Some("12"));
+}
+
+#[test]
+fn a_series_keeps_its_creators_its_certification_and_the_year_it_ended() {
+    let series = |status: &str| {
+        Document::of(&json!({
+            "name": "Salt Road", "status": status, "last_air_date": "2009-05-01",
+            "created_by": [{"name": "Ana"}, {"id": 1}],
+            "credits": {"crew": [{"job": "Director", "name": "Bo"}]},
+            "content_ratings": {"results": [
+                {"iso_3166_1": "US", "rating": "TV-14"},
+                {"iso_3166_1": "FR", "rating": "16"},
+            ]},
+        }))
+        .unwrap()
+    };
+
+    for status in ["Ended", "Canceled"] {
+        assert_eq!(series(status).end_year, Some(2009));
+    }
+    let running = series("Returning Series");
+    assert_eq!(running.end_year, None);
+    assert_eq!(running.creators, ["Ana"]);
+    assert_eq!(running.certification.as_deref(), Some("16"));
+    assert_eq!(running.runtime, None);
+}
+
+#[test]
+fn what_is_unknown_or_of_another_type_is_passed_over() {
+    for details in [
+        json!({"title": "A"}),
+        json!({"title": "A", "vote_average": 0.0, "vote_count": 0, "runtime": 0}),
+        json!({"title": "A", "vote_average": 5.0}),
+        json!({"title": "A", "vote_average": 11.0, "vote_count": 1, "runtime": -1,
+               "status": "Ended", "last_air_date": "soon"}),
+        json!({"title": "A", "vote_average": "7", "vote_count": "3", "runtime": "90",
+               "status": 1, "created_by": "Ana", "credits": {"crew": {}},
+               "release_dates": {"results": [{"iso_3166_1": "FR", "release_dates": 12}]},
+               "content_ratings": []}),
+    ] {
+        let film = Document::of(&details).unwrap();
+
+        assert_eq!(
+            (film.rating, film.runtime, film.end_year),
+            (None, None, None)
+        );
+        assert_eq!(
+            (film.creators.len(), film.certification),
+            (0, None),
+            "{details}"
+        );
+    }
+}
+
+#[test]
+fn no_more_than_twenty_creators_are_kept() {
+    let created_by: Vec<Value> = (0..25).map(|n| json!({"name": format!("{n}")})).collect();
+
+    let series = Document::of(&json!({"name": "Salt Road", "created_by": created_by})).unwrap();
+
+    assert_eq!(series.creators.len(), 20);
+}
+
+#[test]
+fn what_was_kept_by_an_older_server_is_not_current() {
+    let old: Document = serde_json::from_str(r#"{"title": "A"}"#).unwrap();
+
+    assert!(!old.is_current());
+    assert!(Document::of(&json!({"title": "A"})).unwrap().is_current());
+}

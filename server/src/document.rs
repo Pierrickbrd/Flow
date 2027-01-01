@@ -16,6 +16,9 @@ const SEASONS: usize = 200;
 const EPISODES: usize = 5000;
 const TEXT: usize = 2000;
 const GENRES: usize = 20;
+const CREATORS: usize = 20;
+/// Raised when a field is added: what was kept of an older one is asked of TMDB again.
+const VERSION: u32 = 1;
 const ANIMATION: u64 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +75,19 @@ pub struct Document {
     pub imdb_id: Option<String>,
     /// Empty for a film.
     pub seasons: Vec<Season>,
+    /// Out of ten.
+    pub rating: Option<f32>,
+    /// Of a film, in minutes.
+    pub runtime: Option<u32>,
+    /// Of a series that is over.
+    pub end_year: Option<u32>,
+    /// Who created a series, who directed a film.
+    pub creators: Vec<String>,
+    /// As France rates it.
+    pub certification: Option<String>,
+    /// Of the server that kept it, not given by the API.
+    #[serde(skip_serializing_if = "is_unset")]
+    pub version: u32,
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -139,7 +155,18 @@ impl Document {
             logo: logo(details),
             imdb_id: Some(text(&details["external_ids"], "imdb_id")).filter(|id| !id.is_empty()),
             seasons: Vec::new(),
+            rating: rating(details),
+            runtime: number(details, "runtime").filter(|&minutes| minutes > 0),
+            end_year: end_year(details),
+            creators: creators(details),
+            certification: certification(details),
+            version: VERSION,
         })
+    }
+
+    /// False for what an older server kept, which lacks what this one reads.
+    pub fn is_current(&self) -> bool {
+        self.version >= VERSION
     }
 
     /// Every image it shows, with the width it is kept at.
@@ -250,8 +277,56 @@ fn number(value: &Value, key: &str) -> Option<u32> {
 }
 
 fn year(value: &Value) -> Option<u32> {
-    let date = either(value, "release_date", "first_air_date");
+    year_of(&either(value, "release_date", "first_air_date"))
+}
+
+fn year_of(date: &str) -> Option<u32> {
     date.get(..4)?.parse().ok()
+}
+
+fn is_unset(version: &u32) -> bool {
+    *version == 0
+}
+
+/// TMDB answers 0 for what nobody voted on.
+fn rating(details: &Value) -> Option<f32> {
+    details["vote_count"].as_u64().filter(|&votes| votes > 0)?;
+    let average = details["vote_average"].as_f64()? as f32;
+    (0.0..=10.0).contains(&average).then_some(average)
+}
+
+fn end_year(details: &Value) -> Option<u32> {
+    let over = matches!(details["status"].as_str(), Some("Ended" | "Canceled"));
+    year_of(&text(details, "last_air_date")).filter(|_| over)
+}
+
+/// A film has a `title` where a series has a `name`, and its directors among its crew.
+fn creators(details: &Value) -> Vec<String> {
+    let film = details["title"].is_string();
+    let directors = list(&details["credits"], "crew")
+        .iter()
+        .filter(|member| film && member["job"] == "Director");
+    list(details, "created_by")
+        .iter()
+        .chain(directors)
+        .map(|person| text(person, "name"))
+        .filter(|name| !name.is_empty())
+        .take(CREATORS)
+        .collect()
+}
+
+/// A film is rated at each of its releases, a series once.
+fn certification(details: &Value) -> Option<String> {
+    let french = |key: &str| {
+        list(&details[key], "results")
+            .iter()
+            .filter(|country| country["iso_3166_1"] == "FR")
+    };
+    let film = french("release_dates")
+        .flat_map(|country| list(country, "release_dates"))
+        .map(|release| text(release, "certification"));
+    let series = french("content_ratings").map(|country| text(country, "rating"));
+    film.chain(series).find(|rated| !rated.is_empty())
 }
 
 fn image(value: &Value, key: &str) -> Option<String> {

@@ -75,7 +75,11 @@ pub(super) async fn one(
         })) => Json(Work {
             id,
             category: category.as_str(),
-            document,
+            // Only the database needs to know which server kept it.
+            document: Document {
+                version: 0,
+                ..document
+            },
         })
         .into_response(),
         Ok(None) => no_such("work"),

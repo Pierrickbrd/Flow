@@ -200,11 +200,11 @@ impl Tmdb {
     }
 
     pub fn movie(&self, id: u64) -> Result<Value, Error> {
-        self.details(&format!("movie/{id}"))
+        self.details(&format!("movie/{id}"), "release_dates")
     }
 
     pub fn show(&self, id: u64) -> Result<Value, Error> {
-        self.details(&format!("tv/{id}"))
+        self.details(&format!("tv/{id}"), "content_ratings")
     }
 
     pub fn season(&self, show: u64, number: u32) -> Result<Value, Error> {
@@ -221,10 +221,12 @@ impl Tmdb {
         read(self.agent.get(url).call()?)
     }
 
-    fn details(&self, path: &str) -> Result<Value, Error> {
+    /// `ratings` names the certifications, which a film and a series do not call alike.
+    fn details(&self, path: &str, ratings: &str) -> Result<Value, Error> {
+        let appended = format!("credits,external_ids,images,{ratings}");
         let query = [
             LANGUAGE,
-            ("append_to_response", "credits,external_ids,images"),
+            ("append_to_response", appended.as_str()),
             // Without it `language` leaves only the French images, and most logos are not.
             ("include_image_language", "fr,en,null"),
         ];

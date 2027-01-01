@@ -605,7 +605,8 @@ components:
     Work:
       type: object
       required: [id, category, title, originalTitle, originalLanguage, year, overview, genres,
-                 cast, poster, backdrop, logo, imdbId, seasons]
+                 cast, poster, backdrop, logo, imdbId, seasons, rating, runtime, endYear,
+                 creators, certification]
       additionalProperties: false
       properties:
         id:
@@ -657,6 +658,27 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Season"
+        rating:
+          description: Out of ten, as TMDB's votes average; null when there are none
+          type: [number, "null"]
+          minimum: 0
+          maximum: 10
+        runtime:
+          description: Of a film, in minutes
+          type: [integer, "null"]
+          minimum: 1
+        endYear:
+          description: When a series that ended or was canceled last aired
+          type: [integer, "null"]
+        creators:
+          description: Who created a series, who directed a film
+          type: array
+          maxItems: 20
+          items:
+            type: string
+        certification:
+          description: As France rates it
+          type: [string, "null"]
     Season:
       type: object
       required: [number, title, episodes]

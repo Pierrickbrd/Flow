@@ -63,7 +63,8 @@ class Conformance(unittest.TestCase):
         summary = {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
                    "originalLanguage": "", "year": None, "poster": None}
         whole = {**summary, "overview": "", "genres": [], "cast": [], "backdrop": None,
-                 "logo": None, "imdbId": None, "seasons": []}
+                 "logo": None, "imdbId": None, "seasons": [], "rating": 7.8, "runtime": 97, "endYear": None,
+                 "creators": ["Ana"], "certification": None}
         more = {"/works/movie-7": whole}
         self.assertIn("4 route(s)", self.driven([], {}, [summary], more))
         with self.assertRaisesRegex(Exception, "required"):

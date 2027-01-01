@@ -196,7 +196,8 @@ async fn a_work_is_given_whole() {
         json!({"id": "tv-9", "category": "animes", "title": "Salt Road", "originalTitle": "塩の道",
                "originalLanguage": "ja", "year": 2002, "overview": "", "genres": [], "cast": [],
                "poster": "salt.jpg", "backdrop": null, "logo": null, "imdbId": null,
-               "seasons": []})
+               "seasons": [], "rating": null, "runtime": null, "endYear": null, "creators": [],
+               "certification": null})
     );
     for unknown in ["/works/tv-1", "/works/nonsense"] {
         let (status, body) = setup.read(unknown).await;
@@ -267,4 +268,28 @@ async fn a_database_that_fails_is_a_503() {
         let (status, _, _) = setup.get(uri).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
     }
+}
+
+#[tokio::test]
+async fn a_work_whole_says_what_the_screens_show_and_not_its_version() {
+    let setup = two_works().await;
+    setup.kept(
+        "movie-7",
+        Category::Films,
+        json!({"title": "Low Tide", "vote_average": 7.8, "vote_count": 3, "runtime": 97,
+               "credits": {"crew": [{"job": "Director", "name": "Ana"}]}}),
+    );
+
+    let (status, work) = setup.read("/works/movie-7").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (&work["rating"], &work["runtime"], &work["creators"]),
+        (&json!(7.8), &json!(97), &json!(["Ana"]))
+    );
+    assert_eq!(
+        (work.get("endYear"), work.get("certification")),
+        (Some(&Value::Null), Some(&Value::Null))
+    );
+    assert_eq!(work.get("version"), None);
 }
