@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::{App, WAIT, no_such, send, stored};
 use crate::{
     document::{Category, Document},
-    matching::{folded, settled_names},
+    matching::folded,
     store::{Store, StoreError, Stored},
 };
 
@@ -36,22 +36,16 @@ pub(super) async fn list(State(app): State<App>) -> Response {
 }
 
 fn of_the_videos(store: &Store) -> Result<Vec<Value>, StoreError> {
-    let classified = store.classified()?;
     let paths = store.present_paths()?;
-    let paths = paths.iter().map(|path| path.as_path());
-    let names = settled_names(paths, &store.corrected()?);
-    let ids: BTreeSet<&str> = names
-        .iter()
-        .flatten()
-        .filter_map(|name| Some(classified.get(name)?.0.as_str()))
-        .collect();
+    let videos = store.works_of(paths.iter().map(|path| path.as_path()))?;
+    let ids: BTreeSet<String> = videos.into_iter().flatten().map(|(id, _)| id).collect();
     let mut works = Vec::new();
     for id in ids {
         if let Some(Stored {
             category, document, ..
-        }) = store.work(id)?
+        }) = store.work(&id)?
         {
-            works.push((id.to_owned(), category, document));
+            works.push((id, category, document));
         }
     }
     works.sort_by_cached_key(|(id, _, document)| (folded(&document.title), id.clone()));

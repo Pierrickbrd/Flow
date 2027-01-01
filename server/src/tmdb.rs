@@ -34,7 +34,8 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 /// No wait TMDB asks for is longer, and a caller can add it to the time without overflowing.
 const LONGEST_WAIT: u64 = 3600;
 /// shortcut: French for everyone, until a profile has a language.
-const LANGUAGE: (&str, &str) = ("language", "fr-FR");
+pub(crate) const FRENCH: &str = "fr-FR";
+const LANGUAGE: (&str, &str) = ("language", FRENCH);
 
 /// Never printed: neither `Debug` nor `Display`.
 pub struct Token(String);

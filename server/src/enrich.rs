@@ -36,7 +36,7 @@ const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
 /// A pass is made even when no list is asked for: what expires must be dropped.
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// French first, which the titles are kept in; then English, which many files are named in.
-const LANGUAGES: [&str; 2] = ["fr-FR", "en-US"];
+const LANGUAGES: [&str; 2] = [tmdb::FRENCH, "en-US"];
 /// shortcut: a homonym past these pages of results, sorted by popularity, is not seen. To lift
 /// if one is taken for another.
 const PAGES: u32 = 5;
@@ -218,13 +218,12 @@ impl Enricher {
 
     /// The films and episodes there are whose work is kept, with what TMDB names them by.
     fn marked(&self) -> Result<BTreeSet<(Key, Kind, u64)>, StoreError> {
-        let classified = self.store.classified()?;
         let paths = self.store.present_paths()?;
-        let names = settled_names(paths.iter().map(PathBuf::as_path), &self.store.corrected()?);
-        let keys = paths.iter().zip(names).filter_map(|(path, name)| {
-            let (work, _) = classified.get(&name?)?;
-            let (kind, tmdb) = parse_work(work)?;
-            Some((key_of(path, work)?, kind, tmdb))
+        let works = self.store.works_of(paths.iter().map(PathBuf::as_path))?;
+        let keys = paths.iter().zip(works).filter_map(|(path, work)| {
+            let (work, _) = work?;
+            let (kind, tmdb) = parse_work(&work)?;
+            Some((key_of(path, &work)?, kind, tmdb))
         });
         Ok(keys.collect())
     }

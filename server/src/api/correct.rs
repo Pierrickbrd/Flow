@@ -17,6 +17,7 @@ use crate::{
     library::is_identifier,
     matching::{Kind, is_work_of, names_of, work_id},
     store::{Store, StoreError},
+    tmdb::FRENCH,
 };
 
 /// A title is far shorter.
@@ -60,7 +61,7 @@ pub(super) async fn search(
     // The place goes with the request, which ends by itself: TMDB has 30 seconds.
     let asked = tokio::task::spawn_blocking(move || {
         let _place = place;
-        tmdb.search(kind, &title, None, "fr-FR", 1)
+        tmdb.search(kind, &title, None, FRENCH, 1)
     });
     let answer = asked
         .await

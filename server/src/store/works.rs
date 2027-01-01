@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior};
 use super::{Store, StoreError, path};
 use crate::{
     document::{Category, Document},
-    matching::{Kind, Match, Name},
+    matching::{Kind, Match, Name, settled_names},
 };
 
 /// The column `manual` of a match says who gave it: TMDB asked under this name (0), a hand (1),
@@ -214,6 +214,17 @@ impl Store {
         Ok(rows
             .filter_map(Result::transpose)
             .collect::<Result<_, _>>()?)
+    }
+
+    /// The work and the category of the video at each of these paths, in their order.
+    pub fn works_of<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a Path>,
+    ) -> Result<Vec<Option<(String, Category)>>, StoreError> {
+        let classified = self.classified()?;
+        let names = settled_names(paths, &self.corrected()?);
+        let work = |name: Option<Name>| classified.get(&name?).cloned();
+        Ok(names.into_iter().map(work).collect())
     }
 
     /// None also for what cannot be read back.

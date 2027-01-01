@@ -28,7 +28,6 @@ use crate::{
     images::Images,
     library::{Library, Listing, is_gone, is_identifier},
     markers::key_of,
-    matching::settled_names,
     store::{Progress, Store, StoreError},
     tmdb::Tmdb,
 };
@@ -208,16 +207,15 @@ async fn videos(State(app): State<App>) -> Response {
     };
     // Without what was kept there is no list: a video would start over, and be written over.
     let complete = move |store: &Store| {
-        let (classified, corrected) = (store.classified()?, store.corrected()?);
         let credits = store.credits()?;
         let paths = listing.videos.iter().map(|video| video.path.as_path());
-        let names = settled_names(paths, &corrected);
+        let works = store.works_of(paths)?;
         let mut seen_from = HashMap::new();
-        for (video, name) in listing.videos.iter_mut().zip(names) {
-            if let Some((work, category)) = name.and_then(|name| classified.get(&name)) {
+        for (video, work) in listing.videos.iter_mut().zip(works) {
+            if let Some((work, category)) = work {
                 video.category = Some(category.as_str());
-                video.work = Some(work.clone());
-                let key = key_of(&video.path, work);
+                let key = key_of(&video.path, &work);
+                video.work = Some(work);
                 video.seen_from = key.and_then(|key| credits.get(&key).copied());
                 if let Some(from) = video.seen_from {
                     seen_from.insert(video.id.clone(), from);
