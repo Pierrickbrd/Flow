@@ -7,6 +7,8 @@ use std::{
 
 use serde::Serialize;
 
+use crate::store::Progress;
+
 /// What the player opens: `desktop/src/player.cpp`.
 const EXTENSIONS: [&str; 10] = [
     "avi", "hevc", "m2ts", "m4v", "mkv", "mov", "mp4", "ts", "webm", "wmv",
@@ -20,6 +22,9 @@ pub struct Video {
     /// Relative to the root, empty at the root.
     pub folder: String,
     pub size: u64,
+    /// Where it was left: not on the disk, filled in by the route that lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Progress>,
     /// Never sent: the application has no business with the disk.
     #[serde(skip)]
     pub path: PathBuf,
@@ -134,6 +139,7 @@ fn add(
             name: text(Path::new(relative.file_stem().unwrap_or_default())),
             folder: text(relative.parent().unwrap_or(Path::new(""))),
             size: entry.metadata()?.len(),
+            progress: None,
             path,
         });
     }
@@ -161,6 +167,11 @@ fn is_video(path: &Path) -> bool {
 /// For display only: what is not UTF-8 is replaced, and the file is still opened by `path`.
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// Whether this has the shape `identifier` gives: nothing else can name a video.
+pub fn is_identifier(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|byte| b"0123456789abcdef".contains(&byte))
 }
 
 /// FNV-1a, 64 bits, of the path's bytes: stable across runs and builds, which the standard

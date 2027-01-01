@@ -55,8 +55,11 @@ public:
     // Files and folders; a folder gives its videos, its subfolders' included, sorted by path.
     // Flow keeps the list and hands mpv one file at a time.
     Q_INVOKABLE void open(const QStringList &paths);
-    // One video of a server, under the title to show, from `startAt` seconds.
+    // One video of a server, under the title to show, left at `startAt` seconds: it resumes a
+    // little before.
     Q_INVOKABLE void stream(const QUrl &url, const QString &title, double startAt = 0);
+    // Whether what plays is still before the place it was left at: nothing new to keep yet.
+    Q_INVOKABLE bool catchingUp() const;
     // Nothing plays any more, and nothing is left to play.
     Q_INVOKABLE void stop();
     Q_INVOKABLE void play(int index);
@@ -113,6 +116,10 @@ private:
     bool m_served = false;
     // Where a served video starts, then where it was last seen.
     double m_startAt = 0;
+    // What stream() was asked to start at, until the file that came says whether it can.
+    double m_asked = 0;
+    // Where it was left, until playback has come back to it.
+    double m_kept = 0;
     Stage m_stage = Stage::None;
     // Numbers each loading, and the observation of its times. 0 and 1 are for what belongs to none.
     uint64_t m_request = 2;

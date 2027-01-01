@@ -6,11 +6,17 @@
 #   tools/build_debs.sh <output-folder> [server] [client]
 #
 # Both by default. Writes <output-folder>/flow-server_<version>_<arch>.deb and
-# flow-desktop_<version>_<arch>.deb, and keeps the trees they were made from beside them.
+# flow-desktop_<version>_<release>_<arch>.deb, and keeps the trees they were made from beside them.
+# The application links the libraries of the release it is built on (FFmpeg, Qt): one package per
+# release, ubuntu24.04 and ubuntu26.04, whose version says which, later release sorting after.
 #
 # The server is the static binary (musl): it links nothing from the system, so its package
 # depends on nothing. FLOW_SERVER_BINARY names one already built; otherwise it is built here,
-# which needs the musl target (`rustup target add`).
+# which needs the musl target (`rustup target add`) and, for SQLite, a C compiler for it
+# (musl-tools).
+#
+# The application carries its own libmpv, in /usr/lib/flow. FLOW_MPV_PREFIX names one already made
+# by tools/build_mpv.sh, rebuilt if the script changed; otherwise it is made here, in <output-folder>/.mpv.
 #
 # The packages carry the programs and nothing about one machine: the account the server runs
 # as and its service are what install.sh writes.
@@ -29,16 +35,19 @@ export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%
 
 mkdir -p "$out"
 
-# The libraries a program links, as dpkg-shlibdeps names them, with the oldest version that
-# provides every symbol it uses.
+# The libraries the programs link, as dpkg-shlibdeps names them, with the oldest version that
+# provides every symbol they use. $1 is the folder of the package's own libraries.
 linked_packages() {
-    local binary=$1 work
+    local own=$1 work
+    shift
     work=$(mktemp -d)
     mkdir "$work/debian"
     printf 'Source: flow\n\nPackage: flow\nArchitecture: any\n' > "$work/debian/control"
+    # The libmpv of the package is no dependency of it.
+    printf 'libmpv 2\n' > "$work/debian/shlibs.local"
     # Qt's libraries took a `t64` suffix in 24.04, and some dropped it again later: either
     # name is accepted.
-    (cd "$work" && dpkg-shlibdeps -O "$binary") | sed -n 's/^shlibs:Depends=//p' \
+    (cd "$work" && dpkg-shlibdeps -O -l"$own" "$@") | sed -n 's/^shlibs:Depends=//p' \
         | sed -E 's/(libqt6[a-z0-9-]*6)t64( \([^)]*\))?/\1t64\2 | \1\2/g'
     rm -r -- "$work"
 }
@@ -52,13 +61,14 @@ add_documents() {
     install -m 0644 "$root/THIRD-PARTY-NOTICES.md" "$root/README.md" "$doc/"
 }
 
+# The file is named after its tree.
 make_package() {
-    local stage=$1 package=$2 depends=$3 summary=$4 description=$5 size
+    local stage=$1 package=$2 depends=$3 summary=$4 description=$5 debian_version=${6:-$version} size file
     size=$(du -sk --exclude=DEBIAN "$stage" | cut -f1)
     install -d -m 0755 "$stage/DEBIAN"
     {
         printf 'Package: %s\n' "$package"
-        printf 'Version: %s\n' "$version"
+        printf 'Version: %s\n' "$debian_version"
         printf 'Architecture: %s\n' "$arch"
         printf 'Maintainer: %s\n' "$maintainer"
         printf 'Installed-Size: %s\n' "$size"
@@ -69,8 +79,9 @@ make_package() {
         printf 'Description: %s\n' "$summary"
         printf '%s\n' "$description" | fold -s -w 72 | sed 's/ *$//; s/^/ /'
     } > "$stage/DEBIAN/control"
-    dpkg-deb --root-owner-group -Zxz --build "$stage" "$out/${package}_${version}_${arch}.deb" >/dev/null
-    printf '%s\n' "$out/${package}_${version}_${arch}.deb"
+    file="$out/${stage##*/}.deb"
+    dpkg-deb --root-owner-group -Zxz --build "$stage" "$file" >/dev/null
+    printf '%s\n' "$file"
 }
 
 # A package whose binary disagrees with its name is refused here rather than found out on
@@ -125,21 +136,32 @@ EOF
 }
 
 build_client() {
-    local stage="$out/flow-desktop_${version}_${arch}" build="$out/.client-build" depends name
+    local release stage build="$out/.client-build" depends name
+    # shellcheck source=/dev/null
+    release=$(. /etc/os-release && printf '%s%s' "$ID" "${VERSION_ID:-}")
+    stage="$out/flow-desktop_${version}_${release}_${arch}"
     [[ ! -e "$stage" ]] || { printf '%s already exists\n' "$stage" >&2; exit 1; }
-    cmake -S "$root/desktop" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+    local mpv=${FLOW_MPV_PREFIX:-$out/.mpv} library
+    library="$stage/usr/lib/flow/libmpv.so.2"
+    "$root/tools/build_mpv.sh" "$mpv"
+    cmake -S "$root/desktop" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+        -DFLOW_MPV_PREFIX="$mpv"
     cmake --build "$build" --target flow-desktop
     DESTDIR="$stage" cmake --install "$build" --strip
     check_version "$stage/usr/bin/flow-desktop" flow-desktop
     add_documents "$stage" flow-desktop
+    install -m 0644 "$mpv/share/doc/flow-mpv/"* "$stage/usr/share/doc/flow-desktop/licenses/"
 
-    depends=$(linked_packages "$stage/usr/bin/flow-desktop")
+    # Where the program's $ORIGIN leads, dpkg-shlibdeps only follows in a tree with this folder.
+    install -d -m 0755 "$stage/DEBIAN"
+    depends=$(linked_packages "${library%/*}" "$stage/usr/bin/flow-desktop" "$library")
     while read -r name; do
         [[ ", $depends," == *", $name "* || ", $depends," == *", $name,"* ]] || depends+=", $name"
     done < <(grep -v -e '^#' -e '^[[:space:]]*$' "$root/packaging/ubuntu/client-runtime.txt")
     make_package "$stage" flow-desktop "$depends" \
         "video player for a Flow library" \
-        "The Flow application plays the films and series of a Flow server."
+        "The Flow application plays the films and series of a Flow server." \
+        "$version+$release"
 }
 
 for part in "$@"; do

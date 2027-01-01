@@ -30,17 +30,30 @@ pub fn address(lookup: impl Fn(&str) -> Option<String>) -> Result<SocketAddr, St
     Ok(SocketAddr::new(host, port))
 }
 
-/// The folder of videos, `FLOW_MEDIA`. Absolute, so that it does not depend on where the
-/// server was started from.
+/// The folder of videos, `FLOW_MEDIA`.
 pub fn media(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Option<PathBuf>, String> {
-    let Some(path) = lookup("FLOW_MEDIA").map(PathBuf::from) else {
+    folder("FLOW_MEDIA", lookup)
+}
+
+/// The folder of what the server keeps, `FLOW_DATA`. No default: progress written in a folder
+/// nobody chose would seem lost at the next start from elsewhere.
+pub fn data(lookup: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
+    folder("FLOW_DATA", lookup)?.ok_or_else(|| "FLOW_DATA names no folder to keep data in".into())
+}
+
+/// Absolute, so that it does not depend on where the server was started from.
+fn folder(
+    name: &str,
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Result<Option<PathBuf>, String> {
+    let Some(path) = lookup(name).map(PathBuf::from) else {
         return Ok(None);
     };
     if path.is_absolute() {
         Ok(Some(path))
     } else {
         Err(format!(
-            "FLOW_MEDIA is not an absolute path: {}",
+            "{name} is not an absolute path: {}",
             path.display()
         ))
     }

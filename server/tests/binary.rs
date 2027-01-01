@@ -47,8 +47,10 @@ fn a_command_it_cannot_read_is_refused() {
     }
 }
 
-/// `serve` over this media folder, once it says it listens.
+/// `serve` over this media folder, once it says it listens. Its data folder is gone with the
+/// test, the server keeping what it has open.
 fn serving(media: Option<&OsStr>) -> (Child, u16) {
+    let data = Folder::new();
     let port = free_port();
     let mut command = server();
     command
@@ -56,6 +58,7 @@ fn serving(media: Option<&OsStr>) -> (Child, u16) {
         .env_remove("FLOW_HOST")
         .env_remove("FLOW_MEDIA")
         .env("FLOW_PORT", port.to_string())
+        .env("FLOW_DATA", &data.0)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(media) = media {
@@ -99,6 +102,43 @@ fn stop(mut child: Child) -> String {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     String::from_utf8(output.stderr).unwrap()
+}
+
+#[test]
+fn serve_refuses_to_start_without_a_database_it_can_keep() {
+    let folder = Folder::new();
+    // A file where the database should be, that is not one.
+    folder.file("flow.db");
+    // Where no folder can be made: it may another day.
+    let blocked = folder.file("blocked");
+    let blocked = blocked.to_str().unwrap();
+    let kept = folder.0.to_str().unwrap();
+
+    // A database refused for good has its own code, which the service does not start over from.
+    for (data, said, code) in [
+        (None, "FLOW_DATA", 1),
+        (Some("data"), "FLOW_DATA", 1),
+        (Some(kept), kept, 78),
+        (Some(blocked), blocked, 1),
+    ] {
+        let mut command = server();
+        command
+            .arg("serve")
+            .env_remove("FLOW_HOST")
+            .env_remove("FLOW_MEDIA")
+            .env_remove("FLOW_DATA")
+            .env("FLOW_PORT", free_port().to_string());
+        if let Some(data) = data {
+            command.env("FLOW_DATA", data);
+        }
+
+        let output = command.output().unwrap();
+
+        let written = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{written}");
+        assert!(written.contains(said), "{written}");
+        assert!(output.stdout.is_empty());
+    }
 }
 
 #[test]

@@ -116,7 +116,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ env.TARGET }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # A release builds what it ships from the sources.
+      - if: ${{ !inputs.release }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: server
           key: ${{ env.TARGET }}
@@ -177,6 +179,12 @@ jobs:
           touch "$PWD/trial media/A film.mkv"
           bash install.sh server --packages "$PWD/out" --media "$PWD/trial media"
           curl -fsS http://127.0.0.1:8482/videos | grep -F '"A film"'
+          # Only here does the service write, in its sandbox and as its own account.
+          id=$(curl -fsS http://127.0.0.1:8482/videos \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["videos"][0]["id"])')
+          curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600}' \
+            "http://127.0.0.1:8482/videos/$id/progress"
+          curl -fsS http://127.0.0.1:8482/videos | grep -F '"position":60.0'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: flow-packages-${{ matrix.arch }}
@@ -198,18 +206,28 @@ jobs:
         working-directory: server
       - name: serve and check every answer against the contract
         run: |
-          export FLOW_MEDIA="$RUNNER_TEMP/media"
+          export FLOW_MEDIA="$RUNNER_TEMP/media" FLOW_DATA="$RUNNER_TEMP/data"
           mkdir "$FLOW_MEDIA"
           touch "$FLOW_MEDIA/A film.mkv"
           server/target/release/flow-server serve &
           for _ in $(seq 60); do curl -sf http://127.0.0.1:8482/health && break; sleep 1; done
+          # A position first: `progress` is only in the list once there is one.
+          id=$(curl -fsS http://127.0.0.1:8482/videos \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["videos"][0]["id"])')
+          curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600,"age":0}' \
+            "http://127.0.0.1:8482/videos/$id/progress"
+          curl -fsS http://127.0.0.1:8482/videos | grep -F '"progress"'
           python3 tools/conformance.py http://127.0.0.1:8482
 
   desktop:
-    # What ships: the client built into its package on the oldest Ubuntu supported, installed
-    # as a person's apt installs it, then opened. A package whose Depends forgot a QML module
-    # installs perfectly and opens nothing.
-    runs-on: ubuntu-24.04
+    # What ships: the client built into its package on each Ubuntu supported, installed as a
+    # person's apt installs it on that release with nothing else there, then opened. A package
+    # whose Depends forgot a library or a QML module fails here.
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['24.04', '26.04']
+    runs-on: ubuntu-${{ matrix.release }}
     # It took 48 minutes once: Qt's packages from a slow mirror, with nothing in the cache.
     timeout-minutes: 90
     steps:
@@ -217,14 +235,24 @@ jobs:
       - run: bash -n install.sh
       - name: install Qt 6 and the QML modules
         uses: ./.github/actions/qt
+        with:
+          cache: ${{ !inputs.release }}
+      - name: the libmpv the package carries
+        uses: ./.github/actions/mpv
+        with:
+          cache: ${{ !inputs.release }}
       - run: tools/build_debs.sh dist client
-      - name: the package installs and the application opens
+      - name: it installs on a bare Ubuntu, loads its own libmpv and opens
         run: |
-          sudo apt-get install -y --no-install-recommends ./dist/flow-desktop_*.deb
-          desktop/tests/opens.sh /usr/bin/flow-desktop
+          docker run --rm -e LANG=C.UTF-8 -v "$PWD/dist:/dist:ro" -v "$PWD/desktop/tests:/tests:ro" \
+            "ubuntu:${{ matrix.release }}" bash -ec '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends /dist/flow-desktop_*.deb >/dev/null
+              ldd /usr/bin/flow-desktop | grep -F "=> /usr/bin/../lib/flow/libmpv.so.2 "
+              /tests/opens.sh /usr/bin/flow-desktop'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flow-desktop-deb
+          name: flow-desktop-deb-${{ matrix.release }}
           path: dist/*.deb
           if-no-files-found: error
 
@@ -236,11 +264,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: install Qt 6 and the QML modules
         uses: ./.github/actions/qt
+        with:
+          cache: ${{ !inputs.release }}
+      - name: the libmpv the package carries
+        uses: ./.github/actions/mpv
+        with:
+          cache: ${{ !inputs.release }}
       - run: python3 -m pip install --quiet --break-system-packages -r tools/requirements-gcovr.txt
       - name: the client's tests, on an instrumented build
         run: |
           cmake -S desktop -B desktop/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_CXX_FLAGS="--coverage -O0" -DCMAKE_EXE_LINKER_FLAGS="--coverage"
+            -DCMAKE_CXX_FLAGS="--coverage -O0" -DCMAKE_EXE_LINKER_FLAGS="--coverage" \
+            -DFLOW_MPV_PREFIX="$FLOW_MPV_PREFIX"
           cmake --build desktop/coverage
           xvfb-run -a ctest --test-dir desktop/coverage --output-on-failure
       # Its target succeeds whatever it finds: what it says is read instead. The types it reads

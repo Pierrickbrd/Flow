@@ -191,11 +191,15 @@ private slots:
         mute(player);
         connect(&player, &Player::settledChanged, &player, [&player] {
             if (player.settled())
-                QVERIFY(player.position() >= 19.9);
+                QVERIFY(player.position() >= 14.9);
         });
         player.stream(server.url(), u"Amélie"_s, 20);
         QTRY_VERIFY_WITH_TIMEOUT(player.settled(), patience);
-        QVERIFY(player.position() < 29);
+        QVERIFY(player.position() < 19);
+        QVERIFY(player.catchingUp());
+        player.seek(25);
+        QTRY_VERIFY_WITH_TIMEOUT(player.position() >= 25, patience);
+        QVERIFY(!player.catchingUp());
     }
 
     void a_served_video_replayed_goes_on_from_where_it_stood()

@@ -11,9 +11,27 @@ set(CMAKE_AUTOMOC ON)
 add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 
 # 6.4 is Ubuntu 24.04's, the oldest the release supports.
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network OpenGL QmlIntegration Quick Test)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core DBus Gui Network OpenGL QmlIntegration Quick Test)
 find_package(PkgConfig REQUIRED)
+# What ships carries its own mpv, made by tools/build_mpv.sh; a developer may keep the system's.
+set(FLOW_MPV_PREFIX "" CACHE PATH "Where tools/build_mpv.sh put libmpv; empty for the system's")
+if(FLOW_MPV_PREFIX)
+    set(ENV{PKG_CONFIG_PATH} "${FLOW_MPV_PREFIX}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+endif()
+# Asked anew each time: a build folder would keep the answer given before FLOW_MPV_PREFIX
+# was set, or unset.
+unset(__pkg_config_checked_mpv CACHE)
+unset(pkgcfg_lib_mpv_mpv CACHE)
 pkg_check_modules(mpv REQUIRED IMPORTED_TARGET mpv)
+# A wrong folder would otherwise be answered by the system's mpv, without a word.
+if(FLOW_MPV_PREFIX)
+    # As real paths: the folder may be named through a link, or with a trailing slash.
+    file(REAL_PATH "${mpv_LIBDIR}" found)
+    file(REAL_PATH "${FLOW_MPV_PREFIX}/lib" wanted)
+    if(NOT found STREQUAL wanted)
+        message(FATAL_ERROR "no libmpv in ${FLOW_MPV_PREFIX}: pkg-config found ${mpv_LIBDIR}")
+    endif()
+endif()
 
 set(qml_files qml/Main.qml qml/LibraryScreen.qml qml/Message.qml qml/PlayerScreen.qml
     qml/TextButton.qml)
@@ -25,7 +43,8 @@ endforeach()
 
 # The whole application around a main() of its own: the one that ships, and the one of its tests.
 function(add_application target main)
-    qt_add_executable(${target} ${main} src/catalogue.cpp src/player.cpp src/videoitem.cpp)
+    qt_add_executable(${target} ${main} src/awake.cpp src/catalogue.cpp
+        src/player.cpp src/videoitem.cpp)
     target_include_directories(${target} PRIVATE src)
     # One folder per application: two modules of the same name cannot share it.
     set(imports ${CMAKE_CURRENT_BINARY_DIR}/${target}-qml)
@@ -40,7 +59,8 @@ function(add_application target main)
         # Plugins are loaded at run time from the system, none is linked in.
         NO_IMPORT_SCAN
         QML_FILES ${qml_files})
-    target_link_libraries(${target} PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::OpenGL
+    target_link_libraries(${target} PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network
+        Qt6::OpenGL
         Qt6::Quick PkgConfig::mpv)
 endfunction()
 
@@ -49,6 +69,12 @@ target_compile_definitions(flow-desktop PRIVATE FLOW_VERSION="${PROJECT_VERSION}
 
 include(GNUInstallDirs)
 install(TARGETS flow-desktop RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(FLOW_MPV_PREFIX)
+    # A folder of Flow's own, which the installed program is told to read before the system's.
+    set_target_properties(flow-desktop PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/flow")
+    file(REAL_PATH "${FLOW_MPV_PREFIX}/lib/libmpv.so.2" libmpv)
+    install(FILES ${libmpv} DESTINATION lib/flow RENAME libmpv.so.2)
+endif()
 install(FILES ../packaging/flow.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES ../assets/logos/flow-mark-dark.svg RENAME flow.svg
     DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
@@ -66,6 +92,12 @@ qt_add_executable(catalogue-test tests/catalogue_test.cpp src/catalogue.cpp)
 target_include_directories(catalogue-test PRIVATE src)
 target_link_libraries(catalogue-test PRIVATE Qt6::Network Qt6::QmlIntegration Qt6::Test)
 add_test(NAME lists COMMAND catalogue-test)
+qt_add_executable(awake-test tests/awake_test.cpp src/awake.cpp)
+target_include_directories(awake-test PRIVATE src)
+target_link_libraries(awake-test PRIVATE Qt6::DBus Qt6::QmlIntegration Qt6::Test)
+# A bus of its own: the test plays the desktop's part, which a real session already holds.
+find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+add_test(NAME stays-awake COMMAND ${DBUS_RUN_SESSION} -- $<TARGET_FILE:awake-test>)
 add_application(screens-test tests/screens_test.cpp)
 target_link_libraries(screens-test PRIVATE Qt6::Test)
 add_test(NAME shows COMMAND screens-test)

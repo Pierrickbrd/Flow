@@ -19,7 +19,7 @@ port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0));
 
 for image in "$@"; do
     docker run -d --name "$name" --network host -v "$binary:/flow-server:ro" \
-        -e FLOW_PORT="$port" "$image" /flow-server serve >/dev/null
+        -e FLOW_PORT="$port" -e FLOW_DATA=/var/lib/flow "$image" /flow-server serve >/dev/null
     answered=
     for _ in $(seq 1 50); do
         if answered=$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:$port/health', timeout=1).status)" 2>/dev/null); then

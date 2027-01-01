@@ -9,6 +9,8 @@ Item {
     id: screen
 
     signal closed()
+    // Where the video stands, to be kept.
+    signal reached(double position, double duration)
 
     required property Player player
     required property Window window
@@ -37,6 +39,57 @@ Item {
 
     onStalledChanged: late = false
 
+    // Said only of what plays: a load and a failure have no position of their own, and until a
+    // jump has arrived its target is only hoped for.
+    function keep() {
+        if (screen.player.settled && !screen.player.waiting && screen.player.error === ""
+                && !screen.player.catchingUp())
+            screen.reached(screen.player.position, screen.player.duration);
+    }
+
+    // The position before the last one: playing moves it by a frame, a jump by more.
+    property double before: 0
+
+    // Later: what mpv says with a pause or a jump may be that the connection was lost. A timer of
+    // no time runs once all that mpv has to say at once has been read.
+    Timer {
+        id: later
+        interval: 0
+        onTriggered: screen.keep()
+    }
+
+    Connections {
+        target: screen.player
+        function onSettledChanged() {
+            screen.before = screen.player.position;
+        }
+        function onPositionChanged() {
+            if (Math.abs(screen.player.position - screen.before) > 2)
+                later.restart();
+            screen.before = screen.player.position;
+        }
+        function onWaitingChanged() {
+            if (!screen.player.waiting)
+                later.restart();
+        }
+        function onPausedChanged() {
+            if (screen.player.paused)
+                later.restart();
+        }
+    }
+
+    Awake {
+        objectName: "awake"
+        on: screen.visible && screen.player.settled && !screen.player.paused
+    }
+
+    Timer {
+        interval: 10000
+        repeat: true
+        running: screen.player.settled && !screen.player.paused
+        onTriggered: screen.keep()
+    }
+
     Timer {
         interval: 400
         running: screen.stalled
@@ -58,6 +111,7 @@ Item {
     }
 
     function close() {
+        screen.keep();
         if (screen.window.visibility === Window.FullScreen)
             screen.toggleFullScreen();
         screen.closed();

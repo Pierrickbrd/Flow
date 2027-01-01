@@ -154,8 +154,60 @@ class Install(unittest.TestCase):
         for line in ("User=flow\n", "ExecStart=/usr/bin/flow-server serve\n",
                      "EnvironmentFile=/etc/flow/server.env\n", "ProtectSystem=strict\n",
                      "CapabilityBoundingSet=\n", "ProtectKernelLogs=yes\n",
-                     "ProtectProc=invisible\n", "SystemCallArchitectures=native\n"):
+                     "ProtectProc=invisible\n", "SystemCallArchitectures=native\n",
+                     "Environment=FLOW_DATA=/var/lib/flow\n", "StateDirectory=flow\n",
+                     "StateDirectoryMode=0700\n", "UMask=0077\n",
+                     "RestartPreventExitStatus=78\n"):
             self.assertIn(line, unit)
+
+    def test_a_server_built_from_the_sources_gets_a_compiler_for_musl(self):
+        with tempfile.TemporaryDirectory() as root:
+            for part in ("server", "desktop", "tools"):
+                pathlib.Path(root, part).mkdir()
+            build = pathlib.Path(root, "tools/build_debs.sh")
+            build.write_text("#!/bin/sh\n", encoding="utf-8")
+            build.chmod(0o755)
+            code = 'FLOW_ROOT=$1 FLOW_TMP=$1 component=$2 with_dependencies=$3\n' \
+                   'as_root() { echo "$*"; }\nobtain_packages'
+            for component, wanted, installed in (("server", 1, True), ("server", 0, False),
+                                                 ("client", 1, False)):
+                done = bash(code, root, component, wanted)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual("apt-get install -y musl-tools\n" in done.stdout, installed,
+                                 (component, wanted))
+
+
+class Releases(unittest.TestCase):
+    def test_a_release_without_a_package_of_the_application_is_refused_before_any_download(self):
+        for component in ("client", "all"):
+            done = bash(f"component={component}; this_release() {{ printf debian13; }}\n"
+                        "curl() { echo asked; }; download_release /nonexistent")
+            self.assertNotEqual(done.returncode, 0, component)
+            self.assertIn("aucun paquet de l’application pour debian13", done.stderr)
+            self.assertNotIn("asked", done.stdout)
+
+    def test_no_package_of_the_application_is_asked_for_on_arm(self):
+        for component in ("client", "all"):
+            done = bash(f"component={component}; uname() {{ printf aarch64; }}\n"
+                        "curl() { echo asked; }; download_release /nonexistent")
+            self.assertNotEqual(done.returncode, 0, component)
+            self.assertIn("aucun paquet de l’application pour aarch64", done.stderr)
+            self.assertNotIn("asked", done.stdout)
+
+    def test_the_package_of_this_release_is_taken_among_several(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for release in ("ubuntu24.04", "ubuntu26.04"):
+                pathlib.Path(folder, f"flow-desktop_0.1.0_{release}_amd64.deb").touch()
+            pathlib.Path(folder, "flow-server_0.1.0_amd64.deb").touch()
+            code = 'packages_dir=$1; as_root() { printf "%s\\n" "${!#}"; }\n'
+            done = bash(code + "install_package flow-desktop ubuntu26.04; install_package flow-server",
+                        folder)
+            self.assertEqual([pathlib.Path(line).name for line in done.stdout.split()],
+                             ["flow-desktop_0.1.0_ubuntu26.04_amd64.deb",
+                              "flow-server_0.1.0_amd64.deb"], done.stderr)
+            done = bash(code + "install_package flow-desktop ubuntu22.04", folder)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("pour ubuntu22.04", done.stderr)
 
 
 class Media(unittest.TestCase):
@@ -354,6 +406,12 @@ class Media(unittest.TestCase):
         self.assert_refused(done, "check_videos")
         for said in ("the server says why", "installé", "/srv/films", "droits", "accès", "--media"):
             self.assertIn(said, done.stderr)
+
+    def test_a_damaged_progress_database_is_not_blamed_on_the_folder(self):
+        done = self.checked("""echo '{"error":"flow.db cannot be read"}'; return 22""")
+        self.assert_refused(done, "check_videos")
+        self.assertIn("/var/lib/flow/flow.db", done.stderr)
+        self.assertNotIn("--media", done.stderr)
 
     def test_a_folder_slow_to_answer_is_asked_again_but_not_for_ever(self):
         for unanswered, code, times in ((2, 0, 3), (99, 1, 4)):

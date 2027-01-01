@@ -25,12 +25,16 @@ cd server
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings   # warnings are errors
 cargo test --all-targets
-FLOW_MEDIA=/path/to/videos cargo run -- serve   # an absolute path; without it, the list is empty
+# both absolute paths: FLOW_DATA is required, and without FLOW_MEDIA the list is empty
+FLOW_DATA=/path/to/data FLOW_MEDIA=/path/to/videos cargo run -- serve
 
 # the application — the packages are listed once, in packaging/ubuntu/client-build.txt
 sudo apt-get install $(grep -Ev '^(#|$)' packaging/ubuntu/client-build.txt)
+# The package carries its own mpv, newer than the distribution's (Dolby Vision profile 5 needs it).
+# A build takes the system's unless told otherwise; to use the pinned one, make it once and name it:
+tools/build_mpv.sh "$HOME/.cache/flow-mpv"       # downloads mpv and libplacebo, then builds them
 cd desktop
-cmake -S . -B build -G Ninja && cmake --build build
+cmake -S . -B build -G Ninja && cmake --build build   # add -DFLOW_MPV_PREFIX="$HOME/.cache/flow-mpv"
 ctest --test-dir build --output-on-failure
 cmake --build build --target all_qmllint    # it succeeds even with warnings: read them
 tests/opens.sh build/flow-desktop           # linking is not opening
@@ -39,7 +43,7 @@ tests/opens.sh build/flow-desktop           # linking is not opening
 python3 -m unittest discover -s tools -p 'test_*.py'
 python3 tools/conformance.py http://127.0.0.1:8482   # every answer against the contract (needs tools/requirements.txt)
 # give it the same FLOW_MEDIA as the server: it then refuses an empty list
-tools/play_report.py <folder of videos>              # what libmpv makes of each, without showing or playing
+tools/play_report.py <folder of videos>              # what the system's libmpv, not the shipped one, makes of each
 ```
 
 ## Conventions
@@ -75,7 +79,7 @@ To release `X.Y.Z`:
 2. `python3 tools/release_notes.py vX.Y.Z` must print that section.
 3. Tag the merge, `git tag -a vX.Y.Z -m "Flow X.Y.Z"`, and push the tag. The `release`
    workflow runs `ci` whole and opens a **draft** release with the Debian packages and static
-   server binaries for x86-64 and ARM64, the application's Debian package, `install.sh` and
+   server binaries for x86-64 and ARM64, the application's Debian packages (Ubuntu 24.04 and 26.04), `install.sh` and
    `SHA256SUMS`.
 4. Read the draft, then publish it: `install.sh` only ever reads the latest published release.
 

@@ -7,11 +7,13 @@ use std::{
 };
 
 use axum::{
+    Router,
     body::{Body, to_bytes},
     http::{Request, StatusCode, header, request::Builder},
     response::Response,
 };
-use flow_server::{api, library::Library};
+use flow_server::{api, library::Library, store::Store};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -23,16 +25,52 @@ thread_local! {
     static LOGGED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-/// What `request` is answered over this media folder.
-async fn answer(media: Option<PathBuf>, request: Builder) -> Response {
-    let app = api::App {
+/// The routes over this media folder, keeping their data in `data`.
+fn routes(media: Option<PathBuf>, data: &Folder) -> Router {
+    api::router(api::App {
         library: Arc::new(Library::new(media)),
+        store: Arc::new(Store::open(&data.0).unwrap()),
         log: |line| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned())),
-    };
-    api::router(app)
+    })
+}
+
+/// What `request` is answered over this media folder, nothing kept before.
+async fn answer(media: Option<PathBuf>, request: Builder) -> Response {
+    let data = Folder::new();
+    routes(media, &data)
         .oneshot(request.body(Body::empty()).unwrap())
         .await
         .unwrap()
+}
+
+/// What `PUT` of this body, said to be of this type, is answered.
+async fn put(routes: &Router, uri: &str, kind: &str, body: &str) -> (StatusCode, String) {
+    let request = Request::put(uri)
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, kind)
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    said(routes.clone().oneshot(request).await.unwrap()).await
+}
+
+async fn said(answer: Response) -> (StatusCode, String) {
+    assert_for_this_origin_only(&answer);
+    let status = answer.status();
+    (status, String::from_utf8(bytes(answer).await).unwrap())
+}
+
+/// The progress the list gives for its one video.
+async fn kept(routes: &Router) -> Value {
+    let request = get("/videos").body(Body::empty()).unwrap();
+    let (status, body) = said(routes.clone().oneshot(request).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    read(&body)["videos"][0]["progress"].clone()
+}
+
+const JSON: &str = "application/json";
+
+fn progress(folder: &Folder) -> String {
+    address(folder).replace("/file", "/progress")
 }
 
 /// A request as the application makes it.
@@ -324,4 +362,159 @@ async fn a_video_in_a_folder_that_cannot_be_read_is_not_said_to_be_gone() {
         br#"{"error":"the media folder cannot be read"}"#
     );
     assert_eq!(LOGGED.take(), [r#"could not be looked into: ["films"]"#]);
+}
+
+#[tokio::test]
+async fn where_a_video_was_left_is_kept_and_listed() {
+    let (folder, ..) = film();
+    let (data, address) = (Folder::new(), progress(&folder));
+    let routes = routes(Some(folder.0.clone()), &data);
+    // Not in the list at all until there is one.
+    assert_eq!(kept(&routes).await, Value::Null);
+
+    let body = r#"{"position":100,"duration":1000.5}"#;
+    let answered = put(&routes, &address, JSON, body).await;
+
+    assert_eq!(answered, (StatusCode::NO_CONTENT, String::new()));
+    let left = json!({"position": 100.0, "duration": 1000.5});
+    assert_eq!(kept(&routes).await, left);
+    // A few seconds are taken, and change nothing.
+    let body = r#"{"position":0,"duration":1000.5}"#;
+    let answered = put(&routes, &address, JSON, body).await;
+    assert_eq!(answered.0, StatusCode::NO_CONTENT);
+    assert_eq!(kept(&routes).await, left);
+}
+
+#[tokio::test]
+async fn a_position_that_waited_does_not_replace_a_later_one() {
+    let (folder, ..) = film();
+    let (data, address) = (Folder::new(), progress(&folder));
+    let routes = routes(Some(folder.0.clone()), &data);
+    let later = r#"{"position":100,"duration":1000}"#;
+    put(&routes, &address, JSON, later).await;
+
+    let waited = r#"{"position":200,"duration":1000,"age":3600}"#;
+    let answered = put(&routes, &address, JSON, waited).await;
+
+    assert_eq!(answered.0, StatusCode::NO_CONTENT);
+    let left = json!({"position": 100.0, "duration": 1000.0});
+    assert_eq!(kept(&routes).await, left);
+}
+
+#[tokio::test]
+async fn what_is_not_a_progress_is_refused_and_nothing_is_written() {
+    let (folder, ..) = film();
+    let (data, address) = (Folder::new(), progress(&folder));
+    let routes = routes(Some(folder.0.clone()), &data);
+    let good = r#"{"position":100,"duration":1000}"#;
+    put(&routes, &address, JSON, good).await;
+    let long = format!("{good}{}", " ".repeat(1024));
+
+    for (kind, body, status) in [
+        (JSON, r#"{"position":-1,"duration":1000}"#, 400),
+        (JSON, r#"{"position":1001,"duration":1000}"#, 400),
+        (JSON, r#"{"position":0,"duration":0}"#, 400),
+        (JSON, r#"{"position":50,"duration":1e999}"#, 400),
+        (JSON, r#"{"position":NaN,"duration":1000}"#, 400),
+        (JSON, r#"{"position":"50","duration":1000}"#, 400),
+        (JSON, r#"{"position":50}"#, 400),
+        (JSON, r#"{"position":50,"duration":1000,"age":-1}"#, 400),
+        (JSON, r#"{"position":50,"duration":1000,"age":1.5}"#, 400),
+        (JSON, r#"{"position":50,"duration":1000,"age":1e999}"#, 400),
+        (JSON, "", 400),
+        (JSON, "[100,1000]", 400),
+        (JSON, long.as_str(), 413),
+        // What a page of another origin may send without asking.
+        ("text/plain", good, 415),
+        ("application/x-www-form-urlencoded", good, 415),
+    ] {
+        let answered = put(&routes, &address, kind, body).await;
+
+        let refused = r#"{"error":"this is not a progress"}"#.to_owned();
+        let status = StatusCode::from_u16(status).unwrap();
+        assert_eq!(answered, (status, refused), "{kind} {body}");
+    }
+    assert_eq!(kept(&routes).await["position"], 100.0);
+}
+
+#[tokio::test]
+async fn a_progress_for_no_video_is_a_404() {
+    let (folder, ..) = film();
+    let data = Folder::new();
+    let routes = routes(Some(folder.0.clone()), &data);
+    let body = r#"{"position":100,"duration":1000}"#;
+
+    let answered = put(&routes, "/videos/0000000000000000/progress", JSON, body).await;
+
+    let gone = r#"{"error":"no such video"}"#.to_owned();
+    assert_eq!(answered, (StatusCode::NOT_FOUND, gone));
+    assert!(Store::open(&data.0).unwrap().all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_progress_for_a_folder_that_cannot_be_read_is_a_503_not_a_404() {
+    let (folder, data) = (Folder::new(), Folder::new());
+    let routes = routes(Some(folder.0.clone()), &data);
+    let body = r#"{"position":100,"duration":1000}"#;
+
+    // What cannot be an identifier is turned away before the folder is read.
+    for id in ["0", "000000000000000g", "0000000000000000f"] {
+        let uri = format!("/videos/{id}/progress");
+        let answered = put(&routes, &uri, JSON, body).await;
+        assert_eq!(answered.0, StatusCode::NOT_FOUND, "{id}");
+    }
+    assert!(LOGGED.with_borrow(Vec::is_empty));
+
+    let uri = "/videos/0000000000000000/progress";
+    let answered = put(&routes, uri, JSON, body).await;
+
+    assert_eq!(answered.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(LOGGED.take().len(), 1);
+}
+
+#[tokio::test]
+async fn a_database_that_fails_answers_503_and_says_why() {
+    let (folder, ..) = film();
+    let (data, address) = (Folder::new(), progress(&folder));
+    let routes = routes(Some(folder.0.clone()), &data);
+    Connection::open(data.0.join("flow.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE progress")
+        .unwrap();
+
+    let body = r#"{"position":100,"duration":1000}"#;
+    let written = put(&routes, &address, JSON, body).await;
+    let request = get("/videos").body(Body::empty()).unwrap();
+    let listed = said(routes.clone().oneshot(request).await.unwrap()).await;
+
+    let failed = r#"{"error":"the progress database, flow.db in the data folder, cannot be read or written"}"#
+        .to_owned();
+    for answered in [written, listed] {
+        assert_eq!(answered, (StatusCode::SERVICE_UNAVAILABLE, failed.clone()));
+    }
+    let logged = LOGGED.take();
+    assert!(
+        logged.len() == 2 && logged[0].contains("progress"),
+        "{logged:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_web_page_cannot_write_a_progress() {
+    let (folder, ..) = film();
+    let (data, address) = (Folder::new(), progress(&folder));
+    let request = Request::put(&address)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://attacker.example")
+        .header(header::CONTENT_TYPE, JSON)
+        .body(Body::from(r#"{"position":100,"duration":1000}"#))
+        .unwrap();
+
+    let answer = routes(Some(folder.0.clone()), &data)
+        .oneshot(request)
+        .await
+        .unwrap();
+
+    assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    assert!(Store::open(&data.0).unwrap().all().unwrap().is_empty());
 }

@@ -8,6 +8,33 @@ qt6-base-dev
 qt6-declarative-dev
 libmpv-dev
 pkg-config
+# dbus-run-session, for the client's tests.
+dbus-daemon
+# The libmpv the package carries, which tools/build_mpv.sh makes.
+git
+meson
+libasound2-dev
+libass-dev
+libavcodec-dev
+libavdevice-dev
+libavfilter-dev
+libavformat-dev
+libavutil-dev
+libdisplay-info-dev
+libdrm-dev
+libegl-dev
+libffmpeg-nvenc-dev
+libpipewire-0.3-dev
+libpulse-dev
+libswresample-dev
+libswscale-dev
+libuchardet-dev
+libva-dev
+libwayland-dev
+libxkbcommon-dev
+libzimg-dev
+wayland-protocols
+zlib1g-dev
 qml6-module-qtquick
 qml6-module-qtquick-window
 qml6-module-qtqml-workerscript

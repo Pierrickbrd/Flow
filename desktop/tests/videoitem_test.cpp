@@ -45,8 +45,8 @@ private slots:
         QVERIFY(ready.first().first().toBool());
         QVERIFY(!lit(window.grabWindow()));
         // The size of the window: libmpv 0.41 alone, drawing with Mesa's llvmpipe, garbles about
-        // two pictures in five that it has to scale down. CI draws with llvmpipe too, but its
-        // libmpv is 0.37: probably the same there, not proven. Scaling down is no longer covered.
+        // two pictures in five that it has to scale down. CI draws with llvmpipe too, with the
+        // libmpv the package carries: not tried there. Scaling down is not covered.
         player.open({u"av://lavfi:testsrc=size=160x90:duration=30:rate=25"_s});
         const bool shown = QTest::qWaitFor([&window] { return lit(window.grabWindow()); }, 5000);
         QVERIFY2(shown, qPrintable(u"at %1 s, %2\n%3"_s.arg(player.position())

@@ -4,6 +4,9 @@
     tools/play_report.py <file or folder>...   > report.md
 
 Nothing is shown and nothing is heard: the colours and the sound are judged in the window.
+It asks the system's libmpv, not the one the application's package carries: what differs
+between the two, Dolby Vision profile 5 for one, is judged in the application.
+
 The exit code is 1 when a file failed, 2 when nothing was asked for.
 """
 import ctypes
