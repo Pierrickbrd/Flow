@@ -13,7 +13,7 @@ use std::{
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{Request, StatusCode, header},
+    http::{Request, Response, StatusCode, header},
 };
 use flow_server::{
     api,
@@ -182,8 +182,9 @@ async fn a_search_is_relayed_to_tmdb() {
         "search/tv?query=Salt%20%26%20Road",
         json!({"results": [
             {"id": 9, "name": "Route du sel", "original_name": "Salt Road",
-             "first_air_date": "2002-01-01", "poster_path": "/salt.jpg"},
-            {"id": 8, "name": "Salt"},
+             "first_air_date": "2002-01-01", "poster_path": "/salt.jpg",
+             "overview": "The caravans."},
+            {"id": 8, "name": "Salt", "poster_path": "/../flow.db"},
             {"name": "no identifier"},
         ]}),
     );
@@ -194,8 +195,10 @@ async fn a_search_is_relayed_to_tmdb() {
     assert_eq!(
         body,
         json!({"results": [
-            {"work": "tv-9", "title": "Route du sel", "originalTitle": "Salt Road", "year": 2002},
-            {"work": "tv-8", "title": "Salt", "originalTitle": "", "year": null},
+            {"work": "tv-9", "title": "Route du sel", "originalTitle": "Salt Road", "year": 2002,
+             "overview": "The caravans.", "poster": "salt.jpg"},
+            {"work": "tv-8", "title": "Salt", "originalTitle": "", "year": null, "overview": "",
+             "poster": null},
         ]})
     );
     let (status, body) = setup.get("/search?type=movie&q=Salt").await;
@@ -299,6 +302,155 @@ async fn search_of(routes: Router) -> StatusCode {
     let request = Request::get("/search?type=tv&q=Salt").header(header::HOST, "localhost");
     let request = request.body(Body::empty()).unwrap();
     routes.oneshot(request).await.unwrap().status()
+}
+
+const JPEG: &[u8] = b"\xff\xd8\xff a poster";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n a poster";
+
+impl Setup {
+    /// A search that gives these posters.
+    async fn offered(&self, posters: &[String]) {
+        let results: Vec<_> = (posters.iter())
+            .map(|name| json!({"id": 1, "poster_path": format!("/{name}")}))
+            .collect();
+        let found = json!({"results": results});
+        self.fake.says("search/tv?query=Salt", found);
+        let (status, body) = self.get("/search?type=tv&q=Salt").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        self.fake.asked();
+    }
+
+    async fn image(&self, name: &str) -> Response<Body> {
+        let request = Request::get(format!("/images/{name}")).header(header::HOST, "localhost");
+        let request = request.body(Body::empty()).unwrap();
+        self.routes.clone().oneshot(request).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn the_poster_of_a_search_is_relayed_and_not_kept() {
+    let _searching = SEARCHING.lock().await;
+    let setup = Setup::new(&[]);
+    // The type is that of the content, whatever the name says.
+    setup.offered(&["a.jpg".into(), "b.jpg".into()]).await;
+    setup.fake.heads();
+    for (name, content, kind) in [("a.jpg", JPEG, "image/jpeg"), ("b.jpg", PNG, "image/png")] {
+        setup.fake.raw(&format!("/w185/{name}"), "200 OK", content);
+
+        let answer = setup.image(name).await;
+
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert_eq!(answer.headers()[header::CONTENT_TYPE], kind);
+        // The same name is a larger image once its work is kept.
+        assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(to_bytes(answer.into_body(), 1024).await.unwrap(), content);
+    }
+    let heads = setup.fake.heads();
+    assert_eq!(heads.len(), 2);
+    assert!(!heads.concat().contains(TOKEN), "{heads:?}");
+    assert!(!setup.data.0.join("images").exists());
+    assert!(setup.wakes.try_recv().is_err());
+
+    // That of a work, once kept, is read from the disk.
+    Images::new(&setup.data.0)
+        .save("a.jpg", b"kept", 0)
+        .unwrap();
+    let answer = setup.image("a.jpg").await;
+    assert_eq!(to_bytes(answer.into_body(), 1024).await.unwrap(), "kept");
+    assert_eq!(setup.fake.asked(), ["/w185/a.jpg", "/w185/b.jpg"]);
+}
+
+#[tokio::test]
+async fn an_image_no_search_gave_is_never_asked_for() {
+    let _searching = SEARCHING.lock().await;
+    let setup = Setup::new(&[]);
+    setup.offered(&["a.jpg".into()]).await;
+
+    for name in ["b.jpg", "a.png", "..%2Fa.jpg", "%2Fa.jpg", "a.jpg%3Fx"] {
+        let answer = setup.image(name).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{name}");
+    }
+
+    assert!(setup.fake.asked().is_empty());
+}
+
+#[tokio::test]
+async fn only_the_posters_of_the_last_searches_are_remembered() {
+    let _searching = SEARCHING.lock().await;
+    let setup = Setup::new(&[]);
+    let names: Vec<String> = (0..201).map(|number| format!("{number}.jpg")).collect();
+    for name in &names {
+        setup.fake.raw(&format!("/w185/{name}"), "200 OK", JPEG);
+    }
+    let relayed = async |name: &str| setup.image(name).await.status() == StatusCode::OK;
+
+    setup.offered(&names[..200]).await;
+    // Given again, it is no longer the oldest, and takes the place of no other.
+    setup.offered(&names[..1]).await;
+    setup.offered(&names[..1]).await;
+    setup.offered(&names[200..]).await;
+
+    assert!(!relayed("1.jpg").await);
+    for name in ["0.jpg", "2.jpg", "200.jpg"] {
+        assert!(relayed(name).await, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_poster_tmdb_does_not_give_is_a_503() {
+    let _searching = SEARCHING.lock().await;
+    let setup = Setup::new(&[]);
+    setup.offered(&["a.jpg".into()]).await;
+    let mut large = JPEG.to_vec();
+    large.resize(1024 * 1024 + 1, 0);
+    for (status, content) in [
+        ("404 Not Found", JPEG),
+        ("302 Found\r\nLocation: /w185/b.jpg", JPEG),
+        ("200 OK", b"<html>"),
+        ("200 OK", b""),
+        ("200 OK", &large),
+    ] {
+        setup.fake.raw("/w185/a.jpg", status, content);
+
+        let answer = setup.image("a.jpg").await;
+
+        assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE, "{status}");
+        let body = to_bytes(answer.into_body(), 1024).await.unwrap();
+        assert_eq!(body, r#"{"error":"TMDB cannot give this image now"}"#);
+    }
+    assert_eq!(setup.fake.asked(), ["/w185/a.jpg"; 5]);
+    assert_eq!(LOGGED.take().len(), 5);
+}
+
+#[tokio::test]
+async fn four_posters_are_relayed_at_once_and_the_others_wait() {
+    let _searching = SEARCHING.lock().await;
+    let (fake, base) = Fake::start();
+    let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = Base {
+        images: format!("http://{}", silent.local_addr().unwrap()),
+        ..base
+    };
+    let setup = Setup::with(&[], fake, Some(base));
+    setup.offered(&["a.jpg".into()]).await;
+    let asked = async || setup.image("a.jpg").await.status();
+    let calls = async {
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            held.push(silent.accept().await.unwrap());
+        }
+        let fifth = tokio::time::timeout(Duration::from_millis(200), silent.accept()).await;
+        assert!(fifth.is_err(), "a fifth is asked");
+        // Hung up on, the four end and the fifth goes.
+        drop(held);
+        drop(silent.accept().await.unwrap());
+    };
+
+    let all = async { tokio::join!(asked(), asked(), asked(), asked(), asked(), calls) };
+    let all = tokio::time::timeout(Duration::from_secs(20), all).await;
+
+    let (first, .., fifth, ()) = all.expect("none waits for ever");
+    assert_eq!([first, fifth], [StatusCode::SERVICE_UNAVAILABLE; 2]);
 }
 
 #[tokio::test]

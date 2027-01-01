@@ -15,6 +15,7 @@ fn candidate(id: u64, title: &str, original: &str, year: Option<u32>) -> Candida
         title: title.into(),
         original_title: original.into(),
         year,
+        ..Candidate::default()
     }
 }
 

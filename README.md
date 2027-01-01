@@ -35,7 +35,7 @@ them yet: they are given by the API, which also corrects a wrong match (`GET /se
 | To | What | When |
 |---|---|---|
 | `api.themoviedb.org` | the title and year read from file and folder names, the TMDB identifiers found there (`[tmdbid-N]`), what is searched for to correct a match, and the token | with a token |
-| `image.tmdb.org` | the names of the images to download | with a token |
+| `image.tmdb.org` | the names of the images to download, and those of the posters shown among search results | with a token |
 | `api.theintrodb.org` | the TMDB identifier of each film or episode kept, with its season and episode numbers | for the works kept |
 | `api.introdb.app` | its IMDb identifier, with its season and episode numbers | when TheIntroDB does not know |
 

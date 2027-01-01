@@ -235,6 +235,8 @@ pub fn candidates(answer: &Value) -> Vec<Candidate> {
                 title: either(found, "title", "name"),
                 original_title: either(found, "original_title", "original_name"),
                 year: year(found),
+                overview: text(found, "overview"),
+                poster: image(found, "poster_path"),
             })
         })
         .collect()

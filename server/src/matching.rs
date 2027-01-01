@@ -158,12 +158,14 @@ pub fn parse_work(work: &str) -> Option<(Kind, u64)> {
 }
 
 /// One result of a search.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Candidate {
     pub id: u64,
     pub title: String,
     pub original_title: String,
     pub year: Option<u32>,
+    pub overview: String,
+    pub poster: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

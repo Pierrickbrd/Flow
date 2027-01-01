@@ -1,11 +1,12 @@
 //! What TMDB is asked. Blocking: asked from a thread of its own, never from a route.
 
 use std::{
+    collections::VecDeque,
     fmt,
     fs::File,
     io::{self, Read},
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -30,6 +31,10 @@ mod built {
 
 /// More than any answer or image, and little enough to hold in memory.
 const LIMIT: u64 = 8 * 1024 * 1024;
+/// A small poster weighs some twenty kilobytes.
+const POSTER_LIMIT: u64 = 1024 * 1024;
+/// The posters of the last ten searches, twenty results each.
+const OFFERED: usize = 200;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 /// No wait TMDB asks for is longer, and a caller can add it to the time without overflowing.
 const LONGEST_WAIT: u64 = 3600;
@@ -170,12 +175,19 @@ pub struct Tmdb {
     agent: Agent,
     token: Token,
     base: Base,
+    /// The posters the last searches gave, the oldest first.
+    offered: Mutex<VecDeque<String>>,
 }
 
 impl Tmdb {
     pub fn new(token: Token, base: Base) -> Self {
         let agent = agent(&base.api, TIMEOUT);
-        Self { agent, token, base }
+        Self {
+            agent,
+            token,
+            base,
+            offered: Mutex::default(),
+        }
     }
 
     /// `year` is the one of the release, or of the first episode: TMDB holds to it.
@@ -213,12 +225,39 @@ impl Tmdb {
 
     /// `name` as a document gives it, with or without its leading slash.
     pub fn image(&self, size: &str, name: &str) -> Result<Vec<u8>, Error> {
+        self.image_within(LIMIT, size, name)
+    }
+
+    /// As small as a list of results shows it.
+    pub fn poster(&self, name: &str) -> Result<Vec<u8>, Error> {
+        self.image_within(POSTER_LIMIT, "w185", name)
+    }
+
+    /// Remembers the posters a search gave, in place of the oldest.
+    pub fn offer<'a>(&self, posters: impl IntoIterator<Item = &'a str>) {
+        let mut offered = self.offered.lock().unwrap_or_else(PoisonError::into_inner);
+        for poster in posters {
+            offered.retain(|name| name != poster);
+            offered.push_back(poster.to_owned());
+            if offered.len() > OFFERED {
+                offered.pop_front();
+            }
+        }
+    }
+
+    /// Whether a recent search gave it.
+    pub fn offered(&self, poster: &str) -> bool {
+        let offered = self.offered.lock().unwrap_or_else(PoisonError::into_inner);
+        offered.iter().any(|name| name == poster)
+    }
+
+    fn image_within(&self, limit: u64, size: &str, name: &str) -> Result<Vec<u8>, Error> {
         let name = name.strip_prefix('/').unwrap_or(name);
         if !is_size(size) || !is_image_name(name) {
             return Err(Error::BadName);
         }
         let url = format!("{}/{size}/{name}", self.base.images);
-        read(self.agent.get(url).call()?)
+        read_within(limit, self.agent.get(url).call()?)
     }
 
     /// `ratings` names the certifications, which a film and a series do not call alike.
@@ -260,9 +299,13 @@ pub fn is_image_name(name: &str) -> bool {
 }
 
 /// The body of an answer that is one, and no larger than `LIMIT`.
-pub(crate) fn read(mut answer: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, Error> {
+pub(crate) fn read(answer: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, Error> {
+    read_within(LIMIT, answer)
+}
+
+fn read_within(limit: u64, mut answer: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, Error> {
     match answer.status().as_u16() {
-        200 => Ok(answer.body_mut().with_config().limit(LIMIT).read_to_vec()?),
+        200 => Ok(answer.body_mut().with_config().limit(limit).read_to_vec()?),
         429 => {
             let told = answer.headers().get(header::RETRY_AFTER);
             // shortcut: a date is not read, the caller then waits its own delay.

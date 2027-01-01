@@ -461,6 +461,8 @@ paths:
       description: >
         Posters and logos are 500 pixels wide, backdrops 1280, episode stills 300, portraits
         185. One that is not there yet, or no longer, is fetched after this answers 404.
+        The posters of the last searches, the 200 last given, are relayed from TMDB when they
+        are not there: whole, 185 pixels wide, with `Cache-Control: no-store`, and not kept.
       operationId: image
       parameters:
         - name: name
@@ -489,7 +491,7 @@ paths:
         "403":
           $ref: "#/components/responses/Refused"
         "404":
-          description: No image of this name is kept
+          description: No image of this name is kept, and no recent search gave it
           content:
             application/json:
               schema:
@@ -498,8 +500,10 @@ paths:
           description: If-Unmodified-Since does not hold
         "416":
           description: The range is not within the file, cannot be read, or is one of several
+        "500":
+          $ref: "#/components/responses/Failed"
         "503":
-          description: The image cannot be read
+          description: The image cannot be read, or TMDB does not give it now
           content:
             application/json:
               schema:
@@ -645,7 +649,7 @@ components:
           type: array
           items:
             type: object
-            required: [work, title, originalTitle, year]
+            required: [work, title, originalTitle, year, overview, poster]
             additionalProperties: false
             properties:
               work:
@@ -656,6 +660,12 @@ components:
                 type: string
               year:
                 type: [integer, "null"]
+              overview:
+                description: In French, empty when there is none
+                type: string
+                maxLength: 2000
+              poster:
+                $ref: "#/components/schemas/Image"
     WorkId:
       description: Of the film or of the series, as `/works/{id}` takes it
       type: string

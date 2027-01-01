@@ -20,6 +20,7 @@ the server, the application and the API share one version.
   A released server is to carry a token, masked but extractable; a file `tmdb-token` in the data folder
   replaces it. Nothing is kept more than 180 days without being fetched again.
 - A wrong match can be put right through the API (`GET /search`, `PUT /videos/{id}/work`), and stays put right.
+  Each result has its overview and its poster, which `GET /images/{name}` relays from TMDB without keeping it.
 - Titles and years read from file names are sent to TMDB, TMDB and IMDb identifiers to TheIntroDB and IntroDB. The
   README says what goes where.
 - The server lists the videos of one folder and sends them, whole or in part. `install.sh server --media <folder>`

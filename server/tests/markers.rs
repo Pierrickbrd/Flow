@@ -330,7 +330,7 @@ fn an_answer_that_cannot_be_read_is_asked_again_a_week_later() {
     setup.first.raw(OF_FILM, "200 OK", "<html>");
     setup
         .second
-        .raw(THEN_FILM, "200 OK", &" ".repeat(8 * 1024 * 1024 + 1));
+        .raw(THEN_FILM, "200 OK", " ".repeat(8 * 1024 * 1024 + 1));
 
     setup.pass(NOW);
 

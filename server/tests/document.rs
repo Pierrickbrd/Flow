@@ -133,8 +133,9 @@ fn a_document_without_a_title_is_none() {
 #[test]
 fn the_results_of_a_search_are_read_leaving_out_those_without_a_number() {
     let answer = json!({"results": [
-        {"id": 1, "title": "A", "original_title": "B", "release_date": "1999-01-01"},
-        {"id": 2, "name": "C", "original_name": "D", "first_air_date": "x"},
+        {"id": 1, "title": "A", "original_title": "B", "release_date": "1999-01-01",
+         "overview": "Salt.", "poster_path": "/a.jpg"},
+        {"id": 2, "poster_path": "/../a.jpg", "name": "C", "original_name": "D", "first_air_date": "x"},
         {"title": "no number"},
     ]});
 
@@ -146,12 +147,15 @@ fn the_results_of_a_search_are_read_leaving_out_those_without_a_number() {
                 title: "A".into(),
                 original_title: "B".into(),
                 year: Some(1999),
+                overview: "Salt.".into(),
+                poster: Some("a.jpg".into()),
             },
             Candidate {
                 id: 2,
                 title: "C".into(),
                 original_title: "D".into(),
                 year: None,
+                ..Candidate::default()
             },
         ]
     );
@@ -310,4 +314,11 @@ fn no_more_than_twenty_creators_are_kept() {
     let series = Document::of(&json!({"name": "Salt Road", "created_by": created_by})).unwrap();
 
     assert_eq!(series.creators.len(), 20);
+}
+
+#[test]
+fn the_overview_of_a_result_is_bounded() {
+    let answer = json!({"results": [{"id": 1, "overview": "é".repeat(5000)}]});
+
+    assert_eq!(candidates(&answer)[0].overview, "é".repeat(2000));
 }

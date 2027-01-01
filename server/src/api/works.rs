@@ -1,5 +1,4 @@
-//! The works and their images: read from the database and the images folder, TMDB is never
-//! asked from here.
+//! The works and their images, read from the database and the images folder.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{App, WAIT, failure, no_such, send, stored};
+use super::{App, WAIT, correct::relayed, failure, no_such, send, stored};
 use crate::{
     document::Category,
     store::{Store, StoreError, Stored},
@@ -151,7 +150,8 @@ fn whole(store: &Store, id: String) -> Result<Option<Page>, StoreError> {
     Ok(Some(view::page(id, category, document, &files, &credits)))
 }
 
-/// One that is missing is fetched by the next pass, which is asked for.
+/// One that is missing is relayed when a search gave it, else fetched by the next pass, which
+/// is asked for.
 pub(super) async fn image(
     State(app): State<App>,
     extract::Path(name): extract::Path<String>,
@@ -161,8 +161,12 @@ pub(super) async fn image(
         return no_such("image");
     };
     let answer = send(app.log, WAIT, "image", &path, request).await;
-    if answer.status() == StatusCode::NOT_FOUND {
-        app.wake();
+    if answer.status() != StatusCode::NOT_FOUND {
+        return answer;
     }
+    if let Some(poster) = relayed(&app, name).await {
+        return poster;
+    }
+    app.wake();
     answer
 }
