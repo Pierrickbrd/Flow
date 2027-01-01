@@ -43,10 +43,9 @@ the server, the application and the API share one version.
 - The application does not show the information about films and series yet; only the API does.
 - Titles and overviews are fetched in French, whatever the language of the system.
 - A video whose name is not recognised cannot be matched by hand: rename the file.
-- No route takes a corrected video back to automatic matching, and adding `[tmdbid-N]` to its name changes nothing.
+- No route takes a corrected video back to automatic matching, and adding `[tmdbid-N]` to its name changes nothing
+  unless two files of its title have been there.
 - A correction is not checked with TMDB: an identifier it does not know leaves the video without a work.
-- When one of two works of the same title leaves the folder, an older correction made without `[tmdbid-N]` can come
-  back for the other; correcting a tagged one can erase the correction of an absent untagged file.
 - Titles are compared on their letters and digits only, which can rarely match the wrong work.
 - A marker made for another cut of a film is ignored, and the second service is then not asked.
 - An image TMDB refuses is not asked for again until the server restarts.

@@ -537,7 +537,7 @@ async fn a_row_of_an_unknown_kind_is_passed_over() {
     let setup = Setup::new(&[FILM]).knowing();
     let database = rusqlite::Connection::open(setup.data.0.join("flow.db")).unwrap();
     database
-        .execute_batch("INSERT INTO matches VALUES ('book', 'Low Tide', 2001, 0, NULL, 1, 0)")
+        .execute_batch("INSERT INTO matches VALUES ('book', 'Low Tide', 2001, 0, NULL, 1, 0, 0)")
         .unwrap();
 
     setup.passed().await;

@@ -108,8 +108,7 @@ pub fn names_of<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<Option<Nam
 
 /// `names_of`, where a title that is one work alone takes the correction made by hand on it,
 /// whatever identifier a file holds: a file renamed with or without its tag keeps it.
-// shortcut: of two homonyms, one corrected without a tag then removed, the other takes that
-// correction. To lift, if seen, by keeping which file a correction was made on.
+/// Not so once another file has held the title: `corrected` then leaves it out.
 pub fn settled_names<'a>(
     paths: impl IntoIterator<Item = &'a Path>,
     corrected: &BTreeSet<Name>,

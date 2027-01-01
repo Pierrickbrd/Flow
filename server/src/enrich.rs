@@ -297,29 +297,64 @@ impl Enricher {
         for name in &names {
             if name.tmdb.is_some() && !name.is_alone(&names) {
                 self.store.forget_copy(name)?;
+                self.store.mark_shared(name)?;
             }
         }
         let mut stalled = self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
         let after = stalled.take();
         let from = after.as_ref().map_or(Unbounded, Excluded);
         let wrapped = after.iter().flat_map(|after| names.range(..=after));
+        let mut tried = BTreeSet::new();
+        let mut last = after.clone();
         for name in names.range((from, Unbounded)).chain(wrapped) {
-            let found = self.store.matched(name)?;
-            match self.complete_one(tmdb, name, found.as_ref(), &names, now) {
-                Ok(()) => {}
-                Err(error) if is_of_this_one(&error) => {
-                    // Quoted: a title comes from a file's name, and may hold a newline.
-                    (self.log)(&format!("{:?}: {error}", name.title));
-                    let tried = found.and_then(|found| found.work);
-                    self.store.note_failure(name, tried.as_deref(), now)?;
+            // A correction made meanwhile goes first: it does not wait for the other names.
+            for (corrected, work) in self.store.awaiting()? {
+                if !names.contains(&corrected) || !tried.insert((corrected.clone(), work)) {
+                    continue;
                 }
-                Err(error) => {
-                    *stalled = Some(name.clone());
-                    return Err(error);
+                if let Err(error) = self.attempt(tmdb, &corrected, &names, now) {
+                    // Nothing more is asked when TMDB says to wait, or refuses the token.
+                    if matches!(
+                        error.downcast_ref(),
+                        Some(tmdb::Error::Busy(_) | tmdb::Error::Status(401 | 403))
+                    ) {
+                        *stalled = last;
+                        return Err(error);
+                    }
+                    // It may be this work alone: the others waiting are left for later, and the
+                    // next name has its turn.
+                    (self.log)(&format!("{:?}: {error}", corrected.title));
+                    break;
                 }
             }
+            if let Err(error) = self.attempt(tmdb, name, &names, now) {
+                *stalled = Some(name.clone());
+                return Err(error);
+            }
+            last = Some(name.clone());
         }
         Ok(())
+    }
+
+    /// `complete_one`, whose failure is kept on the name when it is of this one alone.
+    fn attempt(
+        &self,
+        tmdb: &Tmdb,
+        name: &Name,
+        names: &BTreeSet<Name>,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let found = self.store.matched(name)?;
+        match self.complete_one(tmdb, name, found.as_ref(), names, now) {
+            Err(error) if is_of_this_one(&error) => {
+                // Quoted: a title comes from a file's name, and may hold a newline.
+                (self.log)(&format!("{:?}: {error}", name.title));
+                let tried = found.and_then(|found| found.work);
+                self.store.note_failure(name, tried.as_deref(), now)?;
+                Ok(())
+            }
+            done => done,
+        }
     }
 
     fn complete_one(

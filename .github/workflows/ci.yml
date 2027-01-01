@@ -249,7 +249,7 @@ jobs:
           with database:
               database.execute("INSERT INTO works VALUES ('movie-7', 'films', ?, ?)",
                                ('{"title": "A film"}', now))
-              database.execute("INSERT INTO matches VALUES ('movie', 'A film', 2001, 0, 'movie-7', 0, 0)")
+              database.execute("INSERT INTO matches VALUES ('movie', 'A film', 2001, 0, 'movie-7', 0, 0, 0)")
               database.execute("INSERT INTO markers VALUES ('movie-7', 0, 0, NULL, ?)", (now,))
           PY
           set -o pipefail

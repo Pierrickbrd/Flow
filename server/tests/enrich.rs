@@ -285,9 +285,9 @@ fn a_correction_by_hand_is_fetched_and_never_rewritten() {
     setup.fake.film(7, "Low Tide", 2001);
     setup.fake.says("movie/8", json!({"title": "Chosen"}));
     setup.sql(
-        "INSERT INTO matches VALUES ('movie', 'Low Tide', 2001, 0, 'movie-8', 1, 0);
-         INSERT INTO matches VALUES ('movie', 'Twin', 2000, 0, NULL, 1, 0);
-         INSERT INTO matches VALUES ('movie', 'Odd', 2000, 0, 'nonsense', 1, 0);",
+        "INSERT INTO matches VALUES ('movie', 'Low Tide', 2001, 0, 'movie-8', 1, 0, 0);
+         INSERT INTO matches VALUES ('movie', 'Twin', 2000, 0, NULL, 1, 0, 0);
+         INSERT INTO matches VALUES ('movie', 'Odd', 2000, 0, 'nonsense', 1, 0, 0);",
     );
 
     setup.enricher.pass(NOW).unwrap();
@@ -427,7 +427,7 @@ fn a_work_tmdb_no_longer_has_is_searched_again_later() {
 #[test]
 fn a_work_corrected_by_hand_that_tmdb_does_not_have_waits_too() {
     let setup = Setup::new(&["Low Tide (2001).mkv"]);
-    setup.sql("INSERT INTO matches VALUES ('movie', 'Low Tide', 2001, 0, 'movie-8', 1, 0)");
+    setup.sql("INSERT INTO matches VALUES ('movie', 'Low Tide', 2001, 0, 'movie-8', 1, 0, 0)");
 
     setup.enricher.pass(NOW).unwrap();
     setup.enricher.pass(NOW + 1).unwrap();
@@ -1006,4 +1006,204 @@ fn woken_between_two_images_it_starts_over() {
 
     let at = |sought: &str| asked.iter().position(|one| one == sought).unwrap();
     assert!(at("movie/8") < at(last), "{asked:?}");
+}
+
+#[test]
+fn a_title_once_shared_leaves_the_identifier_in_a_name_to_win_over_its_correction() {
+    let tagged = "Twin (2000) [tmdbid-2].mkv";
+    let setup = Setup::new(&["Twin (2000).mkv", tagged]);
+    setup.fake.says("movie/2", json!({"title": "Twin"}));
+    setup.fake.says("movie/8", json!({"title": "Chosen"}));
+    let name = movie("Twin", 2000);
+    let store = &setup.enricher.store;
+    store
+        .correct(&name, Some("movie-8"), &[Some(name.clone())])
+        .unwrap();
+    setup.enricher.pass(NOW).unwrap();
+
+    std::fs::remove_file(setup.media.0.join("Twin (2000).mkv")).unwrap();
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    store.remember(&mut listing).unwrap();
+    setup.enricher.pass(NOW + 1).unwrap();
+
+    let works = store.works_of([std::path::Path::new(tagged)]).unwrap();
+    assert_eq!(works[0].as_ref().unwrap().0, "movie-2");
+    // The correction itself is kept, for a file under the title alone.
+    assert_eq!(setup.film("Twin", 2000), work("movie-8"));
+    // Corrected again, it is extended again until the title is shared again.
+    store
+        .correct(&name, Some("movie-8"), &[Some(name.clone())])
+        .unwrap();
+    assert!(store.corrected().unwrap().contains(&name));
+}
+
+#[test]
+fn a_correction_made_during_a_pass_does_not_wait_for_the_other_names() {
+    let setup = Setup::new(&["Alpha (2000).mkv", "Beta (2000).mkv", "Gamma (2000).mkv"]);
+    setup.fake.film(1, "Alpha", 2000);
+    setup.fake.film(2, "Beta", 2000);
+    setup.fake.says("movie/8", json!({"title": "Chosen"}));
+    setup
+        .fake
+        .raw("movie/1", "late 200 OK", r#"{"title":"Alpha"}"#);
+    let fake = setup.fake.clone();
+    let store = setup.enricher.store.clone();
+
+    let pass = thread::spawn(move || setup.enricher.pass(NOW));
+    let mut asked = Vec::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !asked.iter().any(|one| one == "movie/1") {
+        assert!(std::time::Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+        asked.extend(fake.asked());
+    }
+    let name = movie("Gamma", 2000);
+    store
+        .correct(&name, Some("movie-8"), &[Some(name.clone())])
+        .unwrap();
+    pass.join().unwrap().unwrap();
+    asked.extend(fake.asked());
+
+    let at = |sought: &str| {
+        asked
+            .iter()
+            .position(|one| one.starts_with(sought))
+            .unwrap()
+    };
+    assert!(at("movie/8") < at("search/movie?query=Beta"), "{asked:?}");
+}
+
+#[test]
+fn a_corrected_work_that_cannot_be_had_does_not_keep_the_others_waiting() {
+    for status in ["500 Internal Server Error", "429 Too Many Requests"] {
+        let setup = Setup::new(&["Alpha (2000).mkv", "Beta (2000).mkv"]);
+        setup.fake.film(1, "Alpha", 2000);
+        setup.fake.raw("movie/8", status, "");
+        let name = movie("Beta", 2000);
+        setup
+            .enricher
+            .store
+            .correct(&name, Some("movie-8"), &[Some(name.clone())])
+            .unwrap();
+
+        assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES), "{status}");
+
+        // Asked to wait, nothing else is asked; else the names before it are still completed.
+        let told_to_wait = status.starts_with("429");
+        assert_eq!(
+            setup.film("Alpha", 2000).is_none(),
+            told_to_wait,
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn a_correction_made_while_the_title_is_shared_is_not_extended_and_replaces_its_own_copy() {
+    let setup = Setup::new(&["holiday.mkv"]);
+    let store = &setup.enricher.store;
+    let untagged = movie("Twin", 2000);
+    let two = Name {
+        tmdb: Some(2),
+        ..untagged.clone()
+    };
+    let both = [Some(untagged.clone()), Some(two.clone())];
+
+    // On the file under the title alone, with no pass in between.
+    store.correct(&untagged, Some("movie-8"), &both).unwrap();
+    assert!(store.corrected().unwrap().is_empty());
+
+    // Alone, a tagged one is kept under the title too. Redone among homonyms, that copy of
+    // the replaced choice goes, and would not come back.
+    let alone = [Some(two.clone())];
+    store.correct(&two, Some("movie-8"), &alone).unwrap();
+    let homonyms = [
+        Some(two.clone()),
+        Some(Name {
+            tmdb: Some(3),
+            ..two.clone()
+        }),
+    ];
+    store.correct(&two, Some("movie-9"), &homonyms).unwrap();
+    assert_eq!(setup.film("Twin", 2000), None);
+
+    // Another work under the title is not a copy: it stays.
+    store.correct(&untagged, Some("movie-5"), &both).unwrap();
+    store.correct(&two, Some("movie-7"), &both[1..]).unwrap();
+    store
+        .correct(&untagged, Some("movie-5"), &[Some(untagged.clone())])
+        .unwrap();
+    store.correct(&two, Some("movie-6"), &homonyms).unwrap();
+    assert_eq!(setup.film("Twin", 2000), work("movie-5"));
+    assert!(!store.corrected().unwrap().contains(&untagged));
+}
+
+#[test]
+fn a_waiting_correction_stops_at_an_outage_and_the_pass_resumes_where_it_was() {
+    let setup = Setup::new(&["Alpha (2000).mkv", "Beta (2000).mkv"]);
+    setup.fake.raw("movie/8", "401 Unauthorized", "");
+    let name = movie("Beta", 2000);
+    setup
+        .enricher
+        .store
+        .correct(&name, Some("movie-8"), &[Some(name.clone())])
+        .unwrap();
+
+    assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES));
+
+    // Once, and nothing else: the token is refused for all.
+    assert_eq!(setup.fake.asked(), ["movie/8"]);
+    setup.fake.film(1, "Alpha", 2000);
+    setup.fake.says("movie/8", json!({"title": "Chosen"}));
+    assert_eq!(setup.enricher.pass(NOW + 300), Ok(()));
+    assert_eq!(setup.film("Alpha", 2000), work("movie-1"));
+}
+
+#[test]
+fn a_file_still_there_under_the_title_alone_keeps_its_own_correction() {
+    let setup = Setup::new(&["holiday.mkv"]);
+    let store = &setup.enricher.store;
+    let untagged = movie("Twin", 2000);
+    let two = Name {
+        tmdb: Some(2),
+        ..untagged.clone()
+    };
+    let both = [Some(untagged.clone()), Some(two.clone())];
+    store.correct(&untagged, Some("movie-8"), &both).unwrap();
+    store.correct(&two, Some("movie-8"), &both).unwrap();
+
+    store.correct(&two, Some("movie-9"), &both).unwrap();
+
+    assert_eq!(setup.film("Twin", 2000), work("movie-8"));
+    // Nor is the title's copy dropped when the same choice is made again.
+    store.correct(&two, Some("movie-8"), &both).unwrap();
+    let homonyms = [
+        Some(two.clone()),
+        Some(Name {
+            tmdb: Some(3),
+            ..two.clone()
+        }),
+    ];
+    store.correct(&two, Some("movie-8"), &homonyms).unwrap();
+    assert_eq!(setup.film("Twin", 2000), work("movie-8"));
+}
+
+#[test]
+fn a_correction_that_always_fails_does_not_keep_every_name_waiting() {
+    let setup = Setup::new(&["Alpha (2000).mkv", "Beta (2000).mkv"]);
+    setup.fake.film(1, "Alpha", 2000);
+    // An answer that cannot be read, as one cut off is: said as TMDB not reached.
+    setup
+        .fake
+        .raw("movie/8", "200 OK\r\nContent-Length: 99", "{}");
+    let name = movie("Beta", 2000);
+    setup
+        .enricher
+        .store
+        .correct(&name, Some("movie-8"), &[Some(name.clone())])
+        .unwrap();
+
+    assert_eq!(setup.enricher.pass(NOW), Err(FIVE_MINUTES));
+
+    assert_eq!(setup.film("Alpha", 2000), work("movie-1"));
 }

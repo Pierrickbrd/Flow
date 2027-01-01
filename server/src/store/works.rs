@@ -19,6 +19,10 @@ const FOUND: u8 = 0;
 const BY_HAND: u8 = 1;
 const COPIED: u8 = 2;
 
+/// On the correction kept under a title alone.
+const MARK_SHARED: &str = "UPDATE matches SET shared = 1
+    WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = 0 AND manual = ?4";
+
 pub(super) const TABLES: &str = "
     CREATE TABLE matches (
         kind TEXT NOT NULL,
@@ -28,6 +32,7 @@ pub(super) const TABLES: &str = "
         work TEXT,
         manual INTEGER NOT NULL,
         tried_at INTEGER NOT NULL,
+        shared INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (kind, title, year, tmdb)
     );
     CREATE TABLE works (
@@ -125,7 +130,7 @@ impl Store {
         let (kind, title, year, tmdb) = key(name);
         let tried_at = if work.is_some() { 0 } else { now };
         self.database().execute(
-            "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
              ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET work = excluded.work,
                  manual = excluded.manual, tried_at = excluded.tried_at
              WHERE manual != 1",
@@ -144,7 +149,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         let (kind, title, year, tmdb) = key(name);
         self.database().execute(
-            "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, NULL, 0, ?5)
+            "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, NULL, 0, ?5, 0)
              ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET tried_at = excluded.tried_at
              WHERE manual != 1 OR work IS ?6",
             (kind, title, year, tmdb, now, work),
@@ -154,8 +159,8 @@ impl Store {
 
     /// A correction by hand, `present` being the names of the videos there are. With no homonym
     /// it is kept under the title too, for a file renamed without its identifier, or with
-    /// another. With one, and no file under the title alone, what an older correction left
-    /// there goes: it would come back over this one once the homonym has left.
+    /// another. With one, what an older correction left there stays, for a file under the title
+    /// alone, but no longer follows the title; unless it is a copy of the choice replaced here.
     pub fn correct(
         &self,
         name: &Name,
@@ -166,33 +171,67 @@ impl Store {
         let change = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
         let untagged = name.untagged();
         let alone = name.is_alone(present.iter().flatten());
-        if !alone && !present.iter().flatten().any(|other| *other == untagged) {
-            let (kind, title, year, tmdb) = key(&untagged);
-            change.execute(
-                "DELETE FROM matches
-                 WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = ?4 AND manual = ?5",
-                (kind, title, year, tmdb, BY_HAND),
-            )?;
+        if !alone {
+            let (kind, title, year, tmdb) = key(name);
+            // A file still under the title alone has its own correction there.
+            if tmdb != 0 && !present.iter().flatten().any(|other| *other == untagged) {
+                change.execute(
+                    "DELETE FROM matches
+                     WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = 0 AND manual = ?5
+                         AND work IS NOT ?6
+                         AND EXISTS (SELECT 1 FROM matches AS mine WHERE mine.kind = ?1
+                             AND mine.title = ?2 AND mine.year = ?3 AND mine.tmdb = ?4
+                             AND mine.manual = ?5 AND mine.work IS matches.work)",
+                    (kind, title, year, tmdb, BY_HAND, work),
+                )?;
+            }
+            change.execute(MARK_SHARED, (kind, title, year, BY_HAND))?;
         }
         let title = (alone && name.tmdb.is_some()).then_some(&untagged);
         for name in [Some(name), title].into_iter().flatten() {
             let (kind, title, year, tmdb) = key(name);
             change.execute(
-                "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+                "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)
                  ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET work = excluded.work,
-                     manual = excluded.manual, tried_at = 0",
-                (kind, title, year, tmdb, work, BY_HAND),
+                     manual = excluded.manual, tried_at = 0, shared = excluded.shared",
+                (kind, title, year, tmdb, work, BY_HAND, !alone),
             )?;
         }
         change.commit()?;
         Ok(())
     }
 
-    /// The names that were corrected by hand.
+    /// Another file holds this title with an identifier: from now on that identifier wins over
+    /// a correction by hand kept under the title alone, which would follow it otherwise.
+    pub fn mark_shared(&self, name: &Name) -> Result<(), StoreError> {
+        let (kind, title, year, _) = key(name);
+        self.database()
+            .execute(MARK_SHARED, (kind, title, year, BY_HAND))?;
+        Ok(())
+    }
+
+    /// The corrections by hand whose work is still to be fetched.
+    pub fn awaiting(&self) -> Result<Vec<(Name, String)>, StoreError> {
+        let database = self.database();
+        let mut query = database.prepare_cached(
+            "SELECT kind, title, year, tmdb, work FROM matches
+             WHERE manual = ?1 AND work IS NOT NULL AND work NOT IN (SELECT id FROM works)",
+        )?;
+        let rows = query.query_map([BY_HAND], |row| {
+            let work: String = row.get(4)?;
+            Ok(name_in(row)?.map(|name| (name, work)))
+        })?;
+        Ok(rows
+            .filter_map(Result::transpose)
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The names that were corrected by hand, and whose correction follows their title.
     pub fn corrected(&self) -> Result<BTreeSet<Name>, StoreError> {
         let database = self.database();
-        let mut query =
-            database.prepare("SELECT kind, title, year, tmdb FROM matches WHERE manual = ?1")?;
+        let mut query = database.prepare(
+            "SELECT kind, title, year, tmdb FROM matches WHERE manual = ?1 AND shared = 0",
+        )?;
         let rows = query.query_map([BY_HAND], name_in)?;
         Ok(rows
             .filter_map(Result::transpose)
