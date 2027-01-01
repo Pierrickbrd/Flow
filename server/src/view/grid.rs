@@ -12,7 +12,7 @@ use crate::{
     document::{Category, Document},
     markers::Key,
     matching::folded,
-    names::bare,
+    names::{bare, folder},
 };
 
 /// A work of which something is on the disk: `files`, never empty.
@@ -68,6 +68,12 @@ impl Sought {
     /// Signs alone are in no title, rather than in all.
     fn is_in(&self, title: &str) -> bool {
         !self.0.is_empty() && folded(title).contains(&self.0)
+    }
+
+    /// In the name of the file, or in that of a folder it is under.
+    fn is_in_path(&self, file: &File) -> bool {
+        let mut folders = file.path.parent().into_iter().flatten();
+        self.is_in(&bare(&file.path)) || folders.any(|its| self.is_in(&its.to_string_lossy()))
     }
 }
 
@@ -163,10 +169,12 @@ pub fn grid(works: Vec<Work>, credits: &HashMap<Key, f64>, asked: &Asked) -> Vec
 pub struct Found {
     video: String,
     title: String,
+    /// Tells apart those of one name.
+    folder: String,
 }
 
-/// Those of `alone`, the videos that belong to no work, whose name holds what is sought, by
-/// name. None when nothing is sought.
+/// Those of `alone`, the videos that belong to no work, whose name or one of whose folders
+/// holds what is sought, by name. None when nothing is sought.
 pub fn files(alone: &[File], asked: &Asked) -> Option<Vec<Found>> {
     let sought = Sought::of(asked)?;
     // Without a work a video has none of these.
@@ -174,12 +182,12 @@ pub fn files(alone: &[File], asked: &Asked) -> Option<Vec<Found>> {
         return Some(Vec::new());
     }
     let mut found: Vec<Found> = (alone.iter())
-        .filter(|file| !(asked.unseen && file.is_seen(None)))
+        .filter(|file| !(asked.unseen && file.is_seen(None)) && sought.is_in_path(file))
         .map(|file| Found {
             video: file.id.clone(),
             title: bare(&file.path),
+            folder: folder(&file.path),
         })
-        .filter(|file| sought.is_in(&file.title))
         .collect();
     found.sort_by_cached_key(|file| (folded(&file.title), file.video.clone()));
     Some(found)

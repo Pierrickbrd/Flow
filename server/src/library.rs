@@ -193,7 +193,7 @@ fn add(
         listing.videos.push(Video {
             id: identifier(relative),
             name: names::bare(relative),
-            folder: text(relative.parent().unwrap_or(Path::new(""))),
+            folder: names::folder(relative),
             size: metadata.len(),
             progress: None,
             category: None,
@@ -222,11 +222,6 @@ fn is_video(path: &Path) -> bool {
             .iter()
             .any(|known| extension.eq_ignore_ascii_case(known))
     })
-}
-
-/// For display only: what is not UTF-8 is replaced, and the file is still opened by `path`.
-fn text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
 }
 
 fn texts<S: Serializer>(paths: &[PathBuf], out: S) -> Result<S::Ok, S::Error> {

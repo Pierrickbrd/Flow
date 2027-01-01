@@ -630,20 +630,29 @@ fn found(asked: &Asked) -> Value {
     let alone = [
         file("Trips/Été 2.mkv"),
         left("été 1.mkv", SEEN, 1),
-        file("Été/well.mkv"),
+        file("Salt Road/Season 1/02 - The well.mkv"),
+        file("Low Tide (2001)/grp-lt.mkv"),
     ];
     serde_json::to_value(grid::files(&alone, asked)).unwrap()
 }
 
 #[test]
-fn a_video_without_a_work_is_found_by_the_name_of_its_file() {
+fn a_video_without_a_work_is_found_by_its_name_or_one_of_its_folders() {
     let (first, second) = (
-        json!({"video": "été 1.mkv", "title": "été 1"}),
-        json!({"video": "Trips/Été 2.mkv", "title": "Été 2"}),
+        json!({"video": "été 1.mkv", "title": "été 1", "folder": ""}),
+        json!({"video": "Trips/Été 2.mkv", "title": "Été 2", "folder": "Trips"}),
     );
+    let well = json!({"video": "Salt Road/Season 1/02 - The well.mkv", "title": "02 - The well",
+                      "folder": "Salt Road/Season 1"});
+    let tide = json!({"video": "Low Tide (2001)/grp-lt.mkv", "title": "grp-lt",
+                      "folder": "Low Tide (2001)"});
     assert_eq!(found(&sought("ete")), json!([first, second]));
-    // Neither the extension nor the folder is its name.
+    assert_eq!(found(&sought("SALT")), json!([well]));
+    assert_eq!(found(&sought("season 1")), json!([well]));
+    assert_eq!(found(&sought("low tide")), json!([tide]));
+    // The extension is no name, and two folders are not one.
     assert_eq!(found(&sought("mkv")), json!([]));
+    assert_eq!(found(&sought("road season")), json!([]));
     assert_eq!(found(&sought("?!")), json!([]));
     assert_eq!(found(&Asked::default()), Value::Null);
     let unseen = Asked {
@@ -732,7 +741,7 @@ fn what_was_started_is_taken_up_from_the_last_played_one_card_for_each_work() {
     assert_eq!(
         home["resume"][1],
         json!({"video": "trips/holiday.2003.mkv", "workId": null, "category": null,
-               "title": "holiday.2003", "season": null, "episode": null, "episodeTitle": null,
+               "title": "holiday.2003", "folder": "trips", "season": null, "episode": null, "episodeTitle": null,
                "image": null, "position": 60.0, "duration": HOUR})
     );
 }
@@ -775,7 +784,7 @@ fn a_card_to_take_up_has_the_image_of_its_episode_or_else_of_its_work() {
     assert_eq!(
         taken_up("tv-9", listed, Some("still.jpg"), Some("back.jpg")),
         json!({"video": listed, "workId": "tv-9", "category": "series", "title": "Salt Road",
-               "season": 2, "episode": 2, "episodeTitle": "The well", "image": "still.jpg",
+               "folder": null, "season": 2, "episode": 2, "episodeTitle": "The well", "image": "still.jpg",
                "position": 600.0, "duration": HOUR})
     );
     for (id, path, backdrop, title, image) in [

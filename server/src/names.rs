@@ -67,6 +67,13 @@ pub fn bare(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// The folder of a file, empty at the root of the media folder, which `relative` is below. For
+/// display only, as `bare`.
+pub fn folder(relative: &Path) -> String {
+    let folder = relative.parent().unwrap_or(Path::new(""));
+    folder.to_string_lossy().into_owned()
+}
+
 /// `relative` is the path below the media folder, with the extension.
 pub fn recognize(relative: &Path) -> Recognized {
     let name = readable(relative.file_stem().map(Path::new));

@@ -87,25 +87,28 @@ class Conformance(unittest.TestCase):
             self.driven([], {}, [summary], {"/works/movie-7": summary})
 
     def test_a_search_must_say_which_files_it_finds(self):
-        file = {"video": "0123456789abcdef", "title": "holiday"}
+        file = {"video": "0123456789abcdef", "title": "holiday", "folder": ""}
         found = {"works": [], "files": [file]}
         self.assertIn("✓ GET /works?q=o", self.driven([], {}, more={"/works?q=o": found}))
         with self.assertRaisesRegex(SystemExit, "without a work"):
             self.driven([], {}, more={"/works?q=o": {"works": []}})
-        with self.assertRaises(conformance.jsonschema.ValidationError):
-            self.driven([], {}, more={"/works?q=o": {"works": [], "files": [{**file, "video": 1}]}})
+        del file["folder"]
+        for wrong in (file, {**file, "folder": "", "video": 1}):
+            with self.assertRaises(conformance.jsonschema.ValidationError):
+                self.driven([], {}, more={"/works?q=o": {"works": [], "files": [wrong]}})
 
     def test_the_rows_of_the_home_page_are_checked(self):
         resume = {"video": "0123456789abcdef", "season": None, "episode": None, "position": 60}
-        alone = {**resume, "workId": None, "category": None, "title": "holiday", "episodeTitle": None,
-                 "image": None, "duration": 600}
-        episode = {**alone, "workId": "tv-9", "category": "series", "season": 1, "episode": 2,
-                   "episodeTitle": "The well", "image": "a.jpg"}
+        alone = {**resume, "workId": None, "category": None, "title": "holiday", "folder": "trips",
+                 "episodeTitle": None, "image": None, "duration": 600}
+        episode = {**alone, "workId": "tv-9", "category": "series", "folder": None, "season": 1,
+                   "episode": 2, "episodeTitle": "The well", "image": "a.jpg"}
         featured = {"id": "movie-7", "category": "films", "title": "Low Tide", "year": None,
                     "overview": "", "backdrop": "a.jpg", "logo": None, "resume": resume}
         home = {"featured": [featured], "resume": [episode, alone], "recent": []}
         self.assertIn("6 route(s)", self.driven([], {}, more={"/home": home}))
         for wrong in ({"resume": [{**alone, "workId": "holiday"}]}, {"resume": [resume]},
+                      {"resume": [{**alone, "folder": 1}]},
                       {"featured": [{**featured, "backdrop": None}]}, {"featured": [featured] * 6}):
             with self.assertRaises(conformance.jsonschema.ValidationError):
                 self.driven([], {}, more={"/home": {**home, **wrong}})

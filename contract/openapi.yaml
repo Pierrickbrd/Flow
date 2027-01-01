@@ -362,7 +362,8 @@ paths:
         - name: q
           description: >
             Part of the title or of the original title, 1 to 200 characters once trimmed. Only
-            letters and digits count, without accents or case: without any, nothing is found
+            letters and digits count, without accents or case: without any, nothing is found.
+            For `files`, part of the file name or of the name of a folder it is under
           in: query
           schema:
             type: string
@@ -586,8 +587,7 @@ components:
           description: The file name without its extension
           type: string
         folder:
-          description: Relative to the media folder, empty at its root
-          type: string
+          $ref: "#/components/schemas/Folder"
         size:
           description: In bytes
           type: integer
@@ -638,6 +638,9 @@ components:
             asked, after a list
           type: number
           exclusiveMinimum: 0
+    Folder:
+      description: Relative to the media folder, empty at its root
+      type: string
     Correction:
       type: object
       required: [work]
@@ -734,8 +737,8 @@ components:
             - type: "null"
     Started:
       type: object
-      required: [video, workId, category, title, season, episode, episodeTitle, image, position,
-                 duration]
+      required: [video, workId, category, title, folder, season, episode, episodeTitle, image,
+                 position, duration]
       additionalProperties: false
       properties:
         video:
@@ -752,6 +755,11 @@ components:
         title:
           description: Of the film or of the series, else the file name without its extension
           type: string
+        folder:
+          description: Null for a video of a work
+          oneOf:
+            - $ref: "#/components/schemas/Folder"
+            - type: "null"
         season:
           description: Null, as `episode`, for a film or without a work
           type: [integer, "null"]
@@ -784,12 +792,12 @@ components:
         files:
           description: >
             With `q` only: the videos that belong to no work, or to one that cannot be read
-            back, whose file name holds it, always by name. None with a category, a genre or a
-            year, which they do not have
+            back, whose file name, or the name of one of whose folders, holds it. Always by
+            file name. None with a category, a genre or a year, which they do not have
           type: array
           items:
             type: object
-            required: [video, title]
+            required: [video, title, folder]
             additionalProperties: false
             properties:
               video:
@@ -798,6 +806,8 @@ components:
               title:
                 description: The file name without its extension
                 type: string
+              folder:
+                $ref: "#/components/schemas/Folder"
     Filters:
       type: object
       required: [genres, years]

@@ -13,7 +13,7 @@ use super::{
 use crate::{
     document::{Category, Document, Episode},
     markers::Key,
-    names::bare,
+    names::{bare, folder},
 };
 
 /// The most a row holds.
@@ -69,6 +69,8 @@ struct Started {
     work_id: Option<String>,
     category: Option<&'static str>,
     title: String,
+    /// Relative to the media folder, only for a video that belongs to no work.
+    folder: Option<String>,
     /// None also when it is not known.
     episode_title: Option<String>,
     image: Option<String>,
@@ -92,6 +94,7 @@ impl Started {
             work_id: Some(work.id.clone()),
             category: Some(work.category.as_str()),
             title: document.title.clone(),
+            folder: None,
             episode_title: (episode.map(|its| its.title.clone())).filter(|title| !title.is_empty()),
             image: image.or(document.poster.as_ref()).cloned(),
             duration,
@@ -112,6 +115,7 @@ impl Started {
             work_id: None,
             category: None,
             title: bare(&file.path),
+            folder: Some(folder(&file.path)),
             episode_title: None,
             image: None,
             duration: left.progress.duration,
