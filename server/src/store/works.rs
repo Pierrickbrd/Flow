@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -68,8 +68,8 @@ struct Kept<'a> {
     document: &'a Document,
 }
 
-/// What `Kept` adds to the document. Read apart: to read a flattened field holds the whole in
-/// memory first, and a grid reads thousands.
+/// What `Kept` adds to the document. Read apart, and only when asked: to read a flattened field
+/// holds the whole in memory first, and a grid reads thousands.
 #[derive(Deserialize)]
 struct Written {
     /// That of the server that wrote it, 0 before there was one.
@@ -82,9 +82,16 @@ struct Written {
 pub struct Stored {
     pub category: Category,
     pub document: Document,
-    /// False for what an older server kept, which lacks what this one reads.
-    pub is_current: bool,
     pub fetched_at: i64,
+    /// The column `document`, as it was read.
+    text: String,
+}
+
+impl Stored {
+    /// False for what an older server kept, which lacks what this one reads.
+    pub fn is_current(&self) -> bool {
+        serde_json::from_str(&self.text).is_ok_and(|its: Written| its.version >= VERSION)
+    }
 }
 
 /// 0 for a year or an identifier there is not: a key cannot hold nothing.
@@ -278,13 +285,13 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// The work and the category of the video at each of these paths, in their order.
-    pub fn works_of<'a>(
+    /// The work and the category of each video, in their order, by the `name_of` its path.
+    pub fn works_of(
         &self,
-        paths: impl IntoIterator<Item = &'a Path>,
+        names: impl IntoIterator<Item = Option<Name>>,
     ) -> Result<Vec<Option<(String, Category)>>, StoreError> {
         let classified = self.classified()?;
-        let names = settled_names(paths, &self.corrected()?);
+        let names = settled_names(names, &self.corrected()?);
         let work = |name: Option<Name>| classified.get(&name?).cloned();
         Ok(names.into_iter().map(work).collect())
     }
@@ -305,13 +312,12 @@ impl Store {
             });
             row.optional()?
         };
-        Ok(found.and_then(|(category, document, fetched_at)| {
-            let written: Written = serde_json::from_str(&document).ok()?;
+        Ok(found.and_then(|(category, text, fetched_at)| {
             Some(Stored {
                 category: Category::parse(&category)?,
-                document: serde_json::from_str(&document).ok()?,
-                is_current: written.version >= VERSION,
+                document: serde_json::from_str(&text).ok()?,
                 fetched_at,
+                text,
             })
         }))
     }

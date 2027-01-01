@@ -101,7 +101,7 @@ impl Started {
 
     /// The same for a video that belongs to no work, whose end credits are never known.
     fn alone(file: &File) -> Option<Self> {
-        let left = file.left.filter(|left| !left.progress.is_seen(None))?;
+        let left = file.left.filter(|_| !file.is_seen(None))?;
         Some(Self {
             resume: Resume {
                 video: file.id.clone(),

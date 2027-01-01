@@ -2,7 +2,7 @@
 
 use std::{ops::RangeInclusive, path::Path};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recognized {
     Film {
         title: String,

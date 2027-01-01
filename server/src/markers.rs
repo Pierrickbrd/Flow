@@ -1,11 +1,9 @@
 //! When a video counts as seen: the rules, apart from what is asked and kept.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::names::{Recognized, recognize};
+use crate::names::Recognized;
 
 /// Past this share of its duration a video without a marker is seen.
 const SEEN_PAST: f64 = 0.9;
@@ -60,16 +58,16 @@ pub struct Key {
     pub episode: u32,
 }
 
-/// None for a file of several episodes, whose credits are those of its last one only.
-pub fn key_of(path: &Path, work: &str) -> Option<Key> {
-    let (season, episode) = match recognize(path) {
+/// `what` is what the file was recognised as. None for a file of several episodes, whose credits are those of its last one only.
+pub fn key_of(what: &Recognized, work: &str) -> Option<Key> {
+    let (season, episode) = match what {
         Recognized::Film { .. } => (0, 0),
         Recognized::Episode {
             season,
             first,
             last,
             ..
-        } if first == last => (season, first),
+        } if first == last => (*season, *first),
         _ => return None,
     };
     Some(Key {

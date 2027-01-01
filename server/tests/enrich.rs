@@ -11,7 +11,7 @@ use flow_server::{
     enrich::Enricher,
     images::Images,
     library::Library,
-    matching::{Kind, Name},
+    matching::{Kind, Name, name_of},
     store::Store,
     tmdb::{Base, Tmdb, token},
 };
@@ -1056,7 +1056,7 @@ fn a_title_once_shared_leaves_the_identifier_in_a_name_to_win_over_its_correctio
     store.remember(&mut listing).unwrap();
     setup.enricher.pass(NOW + 1).unwrap();
 
-    let works = store.works_of([std::path::Path::new(tagged)]).unwrap();
+    let works = store.works_of([name_of(tagged.as_ref())]).unwrap();
     assert_eq!(works[0].as_ref().unwrap().0, "movie-2");
     // The correction itself is kept, for a file under the title alone.
     assert_eq!(setup.film("Twin", 2000), work("movie-8"));

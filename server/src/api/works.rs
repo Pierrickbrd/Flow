@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{App, LIBRARY, WAIT, failure, no_such, search::relayed, send, stored, title_in};
 use crate::{
     document::Category,
+    matching::name_as,
     store::{Store, StoreError, Stored},
     view::{
         self, File, Page,
@@ -125,7 +126,8 @@ fn files_by_work(
     suits: impl Fn(&str, Category) -> bool,
 ) -> Result<(ByWork, Vec<File>), StoreError> {
     let files = store.files()?;
-    let works = store.works_of(files.iter().map(|file| file.path.as_path()))?;
+    let names = files.iter().map(|file| name_as(&file.path, &file.what));
+    let works = store.works_of(names)?;
     let mut by_work = ByWork::new();
     let mut alone = Vec::new();
     for (file, work) in files.into_iter().zip(works) {

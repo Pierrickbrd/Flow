@@ -330,7 +330,8 @@ fn a_work_says_whether_this_server_reads_as_much_of_it_as_what_kept_it() {
         .unwrap();
 
     let kept = store.work("movie-7").unwrap().unwrap();
-    assert_eq!((kept.document, kept.is_current), (document, true));
+    assert!(kept.is_current());
+    assert_eq!(kept.document, document);
 
     // As a server from before `version` left it.
     Connection::open(folder.0.join("flow.db"))
@@ -339,7 +340,7 @@ fn a_work_says_whether_this_server_reads_as_much_of_it_as_what_kept_it() {
         .unwrap();
     let kept = store.work("movie-7").unwrap().unwrap();
     assert_eq!(
-        (&*kept.document.title, kept.is_current),
+        (&*kept.document.title, kept.is_current()),
         ("Low Tide", false)
     );
 }

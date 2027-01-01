@@ -118,6 +118,21 @@ fn path(bytes: Vec<u8>) -> PathBuf {
     OsString::from_vec(bytes).into()
 }
 
+/// Of a row of `files`, whose last columns are null for a video without a position.
+fn left(row: &rusqlite::Row) -> rusqlite::Result<Option<Left>> {
+    let Some(updated_at) = row.get(3)? else {
+        return Ok(None);
+    };
+    Ok(Some(Left {
+        progress: Progress {
+            position: row.get(4)?,
+            duration: row.get(5)?,
+            age: 0,
+        },
+        updated_at,
+    }))
+}
+
 /// The film or the episodes a file holds.
 struct Work {
     title: String,
@@ -408,32 +423,27 @@ impl Store {
 
     /// The videos that are there, each with where it was left, seen or not.
     pub fn files(&self) -> Result<Vec<File>, StoreError> {
-        let database = self.database();
-        let mut query = database.prepare(
-            "SELECT id, path, updated_at, position, duration, modified
-             FROM videos LEFT JOIN progress ON video_id = id AND profile_id = ?1
-             WHERE present = 1",
-        )?;
-        let files = query.query_map([PROFILE], |row| {
-            let left = match row.get(2)? {
-                Some(updated_at) => Some(Left {
-                    progress: Progress {
-                        position: row.get(3)?,
-                        duration: row.get(4)?,
-                        age: 0,
-                    },
-                    updated_at,
-                }),
-                None => None,
-            };
-            Ok(File {
-                id: row.get(0)?,
-                path: path(row.get(1)?),
-                modified: row.get(5)?,
-                left,
-            })
-        })?;
-        Ok(files.collect::<Result<_, _>>()?)
+        // The database is free again before the names are read, which takes longer.
+        let rows: Vec<(String, PathBuf, i64, Option<Left>)> = {
+            let database = self.database();
+            let mut query = database.prepare(
+                "SELECT id, path, modified, updated_at, position, duration
+                 FROM videos LEFT JOIN progress ON video_id = id AND profile_id = ?1
+                 WHERE present = 1",
+            )?;
+            let rows = query.query_map([PROFILE], |row| {
+                Ok((row.get(0)?, path(row.get(1)?), row.get(2)?, left(row)?))
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let files = rows.into_iter().map(|(id, path, modified, left)| File {
+            id,
+            what: recognize(&path),
+            path,
+            modified,
+            left,
+        });
+        Ok(files.collect())
     }
 
     /// Takes note of what a whole reading of the media folder found. What is not there any more

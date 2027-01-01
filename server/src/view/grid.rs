@@ -173,9 +173,8 @@ pub fn files(alone: &[File], asked: &Asked) -> Option<Vec<Found>> {
     if asked.category.is_some() || asked.genre.is_some() || asked.year.is_some() {
         return Some(Vec::new());
     }
-    let is_seen = |file: &File| file.left.is_some_and(|left| left.progress.is_seen(None));
     let mut found: Vec<Found> = (alone.iter())
-        .filter(|file| !(asked.unseen && is_seen(file)))
+        .filter(|file| !(asked.unseen && file.is_seen(None)))
         .map(|file| Found {
             video: file.id.clone(),
             title: bare(&file.path),

@@ -7,7 +7,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Bound::{Excluded, Unbounded},
     panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel},
@@ -22,9 +21,10 @@ use crate::{
     images::Images,
     markers::{self, Key, MARKER_AGE, key_of},
     matching::{
-        Choice, Held, Kind, Match, Name, Step, choose, held_by_name, is_stale, next_step,
+        Choice, Held, Kind, Match, Name, Step, choose, held_by_name, is_stale, name_of, next_step,
         oldest_kept, parse_work, settled_names, work_id,
     },
+    names::recognize,
     store::{Store, StoreError},
     tmdb::{self, Tmdb},
 };
@@ -221,11 +221,13 @@ impl Enricher {
     /// The films and episodes there are whose work is kept, with what TMDB names them by.
     fn marked(&self) -> Result<BTreeSet<(Key, Kind, u64)>, StoreError> {
         let paths = self.store.present_paths()?;
-        let works = self.store.works_of(paths.iter().map(PathBuf::as_path))?;
+        let works = self
+            .store
+            .works_of(paths.iter().map(|path| name_of(path)))?;
         let keys = paths.iter().zip(works).filter_map(|(path, work)| {
             let (work, _) = work?;
             let (kind, tmdb) = parse_work(&work)?;
-            Some((key_of(path, &work)?, kind, tmdb))
+            Some((key_of(&recognize(path), &work)?, kind, tmdb))
         });
         Ok(keys.collect())
     }
@@ -292,7 +294,10 @@ impl Enricher {
 
     fn complete_names(&self, tmdb: &Tmdb, now: i64) -> Result<(), StoreError> {
         let paths = self.store.present_paths()?;
-        let found = settled_names(paths.iter().map(PathBuf::as_path), &self.store.corrected()?);
+        let found = settled_names(
+            paths.iter().map(|path| name_of(path)),
+            &self.store.corrected()?,
+        );
         let names = held_by_name(&paths, found);
         // A second identifier under a title: what the first gave it no longer holds.
         for name in names.keys() {
@@ -411,7 +416,7 @@ impl Enricher {
     fn have(&self, tmdb: &Tmdb, work: &str, now: i64) -> Result<bool, StoreError> {
         // One that cannot be read back is as good as not there.
         let kept = self.store.work(work)?;
-        if kept.is_some_and(|kept| kept.is_current && !is_stale(kept.fetched_at, now)) {
+        if kept.is_some_and(|kept| kept.is_current() && !is_stale(kept.fetched_at, now)) {
             return Ok(true);
         }
         let Some((kind, id)) = parse_work(work) else {

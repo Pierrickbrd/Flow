@@ -6,6 +6,7 @@ use std::{collections::HashMap, path::PathBuf};
 use flow_server::{
     document::{Category, Document, Episode, Season},
     markers::{Key, Progress},
+    names::recognize,
     view::{
         self, File, Left, Resume,
         grid::{self, Asked, Sort, Work},
@@ -23,6 +24,7 @@ fn file(path: &str) -> File {
     File {
         id: path.to_owned(),
         path: PathBuf::from(path),
+        what: recognize(path.as_ref()),
         modified: 0,
         left: None,
     }

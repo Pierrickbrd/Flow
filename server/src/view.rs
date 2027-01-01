@@ -16,7 +16,7 @@ use crate::{
     document::{self, Category, Document},
     markers::{Key, Progress, key_of},
     matching::{Kind, parse_work},
-    names::{Recognized, recognize},
+    names::Recognized,
 };
 
 /// The most episodes one file adds to those TMDB lists: its name may claim any number.
@@ -28,9 +28,18 @@ pub struct File {
     pub id: String,
     /// Relative to the media folder.
     pub path: PathBuf,
+    /// What `path` was recognised as: read once, for a grid asks it of thousands.
+    pub what: Recognized,
     /// The date of the file, in seconds since 1970.
     pub modified: i64,
     pub left: Option<Left>,
+}
+
+impl File {
+    /// `credits` is where its end credits start: never known without a work.
+    pub fn is_seen(&self, credits: Option<f64>) -> bool {
+        (self.left).is_some_and(|left| left.progress.is_seen(credits))
+    }
 }
 
 /// Where a video was left, seen or not.
@@ -56,8 +65,9 @@ pub struct State {
 
 impl State {
     fn of(file: &File, work: &str, credits: &HashMap<Key, f64>) -> Self {
-        let credits = key_of(&file.path, work).and_then(|key| credits.get(&key).copied());
-        let seen = file.left.is_some_and(|left| left.progress.is_seen(credits));
+        // Asked only of what was started: of thousands, few were.
+        let end = || credits.get(&key_of(&file.what, work)?).copied();
+        let seen = file.left.is_some() && file.is_seen(end());
         Self {
             video: Some(file.id.clone()),
             progress: file.left.map(|left| left.progress).filter(|_| !seen),
@@ -135,7 +145,7 @@ fn by_season<'a>(files: &[&'a File]) -> HashMap<u32, Vec<(u32, u32, &'a File)>> 
             first,
             last,
             ..
-        } = recognize(&file.path)
+        } = file.what
         {
             seasons
                 .entry(season)

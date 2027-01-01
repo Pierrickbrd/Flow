@@ -21,6 +21,7 @@ use flow_server::{
     library::Library,
     markers::{Progress, key_of},
     matching::{Kind, Name},
+    names::recognize,
     store::Store,
 };
 use serde_json::{Value, json};
@@ -474,7 +475,7 @@ async fn a_work_whole_says_what_is_on_the_disk_and_where_it_was_left() {
     assert_eq!((&movie["video"], &movie["progress"]), (&film, &kept));
 
     // Its end credits are found to start before that.
-    let key = key_of(EPISODE.as_ref(), "tv-9").unwrap();
+    let key = key_of(&recognize(EPISODE.as_ref()), "tv-9").unwrap();
     let later = Progress {
         position: 2000.0,
         ..progress
