@@ -49,6 +49,7 @@ impl Setup {
             store: store.clone(),
             wake: Some(wake),
             images: Images::new(&data.0),
+            tmdb: None,
             log: |_| {},
         });
         Self {

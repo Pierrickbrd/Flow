@@ -18,8 +18,8 @@ use crate::{
     document::{Category, Document, candidates, pages, season_list},
     images::Images,
     matching::{
-        Choice, Kind, Name, Step, choose, is_stale, names_of, next_step, oldest_kept, parse_work,
-        work_id,
+        Choice, Kind, Match, Name, Step, choose, is_stale, next_step, oldest_kept, parse_work,
+        settled_names, work_id,
     },
     store::{Store, StoreError},
     tmdb::{self, Tmdb},
@@ -185,7 +185,8 @@ impl Enricher {
     fn complete_names(&self, tmdb: &Tmdb, now: i64) -> Result<(), StoreError> {
         let paths = self.store.present_paths()?;
         let paths = paths.iter().map(PathBuf::as_path);
-        let names: BTreeSet<Name> = names_of(paths).into_iter().flatten().collect();
+        let names = settled_names(paths, &self.store.corrected()?);
+        let names: BTreeSet<Name> = names.into_iter().flatten().collect();
         // A second identifier under a title: what the first gave it no longer holds.
         for name in &names {
             if name.tmdb.is_some() && !name.is_alone(&names) {
@@ -197,12 +198,14 @@ impl Enricher {
         let from = after.as_ref().map_or(Unbounded, Excluded);
         let wrapped = after.iter().flat_map(|after| names.range(..=after));
         for name in names.range((from, Unbounded)).chain(wrapped) {
-            match self.complete_one(tmdb, name, &names, now) {
+            let found = self.store.matched(name)?;
+            match self.complete_one(tmdb, name, found.as_ref(), &names, now) {
                 Ok(()) => {}
                 Err(error) if is_of_this_one(&error) => {
                     // Quoted: a title comes from a file's name, and may hold a newline.
                     (self.log)(&format!("{:?}: {error}", name.title));
-                    self.store.note_failure(name, now)?;
+                    let tried = found.and_then(|found| found.work);
+                    self.store.note_failure(name, tried.as_deref(), now)?;
                 }
                 Err(error) => {
                     *stalled = Some(name.clone());
@@ -217,11 +220,11 @@ impl Enricher {
         &self,
         tmdb: &Tmdb,
         name: &Name,
+        existing: Option<&Match>,
         names: &BTreeSet<Name>,
         now: i64,
     ) -> Result<(), StoreError> {
-        let existing = self.store.matched(name)?;
-        let (work, searched) = match next_step(existing.as_ref(), now) {
+        let (work, searched) = match next_step(existing, now) {
             Step::Leave => return Ok(()),
             Step::Have(work) => (Some(work.to_owned()), false),
             Step::Search => {
@@ -236,7 +239,7 @@ impl Enricher {
             && !self.have(tmdb, work, now)?
         {
             self.store.save_match(name, None, now)?;
-            self.store.note_failure(name, now)?;
+            self.store.note_failure(name, Some(work), now)?;
             return Ok(());
         }
         // After the work is kept: a match never leads to one that was not fetched.
@@ -246,6 +249,7 @@ impl Enricher {
         // The title of a series keeps the work its identifier gave: the one file that names
         // it may leave.
         if let Some(work) = &work
+            && !existing.is_some_and(|found| found.manual)
             && name.kind == Kind::Show
             && name.tmdb.is_some()
             && name.is_alone(names)

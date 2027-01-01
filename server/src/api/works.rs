@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::{App, WAIT, no_such, send, stored};
 use crate::{
     document::{Category, Document},
-    matching::{folded, names_of},
+    matching::{folded, settled_names},
     store::{Store, StoreError, Stored},
 };
 
@@ -38,7 +38,8 @@ pub(super) async fn list(State(app): State<App>) -> Response {
 fn of_the_videos(store: &Store) -> Result<Vec<Value>, StoreError> {
     let classified = store.classified()?;
     let paths = store.present_paths()?;
-    let names = names_of(paths.iter().map(|path| path.as_path()));
+    let paths = paths.iter().map(|path| path.as_path());
+    let names = settled_names(paths, &store.corrected()?);
     let ids: BTreeSet<&str> = names
         .iter()
         .flatten()
@@ -98,10 +99,8 @@ pub(super) async fn image(
         return no_such("image");
     };
     let answer = send(app.log, WAIT, "image", &path, request).await;
-    if answer.status() == StatusCode::NOT_FOUND
-        && let Some(wake) = &app.wake
-    {
-        let _ = wake.try_send(());
+    if answer.status() == StatusCode::NOT_FOUND {
+        app.wake();
     }
     answer
 }

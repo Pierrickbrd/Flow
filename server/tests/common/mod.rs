@@ -1,3 +1,6 @@
+#[allow(dead_code)] // As `file` below: for the tests that talk to TMDB.
+pub mod fake;
+
 use std::{
     fs,
     path::{Path, PathBuf},

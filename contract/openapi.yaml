@@ -203,6 +203,127 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /videos/{id}/work:
+    put:
+      summary: Put a wrong match right, by hand
+      description: >
+        The work this video is, or `null` for none. It holds for the film, or for every episode
+        of the series, and for a file renamed with or without its `[tmdbid-N]`; when several
+        identifiers tell homonyms apart, for the one of this video only. The server never
+        writes over it. A work not kept yet is fetched after this answers: until then the list
+        gives the video no `category` nor `work`. TMDB is not asked whether the work exists;
+        `/search` gives those that do.
+      operationId: correctWork
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{16}$"
+      requestBody:
+        description: 1024 bytes at most
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Correction"
+      responses:
+        "204":
+          description: Kept
+        "400":
+          description: >
+            Not a correction, or not a work of the kind of this video: a film takes `movie-`, an
+            episode `tv-`. Or an identifier of a video that is not UTF-8 once decoded, answered
+            in plain text
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+            text/plain: {}
+        "403":
+          $ref: "#/components/responses/Refused"
+        "404":
+          description: No video has this identifier, every folder having been read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "408":
+          description: The body did not arrive within 10 seconds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The name of this video was not recognised, and so cannot be matched
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: The body is over 1024 bytes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The body is not said to be application/json
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/Failed"
+        "503":
+          description: As for the file of a video, or the database cannot be written
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /search:
+    get:
+      summary: Search TMDB, to put a match right
+      description: >
+        Relayed by the server, which alone holds the token. The first page of results, in
+        French. Two searches at once at most.
+      operationId: search
+      parameters:
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [movie, tv]
+        - name: q
+          description: A title, 1 to 200 characters once trimmed
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: What TMDB finds, its first first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Found"
+        "400":
+          description: Not a search
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          $ref: "#/components/responses/Refused"
+        "503":
+          description: >
+            The server has no token, TMDB cannot be asked or asks to wait, or too many searches
+            are under way
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /works:
     get:
       summary: The works the videos were recognised as
@@ -407,6 +528,35 @@ components:
           enum: [films, series, animes]
         work:
           $ref: "#/components/schemas/WorkId"
+    Correction:
+      type: object
+      required: [work]
+      properties:
+        work:
+          description: None of TMDB when null
+          oneOf:
+            - $ref: "#/components/schemas/WorkId"
+            - type: "null"
+    Found:
+      type: object
+      required: [results]
+      additionalProperties: false
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [work, title, originalTitle, year]
+            additionalProperties: false
+            properties:
+              work:
+                $ref: "#/components/schemas/WorkId"
+              title:
+                type: string
+              originalTitle:
+                type: string
+              year:
+                type: [integer, "null"]
     WorkId:
       description: Of the film or of the series, as `/works/{id}` takes it
       type: string

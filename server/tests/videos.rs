@@ -36,6 +36,7 @@ fn routes(media: Option<PathBuf>, data: &Folder) -> Router {
         store: Arc::new(Store::open(&data.0).unwrap()),
         wake: None,
         images: Images::new(&data.0),
+        tmdb: None,
         log: |line| LOGGED.with_borrow_mut(|lines| lines.push(line.to_owned())),
     })
 }
@@ -718,6 +719,7 @@ async fn each_list_wakes_what_completes_it_without_waiting_for_it() {
         store: Arc::new(Store::open(&data.0).unwrap()),
         wake: Some(wake),
         images: Images::new(&data.0),
+        tmdb: None,
         log: |_| {},
     });
 

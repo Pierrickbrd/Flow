@@ -18,6 +18,7 @@ async fn get(uri: &str) -> Response {
         store: Arc::new(Store::open(&data.0).unwrap()),
         wake: None,
         images: Images::new(std::path::Path::new("")),
+        tmdb: None,
         log: |_| {},
     };
     let request = Request::get(uri).header(header::HOST, "localhost");

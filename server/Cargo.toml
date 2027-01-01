@@ -6,7 +6,7 @@ rust-version = "1.100"
 publish = false
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["json"] }
+axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["http1", "server-graceful", "service", "tokio"] }
 rusqlite = { version = "0.37", features = ["bundled"] }

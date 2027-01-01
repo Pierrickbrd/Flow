@@ -3,7 +3,7 @@
 
     python3 tools/conformance.py <url>
 
-Every path of the contract that takes a GET without a parameter is asked, and its answer
+Every path of the contract that takes a GET needing no parameter is asked, and its answer
 validated against the schema given for 200. It says how many it drove, and refuses to drive
 none: a check that reads nothing would pass everything. Likewise, told by FLOW_MEDIA that the
 server has videos, it refuses an empty list: no item of it would be checked. The first work
@@ -27,8 +27,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 def checks(contract):
     """(path, schema) for every GET the contract lets this drive."""
     for path, operations in contract["paths"].items():
-        if "{" not in path and "get" in operations:
+        if "{" not in path and "get" in operations and not needs(operations["get"]):
             yield path, answered(contract, path)
+
+
+def needs(operation):
+    """Whether it cannot be asked without a parameter."""
+    return any(parameter.get("required") for parameter in operation.get("parameters", []))
 
 
 def server(url):

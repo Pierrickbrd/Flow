@@ -17,7 +17,8 @@ class Conformance(unittest.TestCase):
         contract = {"components": {}, "paths": {
             "/a": {"get": {"responses": {"200": {"content": {"application/json": {"schema": {}}}}}}},
             "/a/{id}": {"get": {}},
-            "/b": {"post": {}}}}
+            "/b": {"post": {}},
+            "/c": {"get": {"parameters": [{"name": "q", "in": "query", "required": True}]}}}}
         self.assertEqual([path for path, _ in conformance.checks(contract)], ["/a"])
 
     def test_without_a_url_it_says_how_to_be_run(self):

@@ -106,6 +106,29 @@ pub fn names_of<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<Option<Nam
     names
 }
 
+/// `names_of`, where a title that is one work alone takes the correction made by hand on it,
+/// whatever identifier a file holds: a file renamed with or without its tag keeps it.
+// shortcut: of two homonyms, one corrected without a tag then removed, the other takes that
+// correction. To lift, if seen, by keeping which file a correction was made on.
+pub fn settled_names<'a>(
+    paths: impl IntoIterator<Item = &'a Path>,
+    corrected: &BTreeSet<Name>,
+) -> Vec<Option<Name>> {
+    let mut names = names_of(paths);
+    let all: BTreeSet<Name> = names.iter().flatten().cloned().collect();
+    for name in names.iter_mut().flatten() {
+        if name.tmdb.is_some() && corrected.contains(&name.untagged()) && name.is_alone(&all) {
+            name.tmdb = None;
+        }
+    }
+    names
+}
+
+/// Whether this is the identifier of a work of this kind, written as `work_id` writes it.
+pub fn is_work_of(kind: Kind, work: &str) -> bool {
+    parse_work(work).is_some_and(|(its, id)| its == kind && work == work_id(its, id))
+}
+
 /// `movie-12` or `tv-12`.
 pub fn work_id(kind: Kind, id: u64) -> String {
     format!("{}-{id}", kind.as_str())

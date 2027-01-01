@@ -85,8 +85,9 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
     if let Err(error) = tmdb::written_token(&data) {
         log(&error.to_string());
     }
-    let tmdb = tmdb::token(&data).map(|token| Tmdb::new(token, Base::default()));
-    let enricher = Enricher::new(store.clone(), Images::new(&data), tmdb, log);
+    // One for the background pass, one for the searches of the routes.
+    let tmdb = || tmdb::token(&data).map(|token| Tmdb::new(token, Base::default()));
+    let enricher = Enricher::new(store.clone(), Images::new(&data), tmdb(), log);
     // Listened for before the socket is open, so that a stop can never arrive unheard.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -97,6 +98,7 @@ async fn serve() -> Result<ExitCode, Box<dyn std::error::Error>> {
         store: store.clone(),
         wake: Some(enricher.spawn()),
         images: Images::new(&data),
+        tmdb: tmdb().map(Arc::new),
         log,
     };
     let last = store.clone();

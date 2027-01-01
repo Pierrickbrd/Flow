@@ -1,5 +1,6 @@
 //! The routes of `contract/openapi.yaml`.
 
+mod correct;
 mod works;
 
 use std::{
@@ -25,8 +26,9 @@ use tower_http::services::ServeFile;
 use crate::{
     images::Images,
     library::{Library, Listing, is_gone, is_identifier},
-    matching::names_of,
+    matching::settled_names,
     store::{Progress, Store, StoreError},
+    tmdb::Tmdb,
 };
 
 #[derive(Clone)]
@@ -36,8 +38,19 @@ pub struct App {
     /// Asks for what was listed to be completed, by `enrich`.
     pub wake: Option<SyncSender<()>>,
     pub images: Images,
+    /// None without a token: nothing can then be searched.
+    pub tmdb: Option<Arc<Tmdb>>,
     /// Writes what the caller is not told. Given by `main`, the only one that prints.
     pub log: fn(&str),
+}
+
+impl App {
+    /// Asks for a pass, without waiting: when full, one is already asked for.
+    fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            let _ = wake.try_send(());
+        }
+    }
 }
 
 /// A reading of the folder holds every name of it in memory: however many ask, only so many
@@ -53,8 +66,9 @@ static STORE: Semaphore = Semaphore::const_new(1);
 /// Positions are kept in tasks of their own, which the limit on connections does not count:
 /// so many at once, the others are refused and told again later.
 static KEEPS: Semaphore = Semaphore::const_new(8);
-/// A progress is three numbers: more is something else, and so is one slow to arrive.
-const PROGRESS_BYTES: usize = 1024;
+/// A progress or a correction is a few words: more is something else, and so is one slow to
+/// arrive.
+const BODY_BYTES: usize = 1024;
 const BODY_WAIT: Duration = Duration::from_secs(10);
 
 /// What is read, as the answers and the log name it.
@@ -79,8 +93,13 @@ pub fn router(app: App) -> Router {
         .route("/videos/{id}/file", get(file))
         .route(
             "/videos/{id}/progress",
-            put(keep).layer(DefaultBodyLimit::max(PROGRESS_BYTES)),
+            put(keep).layer(DefaultBodyLimit::max(BODY_BYTES)),
         )
+        .route(
+            "/videos/{id}/work",
+            put(correct::work).layer(DefaultBodyLimit::max(BODY_BYTES)),
+        )
+        .route("/search", get(correct::search))
         .route("/works", get(works::list))
         .route("/works/{id}", get(works::one))
         .route("/images/{name}", get(works::image))
@@ -148,10 +167,7 @@ async fn listed(app: &App) -> Result<Listing, Response> {
     if let Err(error) = noted {
         (app.log)(&format!("the videos seen could not be noted: {error}"));
     }
-    if let Some(wake) = &app.wake {
-        // Full, a pass is already asked for: the list never waits.
-        let _ = wake.try_send(());
-    }
+    app.wake();
     Ok(listing)
 }
 
@@ -189,9 +205,11 @@ async fn videos(State(app): State<App>) -> Response {
         Err(answer) => return answer,
     };
     // Without what was kept there is no list: a video would start over, and be written over.
-    match stored(&app, |store| Ok((store.all()?, store.classified()?))).await {
-        Ok((kept, classified)) => {
-            let names = names_of(listing.videos.iter().map(|video| video.path.as_path()));
+    let read = |store: &Store| Ok((store.all()?, store.classified()?, store.corrected()?));
+    match stored(&app, read).await {
+        Ok((kept, classified, corrected)) => {
+            let paths = listing.videos.iter().map(|video| video.path.as_path());
+            let names = settled_names(paths, &corrected);
             for (video, name) in listing.videos.iter_mut().zip(names) {
                 video.progress = kept.get(&video.id).copied();
                 if let Some((work, category)) = name.and_then(|name| classified.get(&name)) {
@@ -269,13 +287,24 @@ async fn find_and_keep(app: App, id: String, progress: Progress, arrived: System
 /// The body, which must be JSON and say so: a web page cannot send that to another origin
 /// without asking first. It has `wait` to arrive.
 async fn progress_in(wait: Duration, request: Request) -> Result<Progress, Response> {
+    let sentence = "this is not a progress";
+    let object = object_in(wait, request, sentence).await?;
+    match serde_json::from_value::<Progress>(Value::Object(object)) {
+        Ok(progress) if progress.is_possible() => Ok(progress),
+        _ => Err(failure(StatusCode::BAD_REQUEST, sentence)),
+    }
+}
+
+/// A body that is a JSON object and says so: `sentence` is what any other is answered.
+async fn object_in(
+    wait: Duration,
+    request: Request,
+    sentence: &str,
+) -> Result<Map<String, Value>, Response> {
     let read = tokio::time::timeout(wait, Json::<Map<String, Value>>::from_request(request, &()));
     let status = match read.await {
         // An object first: a struct would be read from an array as well.
-        Ok(Ok(Json(object))) => match serde_json::from_value::<Progress>(Value::Object(object)) {
-            Ok(progress) if progress.is_possible() => return Ok(progress),
-            _ => StatusCode::BAD_REQUEST,
-        },
+        Ok(Ok(Json(object))) => return Ok(object),
         // JSON of another shape is as wrong as what is not JSON.
         Ok(Err(refused)) if refused.status() == StatusCode::UNPROCESSABLE_ENTITY => {
             StatusCode::BAD_REQUEST
@@ -283,7 +312,7 @@ async fn progress_in(wait: Duration, request: Request) -> Result<Progress, Respo
         Ok(Err(refused)) => refused.status(),
         Err(_) => StatusCode::REQUEST_TIMEOUT,
     };
-    Err(failure(status, "this is not a progress"))
+    Err(failure(status, sentence))
 }
 
 /// The database writes to the disk and waits for it: off the asynchronous threads too.
@@ -549,6 +578,7 @@ mod tests {
             store: Arc::new(Store::open(&folder.join("data")).unwrap()),
             wake: None,
             images: Images::new(&folder.join("data")),
+            tmdb: None,
             log: unheard,
         };
         let request = Request::builder()

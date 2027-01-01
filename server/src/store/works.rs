@@ -1,8 +1,11 @@
 //! What TMDB was found to say: which work each name is, and what is kept of it.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior};
 
 use super::{Store, StoreError, path};
 use crate::{
@@ -13,6 +16,7 @@ use crate::{
 /// The column `manual` of a match says who gave it: TMDB asked under this name (0), a hand (1),
 /// or the identifier a file of this title holds (2).
 const FOUND: u8 = 0;
+const BY_HAND: u8 = 1;
 const COPIED: u8 = 2;
 
 pub(super) const TABLES: &str = "
@@ -32,6 +36,20 @@ pub(super) const TABLES: &str = "
         document TEXT NOT NULL,
         fetched_at INTEGER NOT NULL
     );";
+
+/// The name of a row that starts with kind, title, year and tmdb.
+fn name_in(row: &Row) -> rusqlite::Result<Option<Name>> {
+    let (year, tmdb): (u32, u64) = (row.get(2)?, row.get(3)?);
+    let Some(kind) = Kind::parse(&row.get::<_, String>(0)?) else {
+        return Ok(None);
+    };
+    Ok(Some(Name {
+        kind,
+        title: row.get(1)?,
+        year: Some(year).filter(|&year| year != 0),
+        tmdb: Some(tmdb).filter(|&tmdb| tmdb != 0),
+    }))
+}
 
 /// A work as it is kept.
 #[derive(Debug)]
@@ -116,15 +134,69 @@ impl Store {
         Ok(())
     }
 
-    /// Nothing came of this name: it waits, whatever it had being left to it.
-    pub fn note_failure(&self, name: &Name, now: i64) -> Result<(), StoreError> {
+    /// Nothing came of asking for `work`: the name waits, whatever it had being left to it.
+    /// A correction made by hand meanwhile, of another work, does not.
+    pub fn note_failure(
+        &self,
+        name: &Name,
+        work: Option<&str>,
+        now: i64,
+    ) -> Result<(), StoreError> {
         let (kind, title, year, tmdb) = key(name);
         self.database().execute(
             "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, NULL, 0, ?5)
-             ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET tried_at = excluded.tried_at",
-            (kind, title, year, tmdb, now),
+             ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET tried_at = excluded.tried_at
+             WHERE manual != 1 OR work IS ?6",
+            (kind, title, year, tmdb, now, work),
         )?;
         Ok(())
+    }
+
+    /// A correction by hand, `present` being the names of the videos there are. With no homonym
+    /// it is kept under the title too, for a file renamed without its identifier, or with
+    /// another. With one, and no file under the title alone, what an older correction left
+    /// there goes: it would come back over this one once the homonym has left.
+    pub fn correct(
+        &self,
+        name: &Name,
+        work: Option<&str>,
+        present: &[Option<Name>],
+    ) -> Result<(), StoreError> {
+        let database = self.database();
+        let change = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
+        let untagged = name.untagged();
+        let alone = name.is_alone(present.iter().flatten());
+        if !alone && !present.iter().flatten().any(|other| *other == untagged) {
+            let (kind, title, year, tmdb) = key(&untagged);
+            change.execute(
+                "DELETE FROM matches
+                 WHERE kind = ?1 AND title = ?2 AND year = ?3 AND tmdb = ?4 AND manual = ?5",
+                (kind, title, year, tmdb, BY_HAND),
+            )?;
+        }
+        let title = (alone && name.tmdb.is_some()).then_some(&untagged);
+        for name in [Some(name), title].into_iter().flatten() {
+            let (kind, title, year, tmdb) = key(name);
+            change.execute(
+                "INSERT INTO matches VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+                 ON CONFLICT (kind, title, year, tmdb) DO UPDATE SET work = excluded.work,
+                     manual = excluded.manual, tried_at = 0",
+                (kind, title, year, tmdb, work, BY_HAND),
+            )?;
+        }
+        change.commit()?;
+        Ok(())
+    }
+
+    /// The names that were corrected by hand.
+    pub fn corrected(&self) -> Result<BTreeSet<Name>, StoreError> {
+        let database = self.database();
+        let mut query =
+            database.prepare("SELECT kind, title, year, tmdb FROM matches WHERE manual = ?1")?;
+        let rows = query.query_map([BY_HAND], name_in)?;
+        Ok(rows
+            .filter_map(Result::transpose)
+            .collect::<Result<_, _>>()?)
     }
 
     /// The work and the category of each name whose work is kept.
@@ -135,21 +207,9 @@ impl Store {
              FROM matches JOIN works ON works.id = matches.work",
         )?;
         let rows = query.query_map((), |row| {
-            let (year, tmdb): (u32, u64) = (row.get(2)?, row.get(3)?);
-            let kind = Kind::parse(&row.get::<_, String>(0)?);
             let category = Category::parse(&row.get::<_, String>(5)?);
-            let name = kind.map(|kind| -> rusqlite::Result<Name> {
-                Ok(Name {
-                    kind,
-                    title: row.get(1)?,
-                    year: Some(year).filter(|&year| year != 0),
-                    tmdb: Some(tmdb).filter(|&tmdb| tmdb != 0),
-                })
-            });
             let work: String = row.get(4)?;
-            Ok(name
-                .transpose()?
-                .zip(category.map(|category| (work, category))))
+            Ok(name_in(row)?.zip(category.map(|category| (work, category))))
         })?;
         Ok(rows
             .filter_map(Result::transpose)

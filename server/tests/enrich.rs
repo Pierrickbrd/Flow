@@ -1,9 +1,7 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
-    io::{BufRead, BufReader, Write},
     net::TcpListener,
-    sync::{Arc, Mutex, mpsc::sync_channel},
+    sync::{Arc, mpsc::sync_channel},
     thread,
     time::Duration,
 };
@@ -18,10 +16,10 @@ use flow_server::{
     tmdb::{Base, Tmdb, token},
 };
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::json;
 
 mod common;
-use common::Folder;
+use common::{Folder, fake::Fake};
 
 const DAY: i64 = 24 * 3600;
 const NOW: i64 = 1_800_000_000;
@@ -29,93 +27,6 @@ const FIVE_MINUTES: Duration = Duration::from_secs(300);
 
 thread_local! {
     static LOGGED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-/// A local stand-in for TMDB that answers by what is asked, and notes it.
-#[derive(Clone, Default)]
-struct Fake {
-    answers: Arc<Mutex<HashMap<String, (String, String)>>>,
-    asked: Arc<Mutex<Vec<String>>>,
-}
-
-impl Fake {
-    fn start() -> (Self, Base) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        let fake = Self::default();
-        let serving = fake.clone();
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut first = String::new();
-                reader.read_line(&mut first).unwrap();
-                let mut line = String::new();
-                while reader.read_line(&mut line).unwrap() > 2 {
-                    line.clear();
-                }
-                let asked = short(first.split(' ').nth(1).unwrap());
-                serving.asked.lock().unwrap().push(asked.clone());
-                let (status, body) = serving.answer(&asked);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
-        });
-        let base = Base {
-            api: address.clone(),
-            images: address,
-        };
-        (fake, base)
-    }
-
-    fn answer(&self, asked: &str) -> (String, String) {
-        let known = self.answers.lock().unwrap().get(asked).cloned();
-        known.unwrap_or_else(|| {
-            if asked.starts_with("search/") {
-                ("200 OK".into(), json!({"results": []}).to_string())
-            } else {
-                ("404 Not Found".into(), String::new())
-            }
-        })
-    }
-
-    fn says(&self, asked: &str, body: Value) {
-        self.raw(asked, "200 OK", &body.to_string());
-    }
-
-    fn raw(&self, asked: &str, status: &str, body: &str) {
-        let answer = (status.to_owned(), body.to_owned());
-        self.answers.lock().unwrap().insert(asked.into(), answer);
-    }
-
-    fn asked(&self) -> Vec<String> {
-        std::mem::take(&mut self.asked.lock().unwrap())
-    }
-
-    /// A film TMDB knows by its title and year.
-    fn film(&self, id: u64, title: &str, year: u32) {
-        let query = title.replace(' ', "%20");
-        self.says(
-            &format!("search/movie?query={query}&primary_release_year={year}"),
-            json!({"results": [{"id": id, "title": title, "release_date": format!("{year}-01-01")}]}),
-        );
-        self.says(&format!("movie/{id}"), json!({"title": title}));
-    }
-}
-
-/// "search/movie?query=A" of "/3/search/movie?language=fr-FR&query=A".
-fn short(target: &str) -> String {
-    let target = target
-        .trim_start_matches("/3/")
-        .replace("language=fr-FR&", "")
-        .replace("?language=fr-FR", "");
-    match target.split_once("append_to_response") {
-        Some((path, _)) => path.trim_end_matches(['?', '&']).to_owned(),
-        None => target,
-    }
 }
 
 /// A server's store that has listed these files, and what completes it.
