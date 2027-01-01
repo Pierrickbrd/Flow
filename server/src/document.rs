@@ -17,8 +17,6 @@ const EPISODES: usize = 5000;
 const TEXT: usize = 2000;
 const GENRES: usize = 20;
 const CREATORS: usize = 20;
-/// Raised when a field is added: what was kept of an older one is asked of TMDB again.
-const VERSION: u32 = 1;
 const ANIMATION: u64 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +55,8 @@ impl Category {
 }
 
 /// Images are names of TMDB, without their slash: `is_image_name` holds for each. A field
-/// added later is left empty in what was kept before it, which stays readable.
+/// added later is left empty in what was kept before it, which stays readable: raise `VERSION`
+/// of store/works.rs for it to be asked again.
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
@@ -86,9 +85,6 @@ pub struct Document {
     pub creators: Vec<String>,
     /// As France rates it.
     pub certification: Option<String>,
-    /// Of the server that kept it, not given by the API.
-    #[serde(skip_serializing_if = "is_unset")]
-    pub version: u32,
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -161,13 +157,7 @@ impl Document {
             end_year: end_year(details),
             creators: creators(details),
             certification: certification(details),
-            version: VERSION,
         })
-    }
-
-    /// False for what an older server kept, which lacks what this one reads.
-    pub fn is_current(&self) -> bool {
-        self.version >= VERSION
     }
 
     /// Every image it shows, with the width it is kept at.
@@ -285,10 +275,6 @@ fn year_of(date: &str) -> Option<u32> {
     date.get(..4)?.parse().ok()
 }
 
-fn is_unset(version: &u32) -> bool {
-    *version == 0
-}
-
 /// TMDB answers 0 for what nobody voted on.
 fn rating(details: &Value) -> Option<f32> {
     details["vote_count"].as_u64().filter(|&votes| votes > 0)?;
@@ -316,7 +302,10 @@ fn creators(details: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A film is rated at each of its releases, a series once.
+/// For its release in cinemas, of those TMDB numbers.
+const CINEMA: u64 = 3;
+
+/// A film is rated at each of its releases, that in cinemas coming first; a series once.
 fn certification(details: &Value) -> Option<String> {
     let french = |key: &str| {
         list(&details[key], "results")
@@ -325,9 +314,12 @@ fn certification(details: &Value) -> Option<String> {
     };
     let film = french("release_dates")
         .flat_map(|country| list(country, "release_dates"))
-        .map(|release| text(release, "certification"));
-    let series = french("content_ratings").map(|country| text(country, "rating"));
-    film.chain(series).find(|rated| !rated.is_empty())
+        .map(|release| (release["type"] != CINEMA, text(release, "certification")));
+    let series = french("content_ratings").map(|country| (false, text(country, "rating")));
+    film.chain(series)
+        .filter(|(_, rated)| !rated.is_empty())
+        .min_by_key(|(elsewhere, _)| *elsewhere)
+        .map(|(_, rated)| rated)
 }
 
 fn image(value: &Value, key: &str) -> Option<String> {

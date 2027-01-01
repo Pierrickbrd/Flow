@@ -9,8 +9,8 @@ use std::{
 use serde::{Serialize, Serializer};
 
 use crate::{
+    markers::Progress,
     names::{self, Recognized},
-    store::Progress,
 };
 
 /// What the player opens: `desktop/src/player.cpp`.

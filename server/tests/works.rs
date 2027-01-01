@@ -18,9 +18,9 @@ use flow_server::{
     document::{Category, Document},
     images::Images,
     library::Library,
-    markers::key_of,
+    markers::{Progress, key_of},
     matching::{Kind, Name},
-    store::{Progress, Store},
+    store::Store,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -191,6 +191,7 @@ async fn a_work_that_cannot_be_read_back_is_not_listed() {
 #[tokio::test]
 async fn a_work_is_given_whole() {
     let setup = two_works().await;
+    let video = setup.video("Salt Road S01E01").await["id"].clone();
 
     let (status, body) = setup.read("/works/tv-9").await;
 
@@ -200,8 +201,12 @@ async fn a_work_is_given_whole() {
         json!({"id": "tv-9", "category": "animes", "title": "Salt Road", "originalTitle": "塩の道",
                "originalLanguage": "ja", "year": 2002, "overview": "", "genres": [], "cast": [],
                "poster": "salt.jpg", "backdrop": null, "logo": null, "imdbId": null,
-               "seasons": [], "rating": null, "runtime": null, "endYear": null, "creators": [],
-               "certification": null, "resume": null})
+               "seasons": [{"number": 1, "title": "", "episodes": [
+                   {"number": 1, "title": "", "overview": "", "still": null, "runtime": null,
+                    "airDate": null, "video": video, "progress": null, "seen": false}]}],
+               "rating": null, "runtime": null, "endYear": null, "creators": [],
+               "certification": null,
+               "resume": {"video": video, "season": 1, "episode": 1, "position": 0.0}})
     );
     for unknown in ["/works/tv-1", "/works/nonsense"] {
         let (status, body) = setup.read(unknown).await;

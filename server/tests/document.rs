@@ -223,7 +223,10 @@ fn a_film_keeps_its_rating_runtime_directors_and_french_certification() {
         ]},
         "release_dates": {"results": [
             {"iso_3166_1": "US", "release_dates": [{"certification": "R"}]},
-            {"iso_3166_1": "FR", "release_dates": [{"certification": ""}, {"certification": "12"}]},
+            {"iso_3166_1": "FR", "release_dates": [
+                {"certification": "", "type": 3}, {"certification": "16", "type": 4},
+                {"certification": "12", "type": 3}, {"certification": "10", "type": 3},
+            ]},
         ]},
     }))
     .unwrap();
@@ -233,6 +236,19 @@ fn a_film_keeps_its_rating_runtime_directors_and_french_certification() {
     assert_eq!(film.end_year, None);
     assert_eq!(film.creators, ["Ana", "Cy"]);
     assert_eq!(film.certification.as_deref(), Some("12"));
+}
+
+#[test]
+fn a_film_rated_in_france_but_not_for_the_cinema_keeps_the_first_it_has() {
+    let film = Document::of(&json!({
+        "title": "A",
+        "release_dates": {"results": [{"iso_3166_1": "FR", "release_dates": [
+            {"certification": "", "type": 3}, {"certification": "16", "type": 4},
+            {"certification": "12"},
+        ]}]},
+    }));
+
+    assert_eq!(film.unwrap().certification.as_deref(), Some("16"));
 }
 
 #[test]
@@ -294,12 +310,4 @@ fn no_more_than_twenty_creators_are_kept() {
     let series = Document::of(&json!({"name": "Salt Road", "created_by": created_by})).unwrap();
 
     assert_eq!(series.creators.len(), 20);
-}
-
-#[test]
-fn what_was_kept_by_an_older_server_is_not_current() {
-    let old: Document = serde_json::from_str(r#"{"title": "A"}"#).unwrap();
-
-    assert!(!old.is_current());
-    assert!(Document::of(&json!({"title": "A"})).unwrap().is_current());
 }

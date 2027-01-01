@@ -16,8 +16,8 @@ use flow_server::{
     enrich::Enricher,
     images::Images,
     library::Library,
-    markers,
-    store::{Progress, Store},
+    markers::{self, Progress},
+    store::Store,
     tmdb::{Tmdb, token},
 };
 use rusqlite::Connection;

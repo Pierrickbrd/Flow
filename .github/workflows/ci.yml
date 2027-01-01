@@ -239,9 +239,10 @@ jobs:
           curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600,"age":0}' \
             "http://127.0.0.1:8482/videos/$id/progress"
           curl -fsS http://127.0.0.1:8482/videos | grep -F '"progress"'
-          # A work for the film and one for the show, written as TMDB's answers would have left it, so that
-          # /works/{id} is checked without a token or the internet. Their markers are written
-          # as just asked, so that no service is asked about them: a double episode has none.
+          # A work for the film and one for the show, written as TMDB's answers would have left
+          # them, so that /works/{id} is checked without a token or the internet. The marker of
+          # the film is written as just asked, so that no service is asked about it; none ever is
+          # about a double episode, all the show has.
           python3 - <<'PY'
           import os, sqlite3, time
           database = sqlite3.connect(os.path.join(os.environ["FLOW_DATA"], "flow.db"), timeout=10)

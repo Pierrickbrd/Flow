@@ -1,17 +1,23 @@
 //! What the screens show of the works, from what is kept and what is on the disk: the rules,
 //! apart from what is asked and read.
 
-use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::PathBuf,
+};
 
 use serde::Serialize;
 
 use crate::{
     document::{self, Category, Document},
-    markers::{Key, key_of},
+    markers::{Key, Progress, key_of},
     matching::{Kind, parse_work},
     names::{Recognized, recognize},
-    store::Progress,
 };
+
+/// The most episodes one file adds to those TMDB lists: its name may claim any number.
+const MADE_UP: u32 = 100;
 
 /// A video that is there.
 #[derive(Clone, Debug)]
@@ -59,7 +65,7 @@ impl State {
 /// A season and an episode, in the order they are watched.
 type Place = (u32, u32);
 
-/// A film or an episode TMDB lists, on the disk or not.
+/// A film, or an episode: TMDB lists it, or it is on the disk, or both.
 #[derive(Clone, Debug)]
 pub struct Card {
     /// None for a film.
@@ -73,7 +79,7 @@ impl Card {
     }
 }
 
-/// The one card of a film, or those of a series in the order of its document. `files` are those
+/// The one card of a film, or those of a series in order, each episode once. `files` are those
 /// of this work; `credits` is where the end credits start, when known.
 pub fn cards(
     work: &str,
@@ -90,7 +96,20 @@ pub fn cards(
         return vec![Card { place: None, state }];
     }
     let held = by_season(&files);
-    let card = |season: u32, episode: u32| {
+    let listed = (document.seasons.iter()).flat_map(|season| {
+        season
+            .episodes
+            .iter()
+            .map(|its| (season.number, its.number))
+    });
+    // Numbered otherwise than by TMDB, or not there yet: nothing on the disk is left out.
+    let made_up = held.iter().flat_map(|(&season, files)| {
+        files.iter().flat_map(move |&(first, last, _)| {
+            (first..=last.min(first.saturating_add(MADE_UP - 1))).map(move |its| (season, its))
+        })
+    });
+    let places: BTreeSet<Place> = listed.chain(made_up).collect();
+    let card = |(season, episode): Place| {
         let mut files = held.get(&season).into_iter().flatten();
         let file = files.find(|(first, last, _)| (*first..=*last).contains(&episode));
         Card {
@@ -98,15 +117,7 @@ pub fn cards(
             state: state(file.map(|(.., file)| *file)).unwrap_or_default(),
         }
     };
-    let seasons = document.seasons.iter();
-    seasons
-        .flat_map(|season| {
-            season
-                .episodes
-                .iter()
-                .map(|its| card(season.number, its.number))
-        })
-        .collect()
+    places.into_iter().map(card).collect()
 }
 
 /// The files of each season in the same order, with the first and the last episode of each: a
@@ -193,7 +204,7 @@ pub struct Page {
     resume: Option<Resume>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 struct Season {
     number: u32,
     title: String,
@@ -218,27 +229,40 @@ pub fn page(
 ) -> Page {
     let cards = cards(&id, &document, files, credits);
     let resume = to_take_up(&cards).and_then(Resume::of);
-    // Only the database needs to know which server kept it.
-    document.version = 0;
-    let seasons = std::mem::take(&mut document.seasons);
-    let (film, episodes): (Vec<Card>, Vec<Card>) =
-        cards.into_iter().partition(|card| card.place.is_none());
-    let mut states = episodes.into_iter().map(|card| card.state);
-    let seasons = seasons.into_iter().map(|season| Season {
-        number: season.number,
-        title: season.title,
-        // The episodes first: `zip` would otherwise take one state too many at the end of each.
-        episodes: (season.episodes.into_iter())
-            .zip(states.by_ref())
-            .map(|(episode, state)| Episode { episode, state })
-            .collect(),
-    });
+    let mut listed = HashMap::new();
+    let mut seasons: BTreeMap<u32, Season> = BTreeMap::new();
+    for document::Season {
+        number,
+        title,
+        episodes,
+    } in std::mem::take(&mut document.seasons)
+    {
+        listed.extend(episodes.into_iter().map(|its| ((number, its.number), its)));
+        seasons.entry(number).or_default().title = title;
+    }
+    let mut film = None;
+    for Card { place, state } in cards {
+        let Some((season, number)) = place else {
+            film = Some(state);
+            continue;
+        };
+        let episode = listed.remove(&(season, number));
+        let episode = episode.unwrap_or_else(|| document::Episode {
+            number,
+            ..document::Episode::default()
+        });
+        let episodes = &mut seasons.entry(season).or_default().episodes;
+        episodes.push(Episode { episode, state });
+    }
+    for (number, season) in &mut seasons {
+        season.number = *number;
+    }
     Page {
-        seasons: seasons.collect(),
         id,
         category: category.as_str(),
         document,
-        film: film.into_iter().next().map(|card| card.state),
+        seasons: seasons.into_values().collect(),
+        film,
         resume,
     }
 }

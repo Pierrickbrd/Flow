@@ -8,7 +8,8 @@ use std::{
 
 use flow_server::{
     library::{Library, Listing},
-    store::{Progress, Store},
+    markers::Progress,
+    store::Store,
 };
 use rusqlite::Connection;
 

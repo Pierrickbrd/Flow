@@ -27,8 +27,8 @@ use tower_http::services::ServeFile;
 use crate::{
     images::Images,
     library::{Library, Listing, is_gone, is_identifier},
-    markers::key_of,
-    store::{Progress, Store, StoreError},
+    markers::{Progress, key_of},
+    store::{Store, StoreError},
     tmdb::Tmdb,
 };
 

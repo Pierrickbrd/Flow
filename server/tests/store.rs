@@ -6,7 +6,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use flow_server::store::{Progress, Store, is_permanent};
+use flow_server::{
+    document::{Category, Document},
+    markers::Progress,
+    store::{Store, is_permanent},
+};
 use rusqlite::Connection;
 
 mod common;
@@ -310,4 +314,32 @@ fn a_checkpoint_leaves_everything_in_the_database_file_while_it_is_open() {
     let copy = Folder::new();
     fs::copy(folder.0.join("flow.db"), copy.0.join("flow.db")).unwrap();
     assert_eq!(position(&Store::open(&copy.0).unwrap()), Some(100.0));
+}
+
+#[test]
+fn a_work_says_whether_this_server_reads_as_much_of_it_as_what_kept_it() {
+    let folder = Folder::new();
+    let store = Store::open(&folder.0).unwrap();
+    let document = Document {
+        title: "Low Tide".into(),
+        rating: Some(7.8),
+        ..Document::default()
+    };
+    store
+        .save_work("movie-7", Category::Films, &document, 0)
+        .unwrap();
+
+    let kept = store.work("movie-7").unwrap().unwrap();
+    assert_eq!((kept.document, kept.is_current), (document, true));
+
+    // As a server from before `version` left it.
+    Connection::open(folder.0.join("flow.db"))
+        .unwrap()
+        .execute_batch(r#"UPDATE works SET document = '{"title": "Low Tide"}'"#)
+        .unwrap();
+    let kept = store.work("movie-7").unwrap().unwrap();
+    assert_eq!(
+        (&*kept.document.title, kept.is_current),
+        ("Low Tide", false)
+    );
 }

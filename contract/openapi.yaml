@@ -347,7 +347,7 @@ paths:
           $ref: "#/components/responses/NoDatabase"
   /works/{id}:
     get:
-      summary: A work whole, with its seasons and episodes, on the disk or not
+      summary: A work whole, with its seasons and the episodes TMDB lists or the disk has
       operationId: work
       parameters:
         - name: id
@@ -654,7 +654,9 @@ components:
         imdbId:
           type: [string, "null"]
         seasons:
-          description: None for a film
+          description: >
+            By number, none for a film. One TMDB does not list is there when the disk has an episode
+            of it, without a title
           type: array
           items:
             $ref: "#/components/schemas/Season"
@@ -739,6 +741,9 @@ components:
         title:
           type: string
         episodes:
+          description: >
+            By number: those TMDB lists and those on the disk. One it does not list has only its
+            number and its video
           type: array
           items:
             $ref: "#/components/schemas/Episode"

@@ -6,6 +6,7 @@ use std::{
 };
 
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 
 use super::{Store, StoreError, path};
 use crate::{
@@ -56,11 +57,26 @@ fn name_in(row: &Row) -> rusqlite::Result<Option<Name>> {
     }))
 }
 
+/// Raised when a field is added to `Document`: what was kept without it is asked of TMDB again.
+const VERSION: u32 = 1;
+
+/// The column `document`.
+#[derive(Deserialize, Serialize)]
+struct Kept<D> {
+    /// That of the server that wrote it, 0 before there was one.
+    #[serde(default)]
+    version: u32,
+    #[serde(flatten)]
+    document: D,
+}
+
 /// A work as it is kept.
 #[derive(Debug)]
 pub struct Stored {
     pub category: Category,
     pub document: Document,
+    /// False for what an older server kept, which lacks what this one reads.
+    pub is_current: bool,
     pub fetched_at: i64,
 }
 
@@ -277,9 +293,11 @@ impl Store {
             )
             .optional()?;
         Ok(found.and_then(|(category, document, fetched_at)| {
+            let kept: Kept<Document> = serde_json::from_str(&document).ok()?;
             Some(Stored {
                 category: Category::parse(&category)?,
-                document: serde_json::from_str(&document).ok()?,
+                document: kept.document,
+                is_current: kept.version >= VERSION,
                 fetched_at,
             })
         }))
@@ -292,7 +310,8 @@ impl Store {
         document: &Document,
         now: i64,
     ) -> Result<(), StoreError> {
-        let document = serde_json::to_string(document)?;
+        let version = VERSION;
+        let document = serde_json::to_string(&Kept { version, document })?;
         self.database().execute(
             "INSERT OR REPLACE INTO works VALUES (?1, ?2, ?3, ?4)",
             (id, category.as_str(), document, now),

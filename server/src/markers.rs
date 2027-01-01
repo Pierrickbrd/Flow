@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::names::{Recognized, recognize};
@@ -19,6 +20,30 @@ pub fn seen_past(duration: f64, credits: Option<f64>) -> f64 {
     credits
         .filter(|at| (duration / 2.0..=duration).contains(at))
         .unwrap_or(duration * SEEN_PAST)
+}
+
+/// In seconds.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Progress {
+    pub position: f64,
+    pub duration: f64,
+    /// How long ago the position was read, when it could not be told at once. Not given back.
+    #[serde(default, skip_serializing)]
+    pub age: u64,
+}
+
+impl Progress {
+    /// A position within a duration that is one.
+    pub fn is_possible(self) -> bool {
+        self.duration.is_finite()
+            && self.duration > 0.0
+            && (0.0..=self.duration).contains(&self.position)
+    }
+
+    /// `credits` is where the end credits start, when known.
+    pub fn is_seen(self, credits: Option<f64>) -> bool {
+        self.position > seen_past(self.duration, credits)
+    }
 }
 
 /// Whether what was fetched then is to be asked again. A date ahead of the clock by more than

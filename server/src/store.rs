@@ -22,11 +22,10 @@ use std::{
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, config::DbConfig,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::{
     library::{Listing, Video},
-    markers::seen_past,
+    markers::Progress,
     names::{Recognized, recognize},
     view::{File, Left},
 };
@@ -64,30 +63,6 @@ pub fn is_permanent(error: &StoreError) -> bool {
             code,
             Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
         )
-}
-
-/// In seconds.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Progress {
-    pub position: f64,
-    pub duration: f64,
-    /// How long ago the position was read, when it could not be told at once. Not given back.
-    #[serde(default, skip_serializing)]
-    pub age: u64,
-}
-
-impl Progress {
-    /// A position within a duration that is one.
-    pub fn is_possible(self) -> bool {
-        self.duration.is_finite()
-            && self.duration > 0.0
-            && (0.0..=self.duration).contains(&self.position)
-    }
-
-    /// `credits` is where the end credits start, when known.
-    pub fn is_seen(self, credits: Option<f64>) -> bool {
-        self.position > seen_past(self.duration, credits)
-    }
 }
 
 /// The schema version of a database, unless a newer Flow made it.
@@ -409,7 +384,7 @@ impl Store {
         Ok(())
     }
 
-    /// What can be taken up again: past [`seen_past`] a video is seen, and its row stays.
+    /// What can be taken up again: past [`crate::markers::seen_past`] a video is seen, and its row stays.
     /// `credits` is where the end credits start, by video, when known.
     pub fn all(
         &self,
