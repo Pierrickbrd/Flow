@@ -1,5 +1,6 @@
 #include "catalogue.h"
 
+#include <QCollator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -8,8 +9,10 @@
 #include <QRegularExpression>
 #include <QTimer>
 
+#include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <tuple>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -82,6 +85,82 @@ qint64 sinceBoot()
     // No clock of std::chrono counts suspend: steady_clock is CLOCK_MONOTONIC.
     clock_gettime(CLOCK_BOOTTIME, &now); // NOSONAR
     return qint64(now.tv_sec) * 1000 + now.tv_nsec / 1'000'000;
+}
+
+// Notes where a video was left as the server would: past its share, it is seen.
+void note(QVariantMap &progress, const QString &id, double position, double duration)
+{
+    if (position <= duration * seenPast)
+        progress.insert(id, QVariantMap{{u"position"_s, position}, {u"duration"_s, duration}});
+    else
+        progress.remove(id);
+}
+
+// A line of the list: what it shows, and where it goes.
+struct Line {
+    // Of the film or of the series, else the file's name.
+    QString title;
+    int season = 0;
+    int episode = 0;
+    QString shown;
+};
+
+// A video as its name was recognised; its file name when it was not, or not in the types said.
+Line lineOf(const QJsonObject &video, const QString &name)
+{
+    const QString kind = video.value(u"kind"_s).toString();
+    const QString title = video.value(u"title"_s).toString();
+    if (kind == u"film"_s) {
+        const int year = video.value(u"year"_s).toInt(-1);
+        if (!title.isEmpty() && year >= 0) {
+            // A local: gcovr reads the condition as never taken with the string made in the braces.
+            const QString shown = u"%1 (%2)"_s.arg(title, QString::number(year));
+            return {title, 0, 0, shown};
+        }
+    } else if (kind == u"episode"_s) {
+        const QString series = video.value(u"series"_s).toString();
+        const int season = video.value(u"season"_s).toInt(-1);
+        const int episode = video.value(u"episode"_s).toInt(-1);
+        if (!series.isEmpty() && season >= 0 && episode >= 0) {
+            QString numbers = QString::number(episode);
+            if (const int last = video.value(u"lastEpisode"_s).toInt(-1); last > episode)
+                numbers += (season == 0 ? u"-%1"_s : u"-E%1"_s).arg(last);
+            QStringList parts{series,
+                              season == 0 ? Catalogue::tr("Hors série %1").arg(numbers)
+                                          : Catalogue::tr("S%1 E%2").arg(QString::number(season),
+                                                                          numbers)};
+            if (!title.isEmpty())
+                parts.append(title);
+            return {series, season, episode, parts.join(u" · "_s)};
+        }
+    }
+    return {name, 0, 0, name};
+}
+
+// Without its accents: the collator would keep "Lumerin" apart from "Lumérin". Only the accents of
+// alphabets: the mark that tells one kana from another is not one.
+QString unaccented(const QString &title)
+{
+    QString bare = title.normalized(QString::NormalizationForm_D);
+    bare.removeIf([](QChar c) { return c.unicode() >= 0x0300 && c.unicode() <= 0x036F; });
+    return bare;
+}
+
+// By title as the locale sorts, case and accents aside and numbers by their value, then season and episode.
+void sort(QList<std::pair<Line, QVariantMap>> &lines)
+{
+    QCollator collator;
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
+    std::ranges::stable_sort(lines, [&collator](const auto &left, const auto &right) {
+        const Line &a = left.first;
+        const Line &b = right.first;
+        if (const int titles = collator.compare(a.title, b.title); titles != 0)
+            return titles < 0;
+        if (std::tie(a.season, a.episode) != std::tie(b.season, b.episode))
+            return std::tie(a.season, a.episode) < std::tie(b.season, b.episode);
+        return collator.compare(a.shown, b.shown) < 0;
+    });
 }
 
 // Why the list did not come, in words for the screen; empty when it did, and then `answer` is
@@ -164,10 +243,7 @@ void Catalogue::keep(const QString &id, double position, double duration)
         return;
     // As the server will have it: a video chosen again may not wait for the list.
     const QVariantMap before = m_progress;
-    if (at <= duration * seenPast)
-        m_progress.insert(id, QVariantMap{{u"position"_s, at}, {u"duration"_s, duration}});
-    else
-        m_progress.remove(id);
+    note(m_progress, id, at, duration);
     if (m_progress != before)
         emit progressChanged();
     // A list being read again may not know this position yet: asked anew once it has left.
@@ -177,18 +253,28 @@ void Catalogue::keep(const QString &id, double position, double duration)
         emit loadingChanged();
     }
     m_waiting.insert(id, {at, duration, sinceBoot()});
+    m_refused.remove(id);
     if (m_put)
         return;
-    send();
+    // Not send(): what was answered 503 would be tried again every few seconds while a video
+    // plays, and ahead of this one when the window closes.
+    next();
     emit sendingChanged();
 }
 
-// Sends what waits, one request after the other, then asks for the list if it is wanted.
-// A position the server could not take waits for the next call: nothing is tried in a loop.
 void Catalogue::send()
 {
     if (m_put)
         return;
+    m_waiting.insert(m_refused);
+    m_refused.clear();
+    next();
+}
+
+// Sends what waits, one request after the other, then asks for the list if it is wanted.
+// A position the server could not take waits for the next order: nothing is tried in a loop.
+void Catalogue::next()
+{
     if (m_waiting.isEmpty()) {
         if (m_stale) {
             m_stale = false;
@@ -224,7 +310,15 @@ void Catalogue::sent(const QString &id, const Told &told)
     // A 4xx would be refused again, and the list says what the server has instead.
     if (failure == QNetworkReply::NoError || (status >= 400 && status < 500)) {
         m_resent = false;
-        send();
+        next();
+    } else if (status == 503) {
+        // The disk of this video is away, or its folder was emptied, and that may last: the
+        // others and the list do not wait for it.
+        m_resent = false;
+        m_failed = sinceBoot();
+        if (!m_waiting.contains(id))
+            m_refused.insert(id, told);
+        next();
     } else {
         if (!m_waiting.contains(id))
             m_waiting.insert(id, told);
@@ -234,7 +328,7 @@ void Catalogue::sent(const QString &id, const Told &told)
         // An idle connection closed by the server as this left on it: once more, and at once,
         // for the window may be waiting to close.
         if (failure == QNetworkReply::RemoteHostClosedError && !std::exchange(m_resent, true))
-            send();
+            next();
     }
     if (!m_put)
         emit sendingChanged();
@@ -270,7 +364,7 @@ void Catalogue::read()
     if (!listed.isArray())
         return finish({}, {}, tr("La réponse du serveur est illisible."));
 
-    QVariantList videos;
+    QList<std::pair<Line, QVariantMap>> lines;
     QVariantMap progress;
     const QJsonArray entries = listed.toArray();
     // Branches left out below: gcovr cannot read a range-for over a QJsonArray.
@@ -280,9 +374,11 @@ void Catalogue::read()
         const QJsonValue name = video.value(u"name"_s);
         if (!isIdentifier(id) || !name.isString())
             continue;
-        videos.append(QVariantMap{{u"id"_s, id},
-                                  {u"name"_s, name.toString()},
-                                  {u"folder"_s, video.value(u"folder"_s).toString()}});
+        Line line = lineOf(video, name.toString());
+        line.title = unaccented(line.title);
+        lines.append({line, QVariantMap{{u"id"_s, id},
+                                        {u"name"_s, line.shown},
+                                        {u"folder"_s, video.value(u"folder"_s).toString()}}});
         // Apart from the videos: a new position must not make the list anew.
         const QJsonObject kept = video.value(u"progress"_s).toObject();
         const double position = kept.value(u"position"_s).toDouble();
@@ -290,12 +386,19 @@ void Catalogue::read()
         if (position > 0 && position < duration)
             progress.insert(id, QVariantMap{{u"position"_s, position}, {u"duration"_s, duration}});
     }
+    sort(lines);
+    QVariantList videos;
+    for (const auto &[line, video] : std::as_const(lines))
+        videos.append(video);
     QStringList skipped;
     const QJsonArray folders = answer.value(u"skipped"_s).toArray();
     for (const QJsonValue &folder : folders) { // GCOVR_EXCL_BR_LINE
         if (folder.isString())
             skipped.append(folder.toString());
     }
+    // The server has an older one, or none, of those it could not take.
+    for (auto told = m_refused.cbegin(); told != m_refused.cend(); ++told)
+        note(progress, told.key(), told->position, told->duration);
     if (m_progress != progress) {
         m_progress = progress;
         emit progressChanged();

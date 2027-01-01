@@ -191,7 +191,7 @@ private slots:
                  int(Qt::PlainText));
         QVERIFY(screens.showing(u"Films"_s));
         QVERIFY(screens.showing(u"Sombre"_s));
-        QVERIFY(screens.showing(u"Dossiers illisibles (2) : Perdu, Illisible"_s));
+        QVERIFY(screens.showing(u"Dossiers illisibles ou vides (2) : Perdu, Illisible"_s));
         QVERIFY(!screens.showing(back));
         QVERIFY(!screens.showing(loading));
     }
@@ -534,6 +534,22 @@ private slots:
         screens.press(Qt::Key_Down);
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.grey() > 70 && screens.grey() < 130, patience);
+    }
+
+    void what_was_recognised_is_listed_read_out_and_given_to_the_player()
+    {
+        Library server;
+        server.others["/videos"].replace(
+            R"("name":"Sombre")",
+            R"("name":"s01e02","kind":"episode","series":"Sombre","season":1,"episode":2)");
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Sombre · S1 E2"_s));
+        QQuickItem *row = screens.showing(u"Sombre · S1 E2"_s)->parentItem()->parentItem();
+        QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Name),
+                 u"Sombre · S1 E2"_s);
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Return);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre · S1 E2"_s});
     }
 
     void a_started_video_says_what_is_left()

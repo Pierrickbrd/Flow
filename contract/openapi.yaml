@@ -56,7 +56,9 @@ paths:
         Under 30 seconds nothing is written, and what was kept stays. Past nine tenths of the
         duration the video is seen: the list no longer gives its progress. A late position, whose
         `age` says it was read before the one kept, changes nothing either; without an age, or
-        with 0, it is always written.
+        with 0, it is always written. What was kept follows a file renamed, moved or replaced,
+        once listed again: to the one file of the same size and date, else to the one new file of
+        the same film or episodes, when no other version of it is there.
       operationId: keepProgress
       parameters:
         - name: id
@@ -196,7 +198,7 @@ paths:
           description: >
             The media folder or the file cannot be read, or the folder is empty or does not
             answer within 30 seconds, or no video listed has this identifier while a
-            subfolder cannot be read: it may be there
+            subfolder is skipped: it may be there. Or the database does not answer
           content:
             application/json:
               schema:
@@ -229,7 +231,9 @@ components:
           items:
             $ref: "#/components/schemas/Video"
         skipped:
-          description: The subfolders that could not be read, relative to the media folder
+          description: >
+            The subfolders that could not be read, or that held videos and are now empty, as an
+            unmounted disk is. Relative to the media folder
           type: array
           items:
             type: string
@@ -249,6 +253,32 @@ components:
           type: string
         size:
           description: In bytes
+          type: integer
+          minimum: 0
+        kind:
+          description: >
+            What the name was recognised as. A film has a title and a year; an episode a series,
+            a season and an episode. Absent, as the fields below, when it was not recognised
+          type: string
+          enum: [film, episode]
+        title:
+          description: Of the film, or of the episode when its name gives one
+          type: string
+        series:
+          type: string
+        year:
+          description: Of the film, or of the series when known
+          type: integer
+        season:
+          description: 0 for the specials
+          type: integer
+          minimum: 0
+        episode:
+          description: Its number, the first when the file holds several
+          type: integer
+          minimum: 0
+        lastEpisode:
+          description: The last, when the file holds several
           type: integer
           minimum: 0
         progress:

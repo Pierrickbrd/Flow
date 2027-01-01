@@ -10,10 +10,13 @@ The application's packages are made for Ubuntu 24.04 and 26.04.
 The application asks the server on this computer, `http://127.0.0.1:8482`; `FLOW_SERVER` names
 another address.
 
+Its list names each video by what its file and folders say: "Series · S1 E2 · Title" for an episode, "Title (year)"
+for a film, and the file name when they say neither. It is sorted by series or film title, then season and episode.
+
 The server is told its folder at installation, `./install.sh server --media /path/to/videos`;
 an update keeps it. Its account, `flow`, must be able to read the folder.
 
-The server keeps where each video was left in `/var/lib/flow`; started by hand, it takes that
+The server keeps the videos it has seen, and where each was left, in `/var/lib/flow`; started by hand, it takes that
 folder from `FLOW_DATA`. The application shows what is left of a started video and takes it up
 five seconds before. Removing or purging `flow-server` keeps `/var/lib/flow`, and the positions with it: deleting
 that folder by hand forgets them.

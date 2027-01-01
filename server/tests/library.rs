@@ -6,7 +6,7 @@ use std::{
         ffi::OsStrExt,
         fs::{PermissionsExt, symlink},
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -47,7 +47,7 @@ fn videos_of_every_subfolder_are_listed_in_order() {
     folder.file("series/Show/Season 1/e2.mkv");
     folder.file("series/Show/Season 1/e1.mkv");
     folder.file("films/b.mp4");
-    let root = folder.file("z.mkv");
+    folder.file("z.mkv");
 
     let listing = folder.listing();
 
@@ -61,7 +61,8 @@ fn videos_of_every_subfolder_are_listed_in_order() {
         ]
     );
     assert_eq!(listing.videos[0].size, 4);
-    assert_eq!(listing.videos[0].path, root);
+    assert_eq!(listing.videos[0].path, Path::new("z.mkv"));
+    assert_eq!(listing.videos[1].path, Path::new("films/b.mp4"));
     assert!(listing.skipped.is_empty());
 }
 
@@ -110,9 +111,9 @@ fn an_identifier_stays_the_same_from_one_reading_to_the_next() {
     assert_eq!(first[0].id, "44f961b5371f2a28");
     assert_eq!(first[0].id, second[0].id);
     assert_ne!(first[0].id, first[1].id);
-    let found = folder.library().find(&first[1].id).unwrap().unwrap();
+    let found = folder.listing().find(&first[1].id).unwrap().unwrap();
     assert_eq!(found.path, first[1].path);
-    assert!(folder.library().find("../a.mkv").unwrap().is_none());
+    assert!(folder.listing().find("../a.mkv").unwrap().is_none());
 }
 
 #[test]
@@ -123,8 +124,8 @@ fn a_name_that_is_not_utf8_is_still_listed_and_found() {
     let video = folder.listing().videos.remove(0);
 
     assert_eq!(video.name, "caf\u{fffd}");
-    let found = folder.library().find(&video.id).unwrap().unwrap();
-    assert_eq!(found.path, path);
+    let found = folder.listing().find(&video.id).unwrap().unwrap();
+    assert_eq!(folder.library().file(&found.path).unwrap(), Some(path));
 }
 
 #[test]
@@ -135,7 +136,7 @@ fn a_folder_that_is_not_there_is_an_error() {
     let error = library.videos().unwrap_err();
 
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    assert!(library.find("0").is_err());
+    assert!(library.file(Path::new("a.mkv")).unwrap().is_none());
 }
 
 #[test]
@@ -163,12 +164,8 @@ fn a_subfolder_that_cannot_be_read_is_skipped() {
     let root = fs::read_dir(&locked).is_ok();
 
     let listing = folder.library().videos();
-    // What was read is found all the same; what was not may be in what could not be.
-    let unknown = folder.library().find("0").map(|_| ());
-    let found = listing
-        .as_ref()
-        .ok()
-        .and_then(|listing| folder.library().find(&listing.videos[0].id).ok()?);
+    let again = [(); 2].map(|()| folder.library().videos());
+    let closed = folder.library().file(Path::new("locked/inner/a.mkv"));
     mode(&locked, 0o755);
     mode(&shut, 0o755);
 
@@ -177,12 +174,64 @@ fn a_subfolder_that_cannot_be_read_is_skipped() {
     }
     let listing = listing.unwrap();
     assert_eq!(names(&listing), [("", "kept")]);
-    assert_eq!(listing.skipped, ["locked/inner", "shut\nforged"]);
+    assert_eq!(
+        listing.skipped,
+        ["locked/inner", "shut\nforged"].map(PathBuf::from)
+    );
+    assert_eq!(closed.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    // What was read is found all the same; what was not may be in what could not be.
+    let [known, unknown] = again.map(Result::unwrap);
+    let found = known.find(&listing.videos[0].id).unwrap();
     assert_eq!(found.unwrap().name, "kept");
     assert_eq!(
-        unknown.unwrap_err().to_string(),
+        unknown.find("0").unwrap_err().to_string(),
         r#"could not be looked into: ["locked/inner", "shut\nforged"]"#
     );
+}
+
+#[test]
+fn only_an_ordinary_file_reached_through_no_link_is_given_to_open() {
+    let outside = Folder::new();
+    outside.file("a.mkv");
+    let folder = Folder::new();
+    let film = folder.file("films/a.mkv");
+    fs::create_dir(folder.0.join("folder.mkv")).unwrap();
+    symlink(&film, folder.0.join("link.mkv")).unwrap();
+    symlink(&outside.0, folder.0.join("linked")).unwrap();
+    let file = |path: &str| folder.library().file(Path::new(path)).unwrap();
+
+    assert_eq!(file("films/a.mkv"), Some(film));
+    for other in [
+        "folder.mkv",
+        "link.mkv",
+        "linked/a.mkv",
+        "gone.mkv",
+        "films/a.mkv/b.mkv",
+    ] {
+        assert_eq!(file(other), None, "{other}");
+    }
+    // Even to an ordinary file: a path that is not below the root.
+    for outside in [
+        outside.0.join("a.mkv"),
+        folder.0.join("films/../films/a.mkv"),
+    ] {
+        assert_eq!(folder.library().file(&outside).unwrap(), None);
+    }
+    let none = Library::new(None).file(Path::new("films/a.mkv"));
+    assert_eq!(none.unwrap(), None);
+}
+
+#[test]
+fn only_a_folder_with_nothing_at_all_in_it_is_empty() {
+    let folder = Folder::new();
+    folder.file("films/a.mkv");
+    folder.file("other/.hidden");
+    fs::create_dir_all(folder.0.join("disk/inner")).unwrap();
+
+    let listing = folder.listing();
+
+    assert_eq!(listing.empty, [PathBuf::from("disk/inner")]);
+    assert!(listing.skipped.is_empty());
 }
 
 #[test]
@@ -213,7 +262,7 @@ fn only_a_video_is_looked_at_closer_than_its_type() {
     if root {
         return;
     }
-    assert_eq!(listing.unwrap().skipped, ["films"]);
+    assert_eq!(listing.unwrap().skipped, [PathBuf::from("films")]);
 }
 
 #[test]

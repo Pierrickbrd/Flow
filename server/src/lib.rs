@@ -3,6 +3,7 @@
 pub mod api;
 pub mod config;
 pub mod library;
+pub mod names;
 pub mod serve;
 pub mod store;
 

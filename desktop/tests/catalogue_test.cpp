@@ -82,6 +82,26 @@ private:
         return catalogue.videos().isEmpty() ? catalogue.error() : u"videos were given"_s;
     }
 
+    // The names listed for videos of these fields.
+    static QStringList shownFor(const QStringList &videos)
+    {
+        QStringList entries;
+        for (const QString &fields : videos) {
+            const QString id = QString::number(entries.size()).rightJustified(16, u'0');
+            entries.append(u"{\"id\":\"%1\",%2}"_s.arg(id, fields));
+        }
+        FakeServer server(httpResponse(
+            (u"{\"videos\":["_s + entries.join(u',') + u"]}"_s).toUtf8()));
+        qputenv("FLOW_SERVER", server.address());
+        Catalogue catalogue;
+        catalogue.reload();
+        [&] { QTRY_VERIFY(!catalogue.loading()); }();
+        QStringList names;
+        for (const QVariant &video : catalogue.videos())
+            names.append(video.toMap().value(u"name"_s).toString());
+        return names;
+    }
+
 private slots:
     void cleanup() { qunsetenv("FLOW_SERVER"); }
 
@@ -112,6 +132,57 @@ private slots:
         QCOMPARE(loading.size(), 2);
         QVERIFY(server.requests.first().startsWith("GET /videos HTTP/1.1\r\n"));
         QVERIFY(server.requests.first().contains("\r\nAccept-Encoding: identity\r\n"));
+    }
+
+    void what_was_recognised_is_shown_in_the_order_of_titles_seasons_and_episodes()
+    {
+        const QLocale before;
+        QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
+        const QStringList videos = {
+            uR"("name":"a","kind":"episode","series":"Zèbre","season":2,"episode":1)"_s,
+            uR"("name":"b","kind":"episode","series":"Zèbre","season":1,"episode":10)"_s,
+            uR"("name":"c","kind":"episode","series":"zèbre","season":1,"episode":2,"title":"%1")"_s,
+            uR"("name":"d","kind":"episode","series":"Zèbre","season":1,"episode":1,"lastEpisode":2)"_s,
+            uR"("name":"e","kind":"episode","series":"Zèbre","season":0,"episode":3,"title":"Noël")"_s,
+            uR"("name":"f","kind":"episode","series":"Zèbre","season":0,"episode":4,"lastEpisode":5)"_s,
+            uR"("name":"g","kind":"film","title":"Étoile","year":1999)"_s,
+            uR"("name":"h","kind":"film","title":"alpha %2","year":2000)"_s,
+            uR"("name":"Film 10")"_s,
+            uR"("name":"Film 2")"_s,
+            uR"("name":"Zoo","kind":"film","title":"Zoo","year":2001)"_s,
+            uR"("name":"Zoo","kind":"film","title":"Zoo","year":1990)"_s};
+        const QStringList shown = shownFor(videos);
+        QLocale::setDefault(before);
+        QCOMPARE(shown, QStringList({u"alpha %2 (2000)"_s, u"Étoile (1999)"_s, u"Film 2"_s,
+                                     u"Film 10"_s, u"Zèbre · Hors série 3 · Noël"_s,
+                                     u"Zèbre · Hors série 4-5"_s, u"Zèbre · S1 E1-E2"_s,
+                                     u"zèbre · S1 E2 · %1"_s, u"Zèbre · S1 E10"_s,
+                                     u"Zèbre · S2 E1"_s, u"Zoo (1990)"_s, u"Zoo (2001)"_s}));
+    }
+
+    void titles_that_differ_by_their_accents_are_one_in_the_order()
+    {
+        const QStringList videos = {
+            uR"("name":"a","kind":"episode","series":"Lumérin","season":1,"episode":1)"_s,
+            uR"("name":"b","kind":"episode","series":"Lumerin","season":1,"episode":2)"_s,
+            uR"("name":"c","kind":"episode","series":"Lumérin","season":1,"episode":3)"_s};
+        QCOMPARE(shownFor(videos), QStringList({u"Lumérin · S1 E1"_s, u"Lumerin · S1 E2"_s,
+                                                u"Lumérin · S1 E3"_s}));
+    }
+
+    void a_field_of_the_wrong_type_leaves_the_file_name()
+    {
+        const QStringList videos = {
+            uR"("name":"1","kind":7,"title":"T","year":2000)"_s,
+            uR"("name":"2","kind":"clip","title":"T","year":2000)"_s,
+            uR"("name":"3","kind":"film","title":3,"year":2000)"_s,
+            uR"("name":"4","kind":"film","title":"T","year":"2000")"_s,
+            uR"("name":"5","kind":"episode","series":[],"season":1,"episode":1)"_s,
+            uR"("name":"6","kind":"episode","series":"S","season":"1","episode":1)"_s,
+            uR"("name":"7","kind":"episode","series":"S","season":1,"episode":1.5)"_s,
+            uR"("name":"8","kind":"episode","series":"S","season":1,"episode":1,"title":4,"lastEpisode":"2")"_s};
+        QCOMPARE(shownFor(videos), QStringList({u"1"_s, u"2"_s, u"3"_s, u"4"_s, u"5"_s, u"6"_s,
+                                                u"7"_s, u"S · S1 E1"_s}));
     }
 
     void a_field_it_does_not_know_is_passed_over()
@@ -502,7 +573,7 @@ private slots:
         catalogue.keep(u"0000000000000001"_s, 40, 100);
         catalogue.refresh();
         QTRY_COMPARE(server.held.size(), 1);
-        server.held[0]->write(httpResponse({}, "503 Service Unavailable"));
+        server.held[0]->write(httpResponse({}, "500 Internal Server Error"));
         // Nothing is tried in a loop, and no list is read over what was not kept.
         QTRY_VERIFY(!catalogue.sending());
         QVERIFY(!catalogue.loading());
@@ -513,6 +584,97 @@ private slots:
         QCOMPARE(server.requests[1], "PUT /videos/0000000000000001/progress HTTP/1.1");
         QCOMPARE(unaged(server.bodies[1]), R"({"duration":100,"position":40})");
         QCOMPARE(server.requests[2], "GET /videos HTTP/1.1");
+    }
+
+    void a_position_answered_503_holds_back_neither_the_others_nor_the_list()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        const QString first = u"0000000000000001"_s;
+        catalogue.keep(first, 40, 100);
+        catalogue.keep(u"0000000000000002"_s, 50, 100);
+        catalogue.refresh();
+        // Its folder is empty, or its disk away: that may last.
+        const QByteArray away = httpResponse({}, "503 Service Unavailable");
+        QTRY_COMPARE(server.held.size(), 1);
+        server.held[0]->write(away);
+        QTRY_COMPARE(server.held.size(), 2);
+        QCOMPARE(server.requests[1], "PUT /videos/0000000000000002/progress HTTP/1.1");
+        server.held[1]->write(httpResponse({}, "204 No Content"));
+        QTRY_COMPARE(server.held.size(), 3);
+        QCOMPARE(server.requests[2], "GET /videos HTTP/1.1");
+        // What the server has is older than what it could not take.
+        server.held[2]->write(httpResponse(
+            R"({"videos":[{"id":"0000000000000001","name":"a",)"
+            R"("progress":{"position":30,"duration":100}}]})"));
+        QTRY_COMPARE(catalogue.videos().size(), 1);
+        QCOMPARE(catalogue.progress()[first].toMap()[u"position"_s], 40.0);
+        QVERIFY(!catalogue.sending());
+
+        // Kept for the next order, and again after it.
+        for (int i = 3; i < 7; i += 2) {
+            catalogue.refresh();
+            QTRY_COMPARE(server.held.size(), i + 1);
+            QCOMPARE(server.requests[i], "PUT /videos/0000000000000001/progress HTTP/1.1");
+            server.held[i]->write(away);
+            QTRY_COMPARE(server.held.size(), i + 2);
+            QCOMPARE(server.requests[i + 1], "GET /videos HTTP/1.1");
+        }
+    }
+
+    void a_position_answered_503_does_not_leave_with_the_next_one_kept()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        catalogue.keep(u"0000000000000001"_s, 40, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        server.held[0]->write(httpResponse({}, "503 Service Unavailable"));
+        QTRY_VERIFY(!catalogue.sending());
+
+        // As the player tells it every few seconds.
+        server.silent = false;
+        for (int position : {50, 60}) {
+            catalogue.keep(u"0000000000000002"_s, position, 100);
+            QTRY_VERIFY(!catalogue.sending());
+        }
+        QCOMPARE(server.requests.size(), 3);
+        QCOMPARE(server.requests[1], "PUT /videos/0000000000000002/progress HTTP/1.1");
+        QCOMPARE(server.requests[2], "PUT /videos/0000000000000002/progress HTTP/1.1");
+
+        catalogue.send();
+        QTRY_COMPARE(server.requests.size(), 4);
+        QCOMPARE(server.requests[3], "PUT /videos/0000000000000001/progress HTTP/1.1");
+    }
+
+    void a_newer_position_replaces_one_answered_503()
+    {
+        FileServer server({});
+        server.silent = true;
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        Catalogue catalogue;
+        const QString id = u"0000000000000001"_s;
+        const QByteArray away = httpResponse({}, "503 Service Unavailable");
+        catalogue.keep(id, 40, 100);
+        QTRY_COMPARE(server.held.size(), 1);
+        // While the other is on its way: it leaves next, and is the one kept.
+        catalogue.keep(id, 50, 100);
+        server.held[0]->write(away);
+        QTRY_COMPARE(server.held.size(), 2);
+        QCOMPARE(unaged(server.bodies[1]), R"({"duration":100,"position":50})");
+        server.held[1]->write(away);
+        QTRY_VERIFY(!catalogue.sending());
+
+        server.silent = false;
+        catalogue.keep(id, 60, 100);
+        QTRY_VERIFY(!catalogue.sending());
+        QCOMPARE(server.bodies.size(), 3);
+        QCOMPARE(unaged(server.bodies[2]), R"({"duration":100,"position":60})");
+        catalogue.send();
+        QVERIFY(!catalogue.sending());
     }
 
     void a_position_that_waited_says_how_long()
@@ -527,7 +689,7 @@ private slots:
         QTRY_COMPARE(server.held.size(), 1);
         // Said of nothing that leaves at once.
         QVERIFY(!server.bodies[0].contains("age"));
-        server.held[0]->write(httpResponse({}, "503 Service Unavailable"));
+        server.held[0]->write(httpResponse({}, "500 Internal Server Error"));
         QTRY_VERIFY(!catalogue.sending());
         QTest::qWait(1100);
         server.silent = false;
