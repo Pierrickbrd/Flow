@@ -15,6 +15,8 @@ FocusScope {
     readonly property int index: Math.max(0, works.findIndex(work => work.id === hero.chosen))
     readonly property var work: works[index] ?? null
     readonly property bool playable: work !== null && work.resume !== null
+    // Whether the keyboard has something to do here.
+    readonly property bool canStop: playable || works.length > 1
 
     // Where the rows begin, over the bottom of the picture.
     readonly property real rows: height - 100
@@ -26,8 +28,15 @@ FocusScope {
         // The keyboard goes from dot to dot.
         const onDots = dots.activeFocus;
         hero.chosen = next.id;
-        if (onDots)
-            points.itemAt(hero.index).forceActiveFocus();
+        hero.settle(onDots);
+    }
+
+    // The keyboard goes to the button, or to the dot of the work shown: when asked, or when
+    // there is no button.
+    function settle(onDots) {
+        const to = onDots || !hero.playable ? points.itemAt(hero.index) : play;
+        if (to)
+            to.focus = true;
     }
 
     function facts(work) {
@@ -43,6 +52,8 @@ FocusScope {
     }
 
     visible: works.length > 0
+    // Once there are dots for them.
+    onWorksChanged: Qt.callLater(() => hero.settle(dots.activeFocus))
     height: Math.max(660, Math.round(width * 660 / 1440))
     Keys.onLeftPressed: hero.turn(-1)
     Keys.onRightPressed: hero.turn(1)
@@ -176,8 +187,11 @@ FocusScope {
                 height: 24
                 label: qsTr("%1, %2 sur %3").arg(hero.works[index]?.title ?? "").arg(index + 1).arg(hero.works.length)
                 // One stop, whatever they are.
-                activeFocusOnTab: current
-                onClicked: hero.chosen = hero.works[index].id
+                activeFocusOnTab: current || activeFocus
+                onClicked: {
+                    hero.chosen = hero.works[index].id;
+                    hero.settle(dots.activeFocus);
+                }
 
                 Rectangle {
                     id: mark

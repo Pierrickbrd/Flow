@@ -570,6 +570,9 @@ private slots:
         catalogue.keep(first, 40, 100);
         catalogue.keep(u"0000000000000002"_s, 50, 100);
         catalogue.refresh();
+        // Of what was kept it can speak before any list; of the others, only after one.
+        QVERIFY(catalogue.knows(first));
+        QVERIFY(!catalogue.knows(u"0000000000000003"_s));
         // Its folder is empty, or its disk away: that may last.
         const QByteArray away = httpResponse({}, "503 Service Unavailable");
         QTRY_COMPARE(server.held.size(), 1);
@@ -585,6 +588,7 @@ private slots:
             R"("progress":{"position":30,"duration":100}}]})"));
         QTRY_COMPARE(catalogue.videos().size(), 1);
         QCOMPARE(catalogue.progress()[first].toMap()[u"position"_s], 40.0);
+        QVERIFY(catalogue.knows(u"0000000000000003"_s));
         QVERIFY(!catalogue.sending());
 
         // Kept for the next order, and again after it.

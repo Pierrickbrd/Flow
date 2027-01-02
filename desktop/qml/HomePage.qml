@@ -22,13 +22,45 @@ FocusScope {
         page.home(home.category);
     }
 
+    // The row the keyboard was on last: it may come back to it, from the player or another
+    // window, without the page moving. None to have it shown again.
+    property Item last
+
+    // The rows, in their order, and whether the keyboard has something to do there.
+    function stops() {
+        return [hero, ...rows.children].map(row => ({ row: row, open: row === hero ? hero.canStop : row.visible }));
+    }
+
     // To the row above or below; false when there is none.
     function step(by) {
-        const rows = [hero, resume, next, recent].filter(row => row.visible && (row !== hero || hero.playable));
-        const at = rows.findIndex(row => row.activeFocus);
-        const to = at < 0 && by < 0 ? undefined : rows[at + by];
+        const open = home.stops().filter(stop => stop.open);
+        const at = open.findIndex(stop => stop.row.activeFocus);
+        const to = at < 0 && by < 0 ? undefined : open[at + by]?.row;
         to?.forceActiveFocus();
         return to !== undefined;
+    }
+
+    // The row that had the keyboard may be gone: the next one takes it, or else the last.
+    function settle() {
+        const all = home.stops();
+        const at = all.findIndex(stop => stop.row.focus);
+        if (all[at]?.open)
+            return;
+        const open = all.filter(stop => stop.open);
+        const to = all.slice(at + 1).find(stop => stop.open) ?? open[open.length - 1];
+        if (!to)
+            return;
+        // Nobody asked to go there: the page does not move.
+        home.last = to.row;
+        to.row.focus = true;
+    }
+
+    // The keyboard is on this row.
+    function arrive(row) {
+        if (row === home.last)
+            return;
+        home.last = row;
+        home.reveal(row);
     }
 
     // Brings a row between the header and the bottom of the window.
@@ -44,8 +76,13 @@ FocusScope {
     onCategoryChanged: {
         glide.stop();
         view.contentY = 0;
+        home.last = null;
+        // From the first row again, once there are some.
+        hero.focus = true;
         home.refresh();
     }
+    // Once the rows have taken it in.
+    onAnswerChanged: Qt.callLater(home.settle)
     Keys.onDownPressed: event => event.accepted = home.step(1)
     Keys.onUpPressed: event => event.accepted = home.step(-1)
 
@@ -61,7 +98,7 @@ FocusScope {
         width: parent?.width ?? 0
         onActiveFocusChanged: {
             if (started.activeFocus)
-                home.reveal(started);
+                home.arrive(started);
         }
         delegate: WideCard {
             required property var modelData
@@ -99,12 +136,13 @@ FocusScope {
 
         Hero {
             id: hero
+            focus: true
             width: parent.width
             works: home.answer.featured ?? []
             onPlay: (video, title, position) => home.play(video, title, position)
             onActiveFocusChanged: {
                 if (hero.activeFocus)
-                    home.reveal(hero);
+                    home.arrive(hero);
             }
         }
 
@@ -137,7 +175,7 @@ FocusScope {
                 model: home.answer.recent ?? []
                 onActiveFocusChanged: {
                     if (recent.activeFocus)
-                        home.reveal(recent);
+                        home.arrive(recent);
                 }
                 delegate: Poster {
                     required property var modelData
@@ -181,7 +219,7 @@ FocusScope {
 
         PillButton {
             anchors.horizontalCenter: parent.horizontalCenter
-            focus: true
+            focus: visible
             // An address that is refused stays so until the application is started again.
             visible: !home.loading && home.error !== "" && String(home.catalogue.server) !== ""
             text: qsTr("Réessayer")

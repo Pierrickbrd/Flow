@@ -47,7 +47,7 @@ Window {
     // A video of the server, from `position`, in seconds.
     function play(id, title, position) {
         // The one played last was left later than the page on the screen may know.
-        if (id === window.videoId)
+        if (id === window.videoId && catalogue.knows(id))
             position = catalogue.progress[id]?.position ?? 0;
         window.address = catalogue.fileUrl(id);
         window.videoId = id;
@@ -187,11 +187,12 @@ Window {
                     pages.pop();
                 header.category = category;
             }
-            Keys.onDownPressed: {
-                pages.forceActiveFocus();
-                if (pages.depth === 0)
-                    home.step(1);
+            // Going back to the page brings its row in sight.
+            onActiveFocusChanged: {
+                if (header.activeFocus)
+                    home.last = null;
             }
+            Keys.onDownPressed: pages.forceActiveFocus()
             Keys.onUpPressed: {}
         }
     }

@@ -153,6 +153,7 @@ void Catalogue::keep(const QString &id, double position, double duration)
     if (at < firstKept)
         return;
     // As the server will have it: a video chosen again may not wait for the list.
+    m_kept.insert(id);
     const QVariantMap before = m_progress;
     note(m_progress, id, at, duration, seenFrom(id));
     if (m_progress != before)
@@ -311,6 +312,7 @@ void Catalogue::read()
         if (folder.isString())
             skipped.append(folder.toString());
     }
+    m_listed = true;
     m_seenFrom = seen;
     // The server has an older one, or none, of those it could not take.
     for (auto told = m_refused.cbegin(); told != m_refused.cend(); ++told)

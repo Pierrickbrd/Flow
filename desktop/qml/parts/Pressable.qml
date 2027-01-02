@@ -12,8 +12,9 @@ Item {
     property bool pressable: true
     readonly property bool hovered: area.containsMouse
 
+    // What is hidden may still have the keyboard.
     function press() {
-        if (control.pressable)
+        if (control.pressable && control.visible)
             control.clicked();
     }
 

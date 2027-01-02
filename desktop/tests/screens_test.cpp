@@ -335,6 +335,123 @@ private slots:
         QCOMPARE(view->property("contentY").toDouble(), place);
     }
 
+    void the_keyboard_starts_on_the_first_row_and_comes_back_to_it_from_the_tabs()
+    {
+        Library server;
+        const QJsonObject mist = started(first, u"Brume"_s, 40, 60, 20);
+        const QJsonArray works{featured(u"tv-1"_s, u"Les Passeurs"_s,
+                                        QJsonObject{{u"video"_s, first}, {u"season"_s, 2},
+                                                    {u"episode"_s, 20}, {u"position"_s, 40}})};
+        server.others["/home"] = home({mist}, {}, {}, works);
+        server.others["/home?category=films"] = home({mist});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        const auto isOn = [&](const QString &title) {
+            const QQuickItem *item = screens.window->activeFocusItem();
+            return item && item->isVisible()
+                && (item->property("text").toString() + item->property("title").toString())
+                       .startsWith(title);
+        };
+        QTRY_VERIFY(isOn(u"Reprendre"_s));
+        screens.press(Qt::Key_Down);
+        QVERIFY(isOn(u"Brume"_s));
+        screens.press(Qt::Key_Up);
+        screens.press(Qt::Key_Up);
+        screens.press(Qt::Key_Down);
+        QVERIFY(isOn(u"Reprendre"_s));
+
+        // A page without anything featured starts on its first row.
+        screens.press(Qt::Key_Down);
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(!screens.showing(u"Les Passeurs"_s) && screens.showing(u"Brume"_s));
+        QTRY_VERIFY(isOn(u"Brume"_s));
+    }
+
+    void back_from_the_player_the_page_stays_where_the_wheel_left_it()
+    {
+        Library server;
+        QJsonArray recent{added(u"movie-3"_s, u"Écume"_s)};
+        server.others["/home"] =
+            home({started(first, u"Brume"_s, 40, 60, 20)},
+                 {started(second, u"Marée"_s, 0, 60, 4)}, recent,
+                 {featured(u"tv-1"_s, u"Les Passeurs"_s, {})});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        auto *view = screens.window->findChild<QQuickItem *>(u"view"_s);
+        QTRY_VERIFY(screens.window->findChild<QQuickItem *>(u"resume"_s)->hasFocus());
+        QTest::qWait(300);
+        // As the wheel does, without its glide.
+        view->setProperty("contentY", 500);
+        screens.click(u"Marée"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        screens.press(Qt::Key_Escape);
+        QVERIFY(screens.showing(u"Marée"_s));
+        QTest::qWait(300);
+        QCOMPARE(view->property("contentY").toDouble(), 500.0);
+    }
+
+    void a_row_that_goes_away_gives_the_keyboard_to_the_next()
+    {
+        Library server;
+        const QJsonObject tide = started(second, u"Marée"_s, 0, 60, 4);
+        server.others["/home"] = home({started(first, u"Brume"_s, 40, 60, 20)}, {tide});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        auto *next = screens.window->findChild<QQuickItem *>(u"next"_s);
+        QTRY_VERIFY(screens.window->findChild<QQuickItem *>(u"resume"_s)->hasFocus());
+        server.others["/home"] = home({}, {tide});
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_VERIFY(!screens.showing(u"Brume"_s));
+        QTRY_VERIFY(next->hasFocus());
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
+    }
+
+    void a_featured_work_with_nothing_to_play_leaves_the_keyboard_on_the_dots()
+    {
+        Library server;
+        const QJsonObject resume{{u"video"_s, first}, {u"season"_s, {}}, {u"episode"_s, {}},
+                                 {u"position"_s, 40}};
+        server.others["/home"] = home({}, {}, {},
+                                      {featured(u"movie-1"_s, u"Écume"_s, resume),
+                                       featured(u"movie-2"_s, u"Grève"_s, {})});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        QTRY_VERIFY(screens.window->activeFocusItem()->property("text").toString()
+                    == u"Reprendre"_s);
+        screens.press(Qt::Key_Right);
+        QVERIFY(screens.showing(u"Grève"_s));
+        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"dot1"_s);
+        screens.press(Qt::Key_Return);
+        QCOMPARE(screens.player->files(), QStringList());
+        screens.press(Qt::Key_Left);
+        QVERIFY(screens.showing(u"Écume"_s));
+    }
+
+    void before_the_list_is_read_a_card_played_again_starts_where_its_page_says()
+    {
+        Library server;
+        server.others["/home?category=films"] = home({started(first, u"Brume"_s, 40, 60)});
+        server.silent = true;
+        const Screens screens;
+        QTRY_COMPARE(server.requests.value(0), "GET /videos HTTP/1.1"_ba);
+        server.silent = false;
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        for (int i = 0; i < 2; ++i) {
+            screens.click(u"Brume"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+            QVERIFY(screens.player->position() >= 34);
+            // Left at once: under the time that is told.
+            screens.player->seek(0);
+            QTRY_VERIFY_WITH_TIMEOUT(screens.player->position() < 20, patience);
+            server.silent = true;
+            screens.press(Qt::Key_Escape);
+            server.silent = false;
+        }
+    }
+
     void each_tab_asks_for_its_category()
     {
         Library server;

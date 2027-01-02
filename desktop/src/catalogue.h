@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -49,6 +50,8 @@ public:
 
     // Where the end credits of a video start, in seconds; 0 when the server says nothing.
     Q_INVOKABLE double seenFrom(const QString &id) const { return m_seenFrom.value(id); }
+    // Whether `progress` speaks for this video: the list was read once, or it was kept here.
+    Q_INVOKABLE bool knows(const QString &id) const { return m_listed || m_kept.contains(id); }
     Q_INVOKABLE void reload();
     // The list again once every position has left, without a word: a failure keeps what is there.
     // While a position cannot be sent, the list is not asked for, unless the server answered 503:
@@ -103,6 +106,8 @@ private:
     // The position that failed last has had its second chance.
     bool m_resent = false;
     QVariantMap m_progress;
+    bool m_listed = false;
+    QSet<QString> m_kept;
     QHash<QString, double> m_seenFrom;
     QVariantList m_videos;
     QStringList m_skipped;
