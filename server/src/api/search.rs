@@ -52,6 +52,7 @@ pub(super) async fn search(
         );
     };
     let Some(tmdb) = app.tmdb.clone() else {
+        // Says "TMDB token": the client tells it from an outage by that.
         return failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "the server has no TMDB token: nothing can be searched",

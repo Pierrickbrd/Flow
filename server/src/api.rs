@@ -70,8 +70,8 @@ static STORE: Semaphore = Semaphore::const_new(1);
 /// The readings of the whole library, one at a time too, apart: a position to keep and a video
 /// to open do not wait for one.
 static LIBRARY: Semaphore = Semaphore::const_new(1);
-/// Positions and corrections are kept in tasks of their own, which the limit on connections
-/// does not count: so many at once, the others are refused and told again later.
+/// Positions are kept in tasks of their own, which the limit on connections does not count: so
+/// many at once, the others are refused and told again later.
 static KEEPS: Semaphore = Semaphore::const_new(8);
 /// A progress or a correction is a few words: more is something else, and so is one slow to
 /// arrive.
@@ -609,6 +609,9 @@ mod tests {
         (folder, app, id)
     }
 
+    /// The places of the corrections are those of all the tests: one at a time takes them.
+    static CORRECTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     fn a_progress() -> Request {
         Request::builder()
             .header(header::CONTENT_TYPE, "application/json")
@@ -655,6 +658,7 @@ mod tests {
     // Here and not in tests/: only from inside can the walk be held back.
     #[tokio::test]
     async fn a_caller_gone_during_the_walk_still_has_its_correction_kept() {
+        let _correcting = CORRECTING.lock().await;
         let (folder, app, id) = one_video("corrected", "Low Tide (2001).mkv");
         let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
         let told = Request::builder()
@@ -678,7 +682,39 @@ mod tests {
 
     // Here and not in tests/: only from inside can the walk be held back.
     #[tokio::test]
+    async fn corrections_that_wait_their_turn_do_not_refuse_a_position() {
+        let _correcting = CORRECTING.lock().await;
+        let (folder, app, id) = one_video("waiting", "Low Tide (2001).mkv");
+        let mut listing = app.library.videos().unwrap();
+        // The store does not know the video yet: the first has to read the folder.
+        let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
+        let corrections: Vec<_> = (0..8)
+            .map(|_| {
+                let told = Request::builder()
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"work":"movie-3"}"#))
+                    .unwrap();
+                let id = extract::Path(id.clone());
+                tokio::spawn(correct::work(State(app.clone()), id, told))
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        app.store.remember(&mut listing).unwrap();
+
+        let kept = keep(State(app.clone()), extract::Path(id), a_progress()).await;
+
+        assert_eq!(kept.status(), StatusCode::NO_CONTENT);
+        drop(places);
+        for correction in corrections {
+            assert_eq!(correction.await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    // Here and not in tests/: only from inside can the walk be held back.
+    #[tokio::test]
     async fn the_correction_made_last_is_the_one_kept() {
+        let _correcting = CORRECTING.lock().await;
         let (folder, app, id) = one_video("in-turn", "Low Tide (2001).mkv");
         let mut listing = app.library.videos().unwrap();
         let name = name_as(&listing.videos[0].path, &listing.videos[0].what).unwrap();
