@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::{About, App, STORE, WAIT, blocking, failure, stored, title_in};
+use super::{About, App, LIBRARY, WAIT, blocking, failure, stored, title_in};
 use crate::{
     document::candidates,
     matching::{Candidate, Kind, work_id},
@@ -104,7 +104,7 @@ fn results(kind: Kind, found: Vec<Candidate>) -> Vec<Value> {
 pub(super) async fn relayed(app: &App, name: String) -> Option<Response> {
     let tmdb = app.tmdb.clone().filter(|tmdb| tmdb.offered(&name))?;
     let sought = name.clone();
-    match stored(&STORE, app, move |store| store.shows(&sought)).await {
+    match stored(&LIBRARY, app, move |store| store.shows(&sought)).await {
         Ok(false) => {}
         Ok(true) => return None,
         Err(answer) => return Some(answer),

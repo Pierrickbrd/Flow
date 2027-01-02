@@ -70,8 +70,8 @@ static STORE: Semaphore = Semaphore::const_new(1);
 /// The readings of the whole library, one at a time too, apart: a position to keep and a video
 /// to open do not wait for one.
 static LIBRARY: Semaphore = Semaphore::const_new(1);
-/// Positions and corrections are kept in tasks of their own, which the limit on connections does not count:
-/// so many at once, the others are refused and told again later.
+/// Positions and corrections are kept in tasks of their own, which the limit on connections
+/// does not count: so many at once, the others are refused and told again later.
 static KEEPS: Semaphore = Semaphore::const_new(8);
 /// A progress or a correction is a few words: more is something else, and so is one slow to
 /// arrive.
@@ -351,8 +351,8 @@ async fn stored<T: Send + 'static>(
     blocking(places, &PROGRESS, WAIT, app.log, work).await
 }
 
-/// The file of a `what`, whole or the part asked for. Its length is that of the file opened here, not of
-/// the one listed. A disk may die in between: it has `wait` to open it.
+/// The file of a `what`, whole or the part asked for. Its length is that of the file opened
+/// here, not of the one listed. A disk may die in between: it has `wait` to open it.
 async fn send(
     log: fn(&str),
     wait: Duration,
@@ -673,6 +673,38 @@ mod tests {
             }
         });
         kept.await.expect("the correction is kept");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    // Here and not in tests/: only from inside can the walk be held back.
+    #[tokio::test]
+    async fn the_correction_made_last_is_the_one_kept() {
+        let (folder, app, id) = one_video("in-turn", "Low Tide (2001).mkv");
+        let mut listing = app.library.videos().unwrap();
+        let name = name_as(&listing.videos[0].path, &listing.videos[0].what).unwrap();
+        let correct = |work: &str| {
+            let told = Request::builder()
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"work": work}).to_string()))
+                .unwrap();
+            let id = extract::Path(id.clone());
+            tokio::spawn(correct::work(State(app.clone()), id, told))
+        };
+
+        // The store does not know the video yet: the first has to read the folder.
+        let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
+        let first = correct("movie-1");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        app.store.remember(&mut listing).unwrap();
+        let last = correct("movie-2");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(places);
+
+        for correction in [first, last] {
+            assert_eq!(correction.await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        let kept = app.store.matched(&name).unwrap().unwrap();
+        assert_eq!(kept.work.as_deref(), Some("movie-2"));
         fs::remove_dir_all(folder).unwrap();
     }
 

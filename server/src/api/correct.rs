@@ -6,6 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::Value;
+use tokio::sync::Semaphore;
 
 use super::{App, BODY_WAIT, KEEPS, STORE, apart, failure, find, no_such_video, object_in, stored};
 use crate::{
@@ -13,6 +14,10 @@ use crate::{
     matching::{is_work_of, names_of},
     store::{Store, StoreError},
 };
+
+/// Corrections go one at a time, in the order they came: one held up by a slow disk would
+/// otherwise be written over a later one.
+static IN_TURN: Semaphore = Semaphore::const_new(1);
 
 /// What came of a correction.
 enum Corrected {
@@ -48,6 +53,7 @@ pub(super) async fn work(
 }
 
 async fn find_and_correct(app: App, id: String, work: Option<String>) -> Response {
+    let _turn = IN_TURN.acquire().await.expect("never closed");
     match find(&app, id.clone()).await {
         Ok(Some(_)) => {}
         Ok(None) => return no_such_video(),

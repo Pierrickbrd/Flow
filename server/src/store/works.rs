@@ -339,15 +339,23 @@ impl Store {
         Ok(names.into_iter().map(work).collect())
     }
 
-    /// Whether a work a name leads to has this image, by a name that is one.
-    pub fn shows(&self, image: &str) -> Result<bool, StoreError> {
-        let shown = self.database().query_row(
-            "SELECT EXISTS (SELECT 1 FROM works JOIN matches ON matches.work = works.id
-             WHERE instr(document, ?1))",
-            [format!("\"{image}\"")],
-            |row| row.get(0),
-        )?;
-        Ok(shown)
+    /// Whether a work a name leads to has this poster.
+    pub fn shows(&self, poster: &str) -> Result<bool, StoreError> {
+        let works = {
+            let database = self.database();
+            let mut query =
+                database.prepare("SELECT id FROM works WHERE id IN (SELECT work FROM matches)")?;
+            let ids = query.query_map((), |row| row.get(0))?;
+            ids.collect::<Result<Vec<String>, _>>()?
+        };
+        // Mostly read already, for a grid.
+        for id in works {
+            let kept = self.work(&id)?;
+            if kept.is_some_and(|kept| kept.document.poster.as_deref() == Some(poster)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// None also for what cannot be read back.

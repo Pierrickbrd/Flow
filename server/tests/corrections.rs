@@ -365,12 +365,12 @@ async fn the_poster_of_a_work_of_the_library_is_not_relayed_before_it_is_kept() 
     let _searching = SEARCHING.lock().await;
     let setup = Setup::new(&[FILM]).knowing();
     for (id, poster) in [(7, "/tide.jpg"), (3, "/chosen.jpg")] {
-        let film =
-            json!({"title": "Low Tide", "release_date": "2001-01-01", "poster_path": poster});
+        let film = json!({"title": "Low Tide", "release_date": "2001-01-01",
+            "poster_path": poster, "backdrop_path": "/wide.jpg"});
         setup.fake.says(&format!("movie/{id}"), film);
     }
     setup.passed().await;
-    let posters = ["tide.jpg", "chosen.jpg"];
+    let posters = ["tide.jpg", "chosen.jpg", "wide.jpg"];
     for name in posters {
         setup.fake.raw(&format!("/w185/{name}"), "200 OK", JPEG);
     }
@@ -384,6 +384,8 @@ async fn the_poster_of_a_work_of_the_library_is_not_relayed_before_it_is_kept() 
     );
     assert_eq!(setup.wakes.try_recv(), Ok(()));
     assert_eq!(setup.image("chosen.jpg").await.status(), StatusCode::OK);
+    // What a work shows elsewhere than as its poster does not count.
+    assert_eq!(setup.image("wide.jpg").await.status(), StatusCode::OK);
 
     // No longer that of a work with videos, it is relayed as any other.
     setup.correct(FILM, json!("movie-3")).await;
