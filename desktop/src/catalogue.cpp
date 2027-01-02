@@ -73,7 +73,7 @@ QString shownAs(const QJsonObject &video, const QString &name)
 } // namespace
 
 Catalogue::Catalogue(QObject *parent, std::chrono::milliseconds timeout)
-    : QObject(parent), m_timeout(timeout), m_server(Server::address())
+    : QObject(parent), m_timeout(timeout)
 {
     if (m_server.isEmpty())
         m_error = Server::badAddress();

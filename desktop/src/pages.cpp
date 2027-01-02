@@ -15,9 +15,9 @@ namespace {
 bool isListOf(const QJsonValue &value, QJsonValue::Type type)
 {
     const QJsonArray entries = value.toArray();
-    return value.isArray()
-        && std::all_of(entries.begin(), entries.end(),
-                       [type](const QJsonValue &entry) { return entry.type() == type; });
+    return value.isArray() && std::ranges::all_of(entries, [type](const QJsonValue &entry) {
+               return entry.type() == type;
+           });
 }
 
 // Whether the answer has the lists its page shows.
@@ -29,9 +29,11 @@ bool isAnswerOf(const QString &path, const QJsonObject &answer)
     };
     if (path == u"/home"_s)
         return lists({u"featured", u"resume", u"next", u"recent"}, QJsonValue::Object);
-    if (path == u"/works"_s)
-        return lists({u"works"}, QJsonValue::Object)
-            && (!answer.contains(u"files"_s) || lists({u"files"}, QJsonValue::Object));
+    if (path == u"/works"_s) {
+        // `files` comes with a search only.
+        const bool files = !answer.contains(u"files"_s) || lists({u"files"}, QJsonValue::Object);
+        return files && lists({u"works"}, QJsonValue::Object);
+    }
     if (path == u"/works/filters"_s)
         return lists({u"genres"}, QJsonValue::String) && lists({u"years"}, QJsonValue::Double);
     if (path == u"/search"_s)
@@ -40,7 +42,7 @@ bool isAnswerOf(const QString &path, const QJsonObject &answer)
     return path == u"/works/"_s + answer.value(u"id"_s).toString()
         && lists({u"seasons", u"cast"}, QJsonValue::Object)
         && lists({u"genres", u"creators"}, QJsonValue::String)
-        && std::all_of(seasons.begin(), seasons.end(), [](const QJsonValue &season) {
+        && std::ranges::all_of(seasons, [](const QJsonValue &season) {
                return isListOf(season.toObject().value(u"episodes"_s), QJsonValue::Object);
            });
 }
@@ -66,7 +68,7 @@ Server::Query given(const Server::Query &query)
 } // namespace
 
 ServerPage::ServerPage(QObject *parent, std::chrono::milliseconds timeout)
-    : QObject(parent), m_timeout(timeout), m_server(Server::address())
+    : QObject(parent), m_timeout(timeout)
 {
     if (m_server.isEmpty())
         m_error = Server::badAddress();
@@ -185,8 +187,9 @@ void ServerPage::show(const QVariantMap &answer, const QString &error)
     const bool changed = m_answer != answer;
     m_answer = answer;
     m_error = error;
-    if (changed)
+    if (changed) {
         emit answerChanged();
+    }
     emit errorChanged();
     emit loadingChanged();
 }

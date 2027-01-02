@@ -56,7 +56,7 @@ private:
 
     QNetworkAccessManager m_network;
     std::chrono::milliseconds m_timeout;
-    QUrl m_server;
+    QUrl m_server = Server::address();
     QNetworkReply *m_reply = nullptr;
     // The last page asked; without an address when there is none.
     QNetworkRequest m_asked;

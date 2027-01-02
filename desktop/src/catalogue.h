@@ -91,7 +91,7 @@ private:
     QNetworkAccessManager m_network;
     // For each request, its whole answer included.
     std::chrono::milliseconds m_timeout;
-    QUrl m_server;
+    QUrl m_server = Server::address();
     QNetworkReply *m_reply = nullptr;
     QNetworkReply *m_put = nullptr;
     // By identifier, what to send next.
