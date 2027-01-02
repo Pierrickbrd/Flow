@@ -244,7 +244,9 @@ void Catalogue::read()
         const QJsonValue name = video.value(u"name"_s);
         if (!Server::isIdentifier(id) || !name.isString())
             continue;
-        videos.append(QVariantMap{{u"id"_s, id}, {u"name"_s, shownAs(video, name.toString())}});
+        videos.append(QVariantMap{{u"id"_s, id},
+                                  {u"name"_s, shownAs(video, name.toString())},
+                                  {u"file"_s, name.toString()}});
         if (const double from = video.value(u"seenFrom"_s).toDouble(); from > 0)
             seen.insert(id, from);
         // Apart from the videos: a new position must not make the list anew.

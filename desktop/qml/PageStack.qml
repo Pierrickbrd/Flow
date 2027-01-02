@@ -17,9 +17,14 @@ FocusScope {
     }
 
     function pop() {
-        const left = stack.current;
-        stack.settle(stack.pages.slice(0, -1));
-        left.destroy();
+        stack.drop(page => page === stack.current);
+    }
+
+    // Leaves those this is true of.
+    function drop(gone) {
+        const left = stack.pages.filter(gone);
+        stack.settle(stack.pages.filter(page => !left.includes(page)));
+        left.forEach(page => page.destroy());
     }
 
     function settle(pages) {

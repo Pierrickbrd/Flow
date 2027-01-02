@@ -96,8 +96,10 @@ private slots:
 
         QCOMPARE(catalogue.error(), QString());
         const QVariantList expected = {
-            QVariantMap{{u"id"_s, u"0123456789abcdef"_s}, {u"name"_s, u"Amélie"_s}},
-            QVariantMap{{u"id"_s, u"fedcba9876543210"_s}, {u"name"_s, u"千と千尋"_s}}};
+            QVariantMap{{u"id"_s, u"0123456789abcdef"_s}, {u"name"_s, u"Amélie"_s},
+                        {u"file"_s, u"Amélie"_s}},
+            QVariantMap{{u"id"_s, u"fedcba9876543210"_s}, {u"name"_s, u"千と千尋"_s},
+                        {u"file"_s, u"千と千尋"_s}}};
         QCOMPARE(catalogue.videos(), expected);
         QCOMPARE(catalogue.skipped(), QStringList{u"Perdu"_s});
         QCOMPARE(videos.size(), 1);

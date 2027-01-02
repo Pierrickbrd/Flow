@@ -10,7 +10,7 @@ FocusScope {
 
     required property Correction correction
     required property string video
-    // The name of the file, without its extension.
+    // The name of the file, without its extension; empty when it is not known.
     required property string file
     // A film takes a film, an episode a series: movie or tv.
     required property string type
@@ -105,8 +105,12 @@ FocusScope {
             height: 16
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideMiddle
-            // What is corrected is the name the episodes were recognised under.
-            text: (dialog.type === "tv" ? qsTr("Ce fichier et ceux du même nom de série : %1") : qsTr("Fichier : %1")).arg(dialog.file)
+            text: {
+                // What is corrected is the name the episodes were recognised under.
+                if (dialog.type === "tv")
+                    return dialog.file === "" ? qsTr("Ce fichier et ceux du même nom de série") : qsTr("Ce fichier et ceux du même nom de série : %1").arg(dialog.file);
+                return dialog.file === "" ? "" : qsTr("Fichier : %1").arg(dialog.file);
+            }
             textFormat: Text.PlainText
             maximumLineCount: 1
             color: Theme.inkSoft

@@ -44,10 +44,10 @@ Window {
             player.stream(window.address, window.name, window.startAt, catalogue.seenFrom(window.videoId));
     }
 
-    // Of a video, as the list has it.
-    function named(id, title) {
+    // A video as the list has it, if it does.
+    function listed(id) {
         // Array.from: under Qt 6.4, the list is only a view of the catalogue's.
-        return Array.from(catalogue.videos).find(video => video.id === id)?.name ?? title;
+        return Array.from(catalogue.videos).find(video => video.id === id);
     }
 
     // A video of the server, from `position`, in seconds.
@@ -57,7 +57,7 @@ Window {
             position = catalogue.progress[id]?.position ?? 0;
         window.address = catalogue.fileUrl(id);
         window.videoId = id;
-        window.name = window.named(id, title);
+        window.name = window.listed(id)?.name ?? title;
         window.startAt = position;
         window.chosen = true;
         if (window.ready)
@@ -120,9 +120,10 @@ Window {
         onSendingChanged: window.written()
         onCorrected: work => {
             shell.endCorrection();
-            // The page of the work it no longer is.
-            if (pages.current instanceof WorkPage && pages.current.workId !== work)
-                pages.pop();
+            // The pages of the work it no longer is: a search may be between two of them.
+            const was = pages.current instanceof WorkPage ? pages.current.workId : work;
+            if (was !== work)
+                pages.drop(page => page.workId === was);
             catalogue.refresh();
             again.restart();
         }
@@ -189,7 +190,7 @@ Window {
                 video: video,
                 type: type,
                 title: title,
-                file: window.named(video, title)
+                file: window.listed(video)?.file ?? ""
             });
             shell.correcting.forceActiveFocus();
         }

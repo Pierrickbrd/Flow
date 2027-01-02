@@ -1987,6 +1987,9 @@ private slots:
     void a_title_is_put_right_by_the_keyboard()
     {
         Mistaken server;
+        server.others["/videos"] =
+            R"({"videos":[{"id":"0000000000000001","name":"<b>ecume</b>.2021","folder":"Films",)"
+            R"("kind":"film","title":"Écume","year":2021}],"skipped":[]})";
         const Screens screens;
         QTRY_VERIFY(screens.showing(u"Écume"_s));
         screens.press(Qt::Key_Return);
@@ -2007,7 +2010,7 @@ private slots:
         QTRY_VERIFY(screens.showing(u"<b>Écume</b> noire"_s));
         QCOMPARE(server.requests.count("GET /search?type=movie&q=%C3%89cume HTTP/1.1"), 1);
         for (const QString &text :
-             {u"Quel est ce titre ?"_s, u"Fichier : <b>Clair</b>"_s, u"Film · 2021"_s,
+             {u"Quel est ce titre ?"_s, u"Fichier : <b>ecume</b>.2021"_s, u"Film · 2021"_s,
               u"Film · 1984 · Black Foam"_s, u"Annuler"_s, u"Valider"_s})
             QVERIFY2(screens.showing(text), qPrintable(text));
 
@@ -2050,6 +2053,35 @@ private slots:
         QVERIFY(screens.window->findChild<QQuickItem *>(u"recent"_s)->hasActiveFocus());
         QTRY_COMPARE_WITH_TIMEOUT(server.requests.mid(asked).count("GET /videos HTTP/1.1"), 2,
                                   patience);
+    }
+
+    void every_page_of_a_work_put_right_is_left()
+    {
+        Mistaken server;
+        // Found by its title, and the list could not be read: the name of its file is not known.
+        server.others["/videos"] = "{}";
+        server.others[found] = QJsonDocument(QJsonObject{
+            {u"works"_s, QJsonArray{added(u"movie-3"_s, u"Écume"_s)}},
+            {u"files"_s, QJsonArray()}}).toJson();
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s));
+        screens.click(u"search"_s);
+        screens.type("i");
+        QTRY_VERIFY(screens.showing(u"Dans ta bibliothèque"_s) && screens.showing(u"2021"_s));
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"correct"_s));
+        screens.click(u"correct"_s);
+        QTRY_VERIFY(screens.showing(u"noire"_s));
+        QVERIFY(!screens.showing(u"Fichier"_s));
+        screens.click(u"noire"_s);
+        screens.click(u"Valider"_s);
+        QTRY_VERIFY(!screens.showing(u"Quel est ce titre ?"_s));
+        QVERIFY(screens.showing(u"Dans ta bibliothèque"_s));
+        screens.press(Qt::Key_Escape);
+        QVERIFY(!screens.showing(u"Ada Brisant"_s));
+        QVERIFY(screens.showing(u"Ajouts récents"_s));
     }
 
     void a_correction_ends_before_it_is_left_and_says_why_it_failed()
@@ -2180,7 +2212,7 @@ private slots:
         // Another title, and one that cannot be sought.
         QQuickItem *field = screens.showing(u"sought"_s);
         field->forceActiveFocus();
-        server.refusal = httpResponse(R"({"error":"no TMDB token"})", "503 Service Unavailable");
+        server.refusal = httpResponse(R"({"error":"away"})", "503 Service Unavailable");
         screens.type("s");
         screens.press(Qt::Key_Return);
         QTRY_VERIFY(screens.showing(u"La recherche sur TMDB est impossible pour l’instant."_s));
