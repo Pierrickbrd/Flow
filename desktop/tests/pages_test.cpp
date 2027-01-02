@@ -1,3 +1,4 @@
+#include "correction.h"
 #include "fileserver.h"
 #include "images.h"
 #include "pages.h"
@@ -14,6 +15,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -236,11 +238,13 @@ private slots:
             QCOMPARE(page.error(), unknown);
             QVERIFY(page.answer().isEmpty());
         }
-        page.correct(u"../health"_s, u"movie-7"_s);
-        QCOMPARE(page.error(), unknown);
-        page.correct(u"0123456789abcdef"_s, u"movie"_s);
-        QCOMPARE(page.error(), unknown);
-        QVERIFY(!page.loading());
+        Correction correction;
+        QSignalSpy failed(&correction, &Correction::failed);
+        correction.send(u"../health"_s, u"movie-7"_s);
+        correction.send(u"0123456789abcdef"_s, u"movie"_s);
+        correction.send(u"0123456789abcdef"_s, {});
+        QCOMPARE(failed.size(), 3);
+        QVERIFY(!correction.sending());
         QCOMPARE(server.requests.size(), 1);
     }
 
@@ -286,18 +290,13 @@ private slots:
         const QByteArray said = R"({"error":"no"})";
         const QByteArray away = httpResponse(said, "503 Service Unavailable");
         const QByteArray missing = httpResponse(said, "404 Not Found");
-        const QString id = u"0123456789abcdef"_s;
         const auto home = [](ServerPage &page) { page.home(); };
         const auto search = [](ServerPage &page) { page.search(u"tv"_s, u"a"_s); };
         const auto work = [](ServerPage &page) { page.work(u"movie-7"_s); };
-        const auto correct = [&id](ServerPage &page) { page.correct(id, u"tv-1"_s); };
         QCOMPARE(errorFor(away, home), u"Le serveur ne peut pas lire sa bibliothèque : no"_s);
-        QCOMPARE(errorFor(away, search), u"La recherche est impossible pour l’instant : no"_s);
-        QCOMPARE(errorFor(away, correct), u"La correction n’a pas été gardée : no"_s);
+        QCOMPARE(errorFor(away, search), u"La recherche sur TMDB est impossible pour l’instant."_s);
         QCOMPARE(errorFor(missing, work), u"Ce titre n’est pas dans la bibliothèque."_s);
-        QCOMPARE(errorFor(missing, correct), u"Ce titre n’est pas dans la bibliothèque."_s);
         QCOMPARE(errorFor(missing, home), u"no"_s);
-        QCOMPARE(errorFor(httpResponse("{}"), correct), u"La réponse du serveur est illisible."_s);
     }
 
     void an_answer_has_its_bounds()
@@ -346,7 +345,10 @@ private slots:
         page.home();
         page.work(u"movie-7"_s);
         page.work(u"x"_s);
-        page.correct(u"0123456789abcdef"_s, {});
+        Correction correction;
+        QSignalSpy failed(&correction, &Correction::failed);
+        correction.send(u"0123456789abcdef"_s, u"movie-7"_s);
+        QCOMPARE(failed.value(0), QVariantList{Server::badAddress()});
         page.reload();
         page.clear();
         QVERIFY(!page.loading());
@@ -354,34 +356,69 @@ private slots:
         QCOMPARE(Server::image(u"a.jpg"_s), QUrl());
     }
 
-    void a_correction_is_told_and_leaves_the_search()
+    void a_correction_is_told_whatever_is_read_meanwhile()
     {
         FileServer server({});
-        server.others = {{"/search?type=movie&q=a", R"({"results":[{"title":"c"}]})"}};
+        server.silent = true;
         qputenv("FLOW_SERVER", server.url({}).toEncoded());
-        ServerPage page;
-        QSignalSpy corrected(&page, &ServerPage::corrected);
-        page.search(u"movie"_s, u"a"_s);
-        QTRY_COMPARE(titleIn(page, u"results"_s), u"c"_s);
-
-        page.correct(u"0123456789abcdef"_s, u"movie-7"_s);
-        QVERIFY(page.loading());
+        Correction correction;
+        QSignalSpy corrected(&correction, &Correction::corrected);
+        QSignalSpy failed(&correction, &Correction::failed);
+        correction.send(u"0123456789abcdef"_s, u"movie-7"_s);
+        QVERIFY(correction.sending());
+        // One at a time: this one is not told.
+        correction.send(u"0123456789abcdef"_s, u"movie-8"_s);
+        QTRY_COMPARE(server.requests.size(), 1);
+        {
+            ServerPage page;
+            page.search(u"movie"_s, u"a"_s);
+            page.reload();
+            page.clear();
+        }
+        QTest::qWait(50);
+        QVERIFY(correction.sending());
+        server.held.first()->write(httpResponse({}, "204 No Content"));
         QTRY_COMPARE(corrected.size(), 1);
-        QVERIFY(!page.loading());
-        QCOMPARE(page.error(), QString());
-        QCOMPARE(titleIn(page, u"results"_s), u"c"_s);
-        QCOMPARE(server.requests.last(), "PUT /videos/0123456789abcdef/work HTTP/1.1"_ba);
-        QCOMPARE(QJsonDocument::fromJson(server.bodies.last()).object(),
+        QCOMPARE(corrected.first(), QVariantList{u"movie-7"_s});
+        QVERIFY(!correction.sending());
+        QCOMPARE(failed.size(), 0);
+        QCOMPARE(server.requests.first(), "PUT /videos/0123456789abcdef/work HTTP/1.1"_ba);
+        QCOMPARE(QJsonDocument::fromJson(server.bodies.first()).object(),
                  QJsonObject({{u"work"_s, u"movie-7"_s}}));
+        QCOMPARE(std::ranges::count_if(server.requests, [](const QByteArray &request) {
+                     return request.startsWith("PUT ");
+                 }), 1);
+    }
 
-        page.correct(u"0123456789abcdef"_s, {});
-        QTRY_COMPARE(corrected.size(), 2);
-        QCOMPARE(QJsonDocument::fromJson(server.bodies.last()).object(),
-                 QJsonObject({{u"work"_s, QJsonValue::Null}}));
-        // Not the correction: the page.
-        page.reload();
-        QTRY_VERIFY(!page.loading());
-        QVERIFY(server.requests.last().startsWith("GET /search?"));
+    void a_correction_that_is_not_kept_says_why_in_french()
+    {
+        const auto errorAfter = [](const QByteArray &reply, std::chrono::milliseconds time) {
+            FakeServer server(reply);
+            qputenv("FLOW_SERVER", server.address());
+            Correction correction(nullptr, time);
+            QSignalSpy corrected(&correction, &Correction::corrected);
+            QSignalSpy failed(&correction, &Correction::failed);
+            correction.send(u"0123456789abcdef"_s, u"tv-1"_s);
+            [&] { QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, patience); }();
+            return corrected.isEmpty() ? failed.value(0).value(0).toString() : QString();
+        };
+        const auto errorFor = [&](const QByteArray &status, const QByteArray &said = "in English") {
+            return errorAfter(httpResponse(R"({"error":")" + said + R"("})", status),
+                              Server::longest);
+        };
+        QCOMPARE(errorFor("400 Bad Request"), u"Ce titre ne convient pas à ce fichier."_s);
+        QCOMPARE(errorFor("404 Not Found"), u"Ce fichier n’est plus dans la bibliothèque."_s);
+        QCOMPARE(errorFor("409 Conflict"),
+                 u"Le nom de ce fichier n’est pas reconnu : il faut d’abord le renommer."_s);
+        QCOMPARE(errorFor("503 Service Unavailable"),
+                 u"La correction n’a pas été gardée : le serveur ne peut pas l’écrire pour l’instant."_s);
+        QVERIFY(errorFor("503 Service Unavailable", "flow.db").startsWith(u"La base de progression"));
+        QVERIFY(errorFor("403 Forbidden").startsWith(u"Le serveur a refusé la demande"));
+        for (const QByteArray &status : {"200 OK"_ba, "500 Internal Server Error"_ba})
+            QCOMPARE(errorFor(status),
+                     u"La correction n’a pas été gardée : le serveur a répondu %1."_s.arg(
+                         QString::fromUtf8(status.first(3))));
+        QCOMPARE(errorAfter({}, 100ms), u"Le serveur n’a pas répondu à temps."_s);
     }
 
     void an_image_has_an_address_by_its_name_only()

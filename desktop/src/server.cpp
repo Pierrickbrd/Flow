@@ -129,7 +129,7 @@ QString Server::failureOf(QNetworkReply &reply, QJsonObject &answer, const QStri
         if (said.contains(u"flow.db"_s))
             return tr("La base de progression du serveur est illisible : mettez de "
                       "côté flow.db, dans son dossier de données, et redémarrez-le.");
-        return status == 503 ? unavailable.arg(said) : said;
+        return status == 503 ? QString(unavailable).replace(u"%1"_s, said) : said;
     }
     if (failure != QNetworkReply::NoError)
         return tr("Le serveur est injoignable : %1").arg(cause);

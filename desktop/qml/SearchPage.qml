@@ -9,6 +9,8 @@ FocusScope {
 
     signal play(string video, string title, double position)
     signal open(string workId)
+    // To say which work this file is: `type` is movie or tv.
+    signal correct(string video, string type, string title)
     // What was entered is there for the keyboard.
     signal ready()
 
@@ -115,6 +117,18 @@ FocusScope {
                 mention: kept ? Words.length(kept.duration - kept.position) : ""
                 progress: kept ? kept.position / kept.duration : 0
                 onClicked: page.play(card.file.video, card.file.title, card.kept?.position ?? 0)
+
+                // Reached by Tab from its card.
+                IconButton {
+                    objectName: "correct"
+                    x: parent.width - width - 8
+                    y: 8
+                    visible: (card.file?.recognised ?? null) !== null
+                    activeFocusOnTab: card.GridView.isCurrentItem
+                    icon: "edit"
+                    name: qsTr("Corriger le titre")
+                    onClicked: page.correct(card.file.video, card.file.recognised.type, card.file.recognised.title)
+                }
             }
         }
     }

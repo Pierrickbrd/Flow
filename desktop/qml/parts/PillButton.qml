@@ -15,6 +15,7 @@ Pressable {
     label: button.text
     implicitWidth: content.width + (button.icon === "" ? 48 : 46)
     implicitHeight: Theme.buttonSize
+    opacity: button.pressable ? 1 : 0.5
 
     Rectangle {
         anchors.fill: parent

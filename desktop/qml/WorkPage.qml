@@ -8,6 +8,8 @@ FocusScope {
     id: page
 
     signal play(string video, string title, double position)
+    // This video is of another work than the one of this page: `type` is movie or tv.
+    signal correct(string video, string type, string title)
 
     required property string workId
     // What is said between the title and the button.
@@ -61,8 +63,8 @@ FocusScope {
         anchors.fill: parent
         contentHeight: below.y + below.height + Theme.margin
         visible: page.there
-        stops: [play].concat(page.rows)
-        crown: play
+        stops: [buttons].concat(page.rows)
+        crown: buttons
 
         Backdrop {
             id: backdrop
@@ -98,19 +100,37 @@ FocusScope {
             font.pixelSize: Theme.smallSize
         }
 
-        PillButton {
-            id: play
-            objectName: "resume"
+        FocusScope {
+            id: buttons
             x: page.side
             y: facts.y + 36
+            width: correct.x + correct.width
+            height: Theme.buttonSize
             visible: page.resume !== null
-            primary: true
-            icon: "play_arrow"
-            text: Words.resume(page.resume)
-            onClicked: page.play(page.resume.video, page.work.title, page.resume.position)
             onActiveFocusChanged: {
-                if (play.activeFocus)
-                    view.arrive(play);
+                if (buttons.activeFocus)
+                    view.arrive(buttons);
+            }
+
+            PillButton {
+                id: play
+                objectName: "resume"
+                focus: true
+                primary: true
+                icon: "play_arrow"
+                text: Words.resume(page.resume)
+                onClicked: page.play(page.resume.video, page.work.title, page.resume.position)
+                Keys.onRightPressed: correct.forceActiveFocus()
+            }
+
+            IconButton {
+                id: correct
+                objectName: "correct"
+                x: play.width + Theme.buttonGap
+                icon: "edit"
+                name: qsTr("Corriger le titre")
+                onClicked: page.correct(page.resume.video, page.workId.split("-")[0], page.work.title)
+                Keys.onLeftPressed: play.forceActiveFocus()
             }
         }
 
@@ -118,8 +138,8 @@ FocusScope {
         ProgressLine {
             id: line
             objectName: "progress"
-            x: play.x + play.width + Theme.gutter
-            y: play.y + 20
+            x: buttons.x + buttons.width + Theme.gutter
+            y: buttons.y + 20
             width: 200
             visible: page.progress !== null
             value: page.progress ? page.progress.position / page.progress.duration : 0
@@ -127,8 +147,8 @@ FocusScope {
 
         Text {
             x: line.x + line.width + 14
-            y: play.y
-            height: play.height
+            y: buttons.y
+            height: buttons.height
             verticalAlignment: Text.AlignVCenter
             visible: line.visible
             text: page.progress ? Words.length(page.progress.duration - page.progress.position) : ""
@@ -141,7 +161,7 @@ FocusScope {
         Text {
             id: overview
             x: page.side
-            y: page.resume === null ? play.y : play.y + play.height + 26
+            y: page.resume === null ? buttons.y : buttons.y + buttons.height + 26
             width: Math.min(640, page.width - x - Theme.margin)
             wrapMode: Text.Wrap
             maximumLineCount: page.overviewLines

@@ -45,7 +45,8 @@ public:
     // Gives up the request under way, if any: `listener` hears nothing more of it.
     static void drop(QNetworkReply *&reply, const QObject *listener);
     // Why the answer did not come, in words for the screen; empty when it did, and then `answer`
-    // is what it said. `unavailable` is the sentence of a 503, %1 being the server's own.
+    // is what it said. `unavailable` is the sentence of a 503, where %1,
+    // if any, is the server's own.
     static QString failureOf(QNetworkReply &reply, QJsonObject &answer,
                              const QString &unavailable);
 };

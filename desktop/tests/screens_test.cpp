@@ -5,6 +5,7 @@
 #include <mpv/client.h>
 
 #include <QAccessible>
+#include <QBuffer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -18,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
 #include <numeric>
 
 using namespace Qt::StringLiterals;
@@ -248,6 +250,48 @@ public:
 
 const QString loading = u"Chargement…"_s;
 const QString back = u"←"_s;
+
+QByteArray poster()
+{
+    QImage image(20, 30, QImage::Format_RGB32);
+    image.fill(Qt::darkCyan);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    image.save(&buffer, "PNG");
+    return bytes;
+}
+
+// What TMDB finds: a title, its original one and its year.
+QJsonObject candidate(const QString &work, const QString &title, const QString &original, int year)
+{
+    return {{u"work"_s, work}, {u"title"_s, title}, {u"originalTitle"_s, original},
+            {u"year"_s, year}, {u"overview"_s, QString()}, {u"poster"_s, u"a.jpg"_s}};
+}
+
+QByteArray candidates(const QJsonArray &results)
+{
+    return QJsonDocument(QJsonObject{{u"results"_s, results}}).toJson();
+}
+
+// A film whose title is to be put right, and what is found for it.
+class Mistaken : public Library
+{
+public:
+    Mistaken()
+    {
+        const QJsonObject resume{{u"video"_s, first}, {u"season"_s, {}}, {u"episode"_s, {}},
+                                 {u"position"_s, 0}};
+        others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        others["/works/movie-3"] = whole(featured(u"movie-3"_s, u"Écume"_s, resume));
+        others["/search?type=movie&q=%C3%89cume"] =
+            candidates({candidate(u"movie-3"_s, u"Écume"_s, u"Écume"_s, 2021),
+                        candidate(u"movie-4"_s, u"<b>Écume</b> noire"_s, u"Black Foam"_s, 1984)});
+        others["/images/a.jpg"] = poster();
+    }
+
+    // Whether both were sent: what comes after is not theirs.
+    bool drawn() const { return requests.count("GET /images/a.jpg HTTP/1.1") == 2; }
+};
 
 // The positions told to the server so far, as sent.
 QList<QByteArray> told(const FileServer &server)
@@ -1915,6 +1959,210 @@ private slots:
         screens.click(u"Réessayer"_s);
         QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
         QVERIFY(!screens.showing(u"Réessayer"_s));
+    }
+
+    void a_title_is_put_right_by_the_keyboard()
+    {
+        Mistaken server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s));
+        const auto isOn = [&](const QString &name) {
+            const QQuickItem *item = screens.window->activeFocusItem();
+            return item->objectName() == name || item->property("label").toString() == name;
+        };
+        QTRY_VERIFY(isOn(u"resume"_s));
+        screens.press(Qt::Key_Right);
+        QVERIFY(isOn(u"Corriger le titre"_s));
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Up);
+        QVERIFY(isOn(u"Corriger le titre"_s));
+        screens.press(Qt::Key_Return);
+        QVERIFY(isOn(u"sought"_s));
+        // At once, and once.
+        QTRY_VERIFY(screens.showing(u"<b>Écume</b> noire"_s));
+        QCOMPARE(server.requests.count("GET /search?type=movie&q=%C3%89cume HTTP/1.1"), 1);
+        for (const QString &text :
+             {u"Quel est ce titre ?"_s, u"Fichier : <b>Clair</b>"_s, u"Film · 2021"_s,
+              u"Film · 1984 · Black Foam"_s, u"Annuler"_s, u"Valider"_s})
+            QVERIFY2(screens.showing(text), qPrintable(text));
+
+        // Nothing of the page under it is reached.
+        for (const Qt::Key key : {Qt::Key_Up, Qt::Key_Tab, Qt::Key_Tab, Qt::Key_Tab, Qt::Key_Tab,
+                                  Qt::Key_Tab, Qt::Key_Tab}) {
+            screens.press(key);
+            QVERIFY(!screens.window->findChild<QQuickItem *>(u"work"_s)->hasActiveFocus());
+        }
+        QVERIFY(isOn(u"sought"_s));
+        screens.press(Qt::Key_Return);
+        QVERIFY(isOn(u"Écume"_s));
+        screens.press(Qt::Key_Up);
+        QVERIFY(isOn(u"sought"_s));
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Down);
+        QVERIFY(isOn(u"<b>Écume</b> noire"_s));
+        screens.press(Qt::Key_Down);
+        QVERIFY(isOn(u"Valider"_s));
+        screens.press(Qt::Key_Left);
+        QVERIFY(isOn(u"Annuler"_s));
+        screens.press(Qt::Key_Right);
+        screens.press(Qt::Key_Up);
+        // Chosen, and not sent yet.
+        screens.press(Qt::Key_Return);
+        QVERIFY(isOn(u"Valider"_s));
+        QCOMPARE(told(server).size(), 0);
+
+        const qsizetype asked = server.requests.size();
+        server.others["/home"] = home({}, {}, {added(u"movie-4"_s, u"Black Foam"_s)});
+        screens.press(Qt::Key_Return);
+        QTRY_COMPARE(told(server).size(), 1);
+        QVERIFY(told(server).first().startsWith("/videos/0000000000000001/work"));
+        QVERIFY(server.bodies[server.requests.indexOf("PUT /videos/0000000000000001/work HTTP/1.1")]
+                    .contains("movie-4"));
+        // The page of the other film is left, and the library read again, twice.
+        QTRY_VERIFY(screens.showing(u"Black Foam"_s));
+        QVERIFY(!screens.showing(u"Quel est ce titre ?"_s));
+        QVERIFY(!screens.showing(u"Ada Brisant"_s));
+        QVERIFY(screens.window->findChild<QQuickItem *>(u"recent"_s)->hasActiveFocus());
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests.mid(asked).count("GET /videos HTTP/1.1"), 2,
+                                  patience);
+    }
+
+    void a_correction_ends_before_it_is_left_and_says_why_it_failed()
+    {
+        Mistaken server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"correct"_s));
+        screens.click(u"correct"_s);
+        QTRY_VERIFY(screens.showing(u"noire"_s));
+        screens.click(u"noire"_s);
+        QTRY_VERIFY(server.drawn());
+        server.silent = true;
+        screens.click(u"Valider"_s);
+        QVERIFY(screens.showing(u"Enregistrement…"_s));
+        QTRY_VERIFY(server.requests.last().startsWith("PUT "));
+        const QPointer<QTcpSocket> held = server.held.last();
+        // Nothing gives it up, nor sends it twice.
+        screens.press(Qt::Key_Escape);
+        screens.click(u"Annuler"_s);
+        screens.click(u"Valider"_s);
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTest::qWait(100);
+        QVERIFY(screens.showing(u"Enregistrement…"_s));
+        QCOMPARE(told(server).size(), 1);
+        QCOMPARE(held->state(), QAbstractSocket::ConnectedState);
+        server.silent = false;
+        held->write(httpResponse(R"({"error":"rename the file first"})", "409 Conflict"));
+        QTRY_VERIFY(screens.showing(u"il faut d’abord le renommer"_s));
+        QVERIFY(!screens.showing(u"rename the file"_s));
+        QVERIFY(screens.showing(u"noire"_s));
+        screens.press(Qt::Key_Escape);
+        QVERIFY(!screens.showing(u"Quel est ce titre ?"_s));
+        // Where it was before the click.
+        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"resume"_s);
+        // Nothing of it is left for the next time.
+        screens.click(u"correct"_s);
+        QVERIFY(screens.showing(u"Quel est ce titre ?"_s));
+        QVERIFY(!screens.showing(u"renommer"_s));
+        screens.click(u"Annuler"_s);
+        QVERIFY(!screens.showing(u"Quel est ce titre ?"_s));
+        screens.click(u"correct"_s);
+        screens.click(u"shut"_s);
+        QVERIFY(!screens.showing(u"Quel est ce titre ?"_s));
+    }
+
+    void a_window_that_closes_waits_for_the_correction()
+    {
+        Mistaken server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"correct"_s));
+        screens.click(u"correct"_s);
+        QTRY_VERIFY(screens.showing(u"noire"_s));
+        screens.window->setProperty("lastWaitTime", patience);
+        QTRY_VERIFY(server.drawn());
+        server.silent = true;
+        screens.click(u"Valider"_s);
+        QTRY_VERIFY(server.requests.last().startsWith("PUT "));
+        screens.window->close();
+        QVERIFY(screens.window->isVisible());
+        server.held.last()->write(httpResponse({}, "204 No Content"));
+        QTRY_VERIFY(!screens.window->isVisible());
+    }
+
+    void a_file_without_a_work_is_given_one_from_the_search()
+    {
+        Library server;
+        const auto file = [](const QString &video, const QString &title, const QJsonValue &known) {
+            return QJsonObject{{u"video"_s, video}, {u"title"_s, title}, {u"folder"_s, u"Divers"_s},
+                               {u"recognised"_s, known}};
+        };
+        const QJsonObject known{{u"type"_s, u"tv"_s}, {u"title"_s, u"Marée"_s}};
+        server.others[found] =
+            QJsonDocument(QJsonObject{{u"works"_s, QJsonArray()},
+                                      {u"files"_s, QJsonArray{file(first, u"rush"_s, {}),
+                                                              file(second, u"Marée S01E02"_s, known)}}})
+                .toJson();
+        server.others["/search?type=tv&q=Mar%C3%A9e"] = candidates({});
+        server.others["/images/a.jpg"] = poster();
+        const Screens screens;
+        screens.click(u"search"_s);
+        screens.type("i");
+        QTRY_VERIFY(screens.showing(u"Marée S01E02"_s));
+        // Only one can be: the name of the other says nothing.
+        QCOMPARE(screens.showing(u"correct"_s)->parentItem()->property("title").toString(),
+                 u"Marée S01E02"_s);
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Right);
+        screens.press(Qt::Key_Tab);
+        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"correct"_s);
+        screens.press(Qt::Key_Return);
+        QVERIFY(screens.showing(u"Toute la série, dont le fichier : Sombre"_s));
+        QTRY_VERIFY(screens.showing(u"Aucun titre pour « Marée »"_s));
+        // Nothing to send.
+        screens.click(u"Valider"_s);
+        QCOMPARE(told(server).size(), 0);
+
+        // Another title, and one that cannot be sought.
+        QQuickItem *field = screens.showing(u"sought"_s);
+        field->forceActiveFocus();
+        server.refusal = httpResponse(R"({"error":"no TMDB token"})", "503 Service Unavailable");
+        screens.type("s");
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"La recherche sur TMDB est impossible pour l’instant."_s));
+        QVERIFY(field->hasActiveFocus());
+        server.refusal.clear();
+        server.others["/search?type=tv&q=Mar%C3%A9es"] =
+            candidates({candidate(u"tv-9"_s, u"Marées"_s, u"Marées"_s, 2019)});
+        screens.press(Qt::Key_Return);
+        QTest::qWait(100);
+        screens.press(Qt::Key_Backspace);
+        screens.type("s");
+        QTRY_VERIFY(screens.showing(u"Série · 2019"_s));
+        // A poster that is relayed does not stay under the name of the one the library keeps.
+        QQuickItem *title = screens.showing(u"Série · 2019"_s);
+        const auto pictures = title->parentItem()->findChildren<QQuickItem *>();
+        QVERIFY(std::ranges::any_of(pictures, [](const QQuickItem *its) {
+            return its->inherits("QQuickImage") && !its->property("source").toString().isEmpty()
+                && !its->property("cache").toBool();
+        }));
+        // What is found for other words than those written is not sent.
+        field->forceActiveFocus();
+        screens.type("x");
+        screens.click(u"Valider"_s);
+        QTest::qWait(50);
+        QCOMPARE(told(server).size(), 0);
+        screens.press(Qt::Key_Backspace);
+        screens.click(u"Valider"_s);
+        QTRY_COMPARE(told(server).size(), 1);
+        // The search is there still.
+        QTRY_VERIFY(!screens.showing(u"Quel est ce titre ?"_s));
+        QVERIFY(screens.showing(u"Marée S01E02"_s));
+        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"correct"_s);
     }
 
     void a_page_that_cannot_be_read_says_why_and_is_asked_again()

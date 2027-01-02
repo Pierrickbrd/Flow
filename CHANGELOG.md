@@ -48,8 +48,9 @@ the server, the application and the API share one version.
   yet, and sorted by title, date added or year. A poster, or "Détails", opens the page of the film or of the series:
   what it is about, who made it and plays in it, what to go on with, and each season's episodes, those that are not on
   the disk in grey. The magnifier finds titles in the library, and plays the files that were recognised as nothing, by
-  their name or that of their folder. Arrows and Enter choose, Escape comes back. It says when the server cannot be reached, and tries
-  again when asked.
+  their name or that of their folder. A wrong title is put right from its page, or from the file found: TMDB is searched
+  and the one chosen is kept, for the whole series when it is one. Arrows and Enter choose, Escape comes back. It says
+  when the server cannot be reached, and tries again when asked.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full
   screen, N and P change file, A and S change audio and subtitle track, L lists the files, I says what mpv is doing.
 - The screen does not turn off while a video plays, on a desktop that answers `org.freedesktop.ScreenSaver`.

@@ -44,6 +44,12 @@ Window {
             player.stream(window.address, window.name, window.startAt, catalogue.seenFrom(window.videoId));
     }
 
+    // Of a video, as the list has it.
+    function named(id, title) {
+        // Array.from: under Qt 6.4, the list is only a view of the catalogue's.
+        return Array.from(catalogue.videos).find(video => video.id === id)?.name ?? title;
+    }
+
     // A video of the server, from `position`, in seconds.
     function play(id, title, position) {
         // The one played last was left later than the page on the screen may know.
@@ -51,8 +57,7 @@ Window {
             position = catalogue.progress[id]?.position ?? 0;
         window.address = catalogue.fileUrl(id);
         window.videoId = id;
-        // Array.from: under Qt 6.4, the list is only a view of the catalogue's.
-        window.name = Array.from(catalogue.videos).find(video => video.id === id)?.name ?? title;
+        window.name = window.named(id, title);
         window.startAt = position;
         window.chosen = true;
         if (window.ready)
@@ -70,14 +75,20 @@ Window {
             catalogue.refresh();
     }
 
-    // The window stays until the server has the last position, a second at most.
+    // What was being written is there: nothing holds a window that closes.
+    function written() {
+        if (!catalogue.sending && !correction.sending && lastWait.running)
+            window.leave();
+    }
+
+    // The window stays until the server has the last position, or a correction, a second at most.
     onClosing: close => {
         if (window.gone)
             return;
         playback.keep();
         // And what the server could not take before.
         catalogue.send();
-        if (catalogue.sending) {
+        if (catalogue.sending || correction.sending) {
             close.accepted = false;
             lastWait.start();
         }
@@ -96,15 +107,34 @@ Window {
 
     Catalogue {
         id: catalogue
-        onSendingChanged: {
-            if (!catalogue.sending && lastWait.running)
-                window.leave();
-        }
+        onSendingChanged: window.written()
         // The server reads the disk for its list: the pages asked after it know the new files.
         onLoadingChanged: {
             if (!catalogue.loading)
                 shell.refresh();
         }
+    }
+
+    Correction {
+        id: correction
+        onSendingChanged: window.written()
+        onCorrected: work => {
+            shell.endCorrection();
+            // The page of the work it no longer is.
+            if (pages.current instanceof WorkPage && pages.current.workId !== work)
+                pages.pop();
+            catalogue.refresh();
+            again.restart();
+        }
+    }
+
+    // The server asks TMDB for the new work once it has answered.
+    // shortcut: read once more, after a while. A slower TMDB is seen at the next reading; the
+    // server would have to say that it is done.
+    Timer {
+        id: again
+        interval: 3000
+        onTriggered: catalogue.refresh()
     }
 
     Player {
@@ -148,6 +178,27 @@ Window {
         anchors.fill: parent
         visible: !window.local && !window.chosen
         focus: visible
+        // Neither the keyboard nor the pointer goes under the correction.
+        enabled: correcting === null
+
+        property CorrectTitle correcting: null
+
+        // Which title this video is, sought by this one first.
+        function correct(video, type, title) {
+            shell.correcting = correctTitle.createObject(window.contentItem, {
+                video: video,
+                type: type,
+                title: title,
+                file: window.named(video, title)
+            });
+            shell.correcting.forceActiveFocus();
+        }
+
+        function endCorrection() {
+            shell.correcting.destroy();
+            shell.correcting = null;
+            shell.forceActiveFocus();
+        }
 
         // Every page open: those under the last are to be right once back on them.
         function refresh() {
@@ -232,11 +283,22 @@ Window {
     }
 
     Component {
+        id: correctTitle
+
+        CorrectTitle {
+            anchors.fill: parent
+            correction: correction
+            onClosed: shell.endCorrection()
+        }
+    }
+
+    Component {
         id: film
 
         FilmPage {
             anchors.fill: parent
             onPlay: (video, title, position) => window.play(video, title, position)
+            onCorrect: (video, type, title) => shell.correct(video, type, title)
         }
     }
 
@@ -246,6 +308,7 @@ Window {
         SeriesPage {
             anchors.fill: parent
             onPlay: (video, title, position) => window.play(video, title, position)
+            onCorrect: (video, type, title) => shell.correct(video, type, title)
         }
     }
 
@@ -262,6 +325,7 @@ Window {
             }
             onPlay: (video, title, position) => window.play(video, title, position)
             onOpen: id => shell.open(id)
+            onCorrect: (video, type, title) => shell.correct(video, type, title)
         }
     }
 }

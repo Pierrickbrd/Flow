@@ -16,6 +16,8 @@ Item {
     property int retryTime: 30000
     readonly property bool failed: image.status === Image.Error
     property bool asking: true
+    // False for one that is relayed: what comes later under its name is larger.
+    property alias cache: image.cache
 
     default property alias over: content.data
 

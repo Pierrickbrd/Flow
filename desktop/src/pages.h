@@ -37,9 +37,6 @@ public:
     Q_INVOKABLE void work(const QString &id);
     // On TMDB: movie or tv, and a title.
     Q_INVOKABLE void search(const QString &type, const QString &title);
-    // Says which work a video is, none when empty: corrected() once it is kept. The answer shown,
-    // that of a search, stays.
-    Q_INVOKABLE void correct(const QString &video, const QString &work);
     // The last page asked, again.
     Q_INVOKABLE void reload();
     // Back to nothing asked and nothing shown.
@@ -49,13 +46,11 @@ signals:
     void answerChanged();
     void errorChanged();
     void loadingChanged();
-    void corrected();
 
 private:
     void ask(const QString &path, const Server::Query &query = {});
-    void follow(QNetworkReply *reply, void (ServerPage::*then)());
+    void follow(QNetworkReply *reply);
     void read();
-    void kept();
     void show(const QVariantMap &answer, const QString &error);
 
     QNetworkAccessManager m_network;

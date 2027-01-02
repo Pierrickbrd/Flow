@@ -45,11 +45,6 @@ bool isAnswerOf(const QString &path, const QJsonObject &answer)
            });
 }
 
-int statusOf(const QNetworkReply &reply)
-{
-    return reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-}
-
 QString unknown()
 {
     return ServerPage::tr("Ce titre n’est pas dans la bibliothèque.");
@@ -112,23 +107,10 @@ void ServerPage::search(const QString &type, const QString &title)
     ask(u"/search"_s, {{u"type"_s, type}, {u"q"_s, title}});
 }
 
-void ServerPage::correct(const QString &video, const QString &work)
-{
-    if (m_server.isEmpty())
-        return;
-    if (!Server::isIdentifier(video) || (!work.isEmpty() && !Server::isWork(work)))
-        return show(m_answer, unknown());
-    QNetworkRequest request = Server::request(m_server, u"/videos/%1/work"_s.arg(video));
-    request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
-    const QJsonValue told = work.isEmpty() ? QJsonValue() : QJsonValue(work);
-    follow(m_network.put(request, QJsonDocument(QJsonObject{{u"work"_s, told}}).toJson()),
-           &ServerPage::kept);
-}
-
 void ServerPage::reload()
 {
     if (!m_asked.url().isEmpty())
-        follow(m_network.get(m_asked), &ServerPage::read);
+        follow(m_network.get(m_asked));
 }
 
 void ServerPage::clear()
@@ -151,19 +133,19 @@ void ServerPage::ask(const QString &path, const Server::Query &query)
     m_subject = subject;
     if (gone)
         m_answer.clear();
-    follow(m_network.get(m_asked), &ServerPage::read);
+    follow(m_network.get(m_asked));
     // Once all is set: what listens may ask for something else.
     if (gone)
         emit answerChanged();
 }
 
 // Waits for this reply in place of the one before.
-void ServerPage::follow(QNetworkReply *reply, void (ServerPage::*then)())
+void ServerPage::follow(QNetworkReply *reply)
 {
     Server::drop(m_reply, this);
     m_reply = reply;
     Server::bound(reply, Server::maxAnswer, m_timeout);
-    connect(reply, &QNetworkReply::finished, this, then);
+    connect(reply, &QNetworkReply::finished, this, &ServerPage::read);
     m_error.clear();
     emit errorChanged();
     emit loadingChanged();
@@ -173,33 +155,19 @@ void ServerPage::read()
 {
     const QString path = m_asked.url().path();
     QJsonObject answer;
+    const int status =
+        m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     QString failed = Server::failureOf(
-        *m_reply, answer,
-        path == u"/search"_s ? tr("La recherche est impossible pour l’instant : %1")
-                             : tr("Le serveur ne peut pas lire sa bibliothèque : %1"));
+        *m_reply, answer, tr("Le serveur ne peut pas lire sa bibliothèque : %1"));
+    // What the server says of TMDB is in English.
+    if (path == u"/search"_s && status >= 400 && status != 403)
+        failed = tr("La recherche sur TMDB est impossible pour l’instant.");
     // No longer there: nothing of it is to be played.
-    if (statusOf(*m_reply) == 404 && Server::isWork(path.section(u'/', -1)))
+    if (status == 404 && Server::isWork(path.section(u'/', -1)))
         return show({}, unknown());
     if (failed.isEmpty() && !isAnswerOf(path, answer))
         failed = unreadable();
     show(failed.isEmpty() ? answer.toVariantMap() : m_answer, failed);
-}
-
-void ServerPage::kept()
-{
-    QJsonObject answer;
-    QString failed = Server::failureOf(*m_reply, answer,
-                                       tr("La correction n’a pas été gardée : %1"));
-    const bool done = statusOf(*m_reply) == 204 && m_reply->error() == QNetworkReply::NoError;
-    if (done)
-        failed.clear();
-    else if (statusOf(*m_reply) == 404)
-        failed = unknown();
-    else if (failed.isEmpty())
-        failed = unreadable();
-    show(m_answer, failed);
-    if (done)
-        emit corrected();
 }
 
 // Ends what was under way on this.
