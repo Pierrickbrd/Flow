@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // What a page shows, run under the header by the wheel, and by the keyboard from row to row.
 Flickable {

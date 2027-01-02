@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // A button with a word, the main one of its screen in the accent colour.
 Pressable {

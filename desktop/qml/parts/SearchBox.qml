@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // A field to write what is sought in, with its magnifier and the cross that empties it.
 FocusScope {

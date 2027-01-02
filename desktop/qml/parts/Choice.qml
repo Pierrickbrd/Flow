@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Qt5Compat.GraphicalEffects
+import Flow
 
 // A pill that opens a menu, of which one line holds. `label` is what is chosen there, for a
 // screen reader.

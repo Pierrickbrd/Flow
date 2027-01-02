@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // The magnifier, which stretches into a field in its place.
 FocusScope {

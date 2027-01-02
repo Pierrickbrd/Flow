@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // The title of a work as it is drawn, or written until its logo is there.
 Item {

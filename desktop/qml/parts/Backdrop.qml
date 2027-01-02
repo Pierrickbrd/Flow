@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // The wide picture at the top of a page, shaded where the header and the words stand over it.
 Picture {

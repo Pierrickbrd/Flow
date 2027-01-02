@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // A picture, its title and what is under it, as one button. Poster and WideCard give it its shape.
 Pressable {

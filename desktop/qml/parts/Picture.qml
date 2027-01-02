@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Qt5Compat.GraphicalEffects
+import Flow
 
 // A picture of the server cut to its rounding, and its title written in its place until it is
 // there. What is declared inside is laid over it, and cut with it.

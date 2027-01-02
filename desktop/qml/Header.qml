@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // Over every page: the name, the four tabs, the search, what Flow is made with, and the way back
 // from a page opened over them.

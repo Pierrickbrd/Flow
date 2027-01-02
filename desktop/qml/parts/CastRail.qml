@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // Who plays in a work, and whom: `cast` of the contract.
 Rail {

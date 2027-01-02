@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // Pages one over the other: the last is shown and has the keyboard, those under it keep their
 // place. What is declared inside is the first, and always there.

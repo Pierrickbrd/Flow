@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // The works the server features, one at a time, over the top of a page.
 FocusScope {

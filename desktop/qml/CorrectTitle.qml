@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // Over the page: which title a file really is, among those TMDB finds.
 FocusScope {

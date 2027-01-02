@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // Cards line after line in a page, which runs them. As tall as the window at most, and always in
 // it: only the cards in sight are built, and it runs with the page, never by itself.

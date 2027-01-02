@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // Works as posters, as many to a line as the width takes.
 CardGrid {

@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // The page of a film: its poster beside the words, then who made it and who plays in it.
 WorkPage {

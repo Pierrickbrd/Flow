@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // How far a video is, from 0 to 1.
 Rectangle {

@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // A drawing of Material Icons Round, by its name there ("play_arrow").
 Text {

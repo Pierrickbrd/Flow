@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // The page of a work, as `/works/{id}` gives it: its picture, its title, what there is to know
 // of it and the button that plays it. What is declared inside comes under.

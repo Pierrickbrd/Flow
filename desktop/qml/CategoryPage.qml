@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // The page of a tab: the rows of the home page and, for a category, all of its works under them.
 HomePage {

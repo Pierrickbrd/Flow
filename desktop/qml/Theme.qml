@@ -1,6 +1,7 @@
 pragma Singleton
 
 import QtQuick
+import Flow
 
 // What every screen draws with: the Lagon palette, dark, the grid and the fonts.
 QtObject {

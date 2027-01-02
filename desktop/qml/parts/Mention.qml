@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // The one thing said on a picture: its length, what is left, or that it is seen.
 Text {

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // What Flow is made with, and the mention TMDB asks for: here and nowhere else.
 FocusScope {

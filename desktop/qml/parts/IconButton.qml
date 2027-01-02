@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // A round button with a drawing alone; `name` is what it does, said and never shown.
 Pressable {

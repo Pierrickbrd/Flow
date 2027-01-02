@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // The home page, or that of a category, as the server composes it. What is declared inside comes
 // under its rows.

@@ -1,3 +1,5 @@
+import Flow
+
 // A work as `WorkSummary` of the contract has it.
 Poster {
     property var work: null

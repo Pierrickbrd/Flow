@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // The title of a section.
 Text {

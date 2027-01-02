@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // A word one can click. The keyboard has its own way to what it does, on the screen it is on.
 Text {

@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // Shows where the keyboard is: a line around its parent, a little apart from it.
 Rectangle {

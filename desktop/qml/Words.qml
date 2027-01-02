@@ -1,6 +1,7 @@
 pragma Singleton
 
 import QtQuick
+import Flow
 
 // What is written the same way on every screen.
 QtObject {

@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // What the server finds for words that are being written. They are asked for once they rest, or
 // at once on Enter.

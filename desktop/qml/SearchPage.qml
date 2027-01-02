@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // What the library has for the words written in the header: its works, then the files that belong
 // to none, which are played from here.

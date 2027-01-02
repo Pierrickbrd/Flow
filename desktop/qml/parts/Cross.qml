@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // A small cross, without a ground or an outline.
 Pressable {

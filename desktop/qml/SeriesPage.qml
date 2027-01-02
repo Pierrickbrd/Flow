@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Flow
 
 // The page of a series: the episodes of a season, or what there is to know of the whole.
 WorkPage {

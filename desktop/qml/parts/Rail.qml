@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // A titled row that runs from one side of the window to the other, and shows when it goes on.
 // Nothing at all when it is empty.
