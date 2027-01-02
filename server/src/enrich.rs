@@ -54,6 +54,9 @@ pub struct Enricher {
     /// The name the last pass stopped at: the next one starts after it, so that a work TMDB
     /// always fails on does not keep the others waiting for ever.
     stalled: Mutex<Option<Name>>,
+    /// The names a pass stopped at: they go ahead of the others no more, or two that always
+    /// fail would keep a whole library from being asked again.
+    failed: Mutex<BTreeSet<Name>>,
     /// The images TMDB did not give: not asked again at each list.
     // shortcut: until the server restarts; a work fetched again may name others anyway.
     refused: Mutex<BTreeSet<String>>,
@@ -70,6 +73,7 @@ impl Enricher {
             credits: None,
             log,
             stalled: Mutex::new(None),
+            failed: Mutex::default(),
             refused: Mutex::default(),
             stalled_image: Mutex::new(None),
         }
@@ -308,15 +312,18 @@ impl Enricher {
         }
         let mut stalled = self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
         let after = stalled.take();
+        let from = after.as_ref().map_or(Unbounded, Excluded);
+        let wrapped = after.iter().flat_map(|after| names.range(..=after));
+        let mut order: Vec<&Name> = (names.range((from, Unbounded)).chain(wrapped))
+            .map(|(name, _)| name)
+            .collect();
         // Those without a work first: a new film does not wait for a library asked again.
         let classified = self.store.classified()?;
-        let mut order: Vec<&Name> = names.keys().collect();
-        order.sort_by_key(|name| classified.contains_key(name));
-        let start = (order.iter()).position(|name| Some(*name) == after.as_ref());
-        let start = start.map_or(0, |at| at + 1);
+        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        order.sort_by_key(|name| classified.contains_key(name) || failed.contains(name));
         let mut tried = BTreeSet::new();
         let mut last = after.clone();
-        for &name in order.iter().cycle().skip(start).take(order.len()) {
+        for name in order {
             // A correction made meanwhile goes first: it does not wait for the other names.
             for (corrected, work) in self.store.awaiting()? {
                 if !names.contains_key(&corrected) || !tried.insert((corrected.clone(), work)) {
@@ -339,6 +346,7 @@ impl Enricher {
             }
             if let Err(error) = self.attempt(tmdb, name, &names, now) {
                 *stalled = Some(name.clone());
+                failed.insert(name.clone());
                 return Err(error);
             }
             last = Some(name.clone());

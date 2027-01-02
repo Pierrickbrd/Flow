@@ -404,6 +404,18 @@ fn an_episode_left_before_a_later_one_was_watched_waits() {
 }
 
 #[test]
+fn watching_what_comes_before_an_episode_already_seen_leaves_the_one_left_part_way() {
+    // One skipped, watched once the next was seen.
+    let files = [
+        left("Salt Road S01E04.mkv", SEEN, 1),
+        left("Salt Road S01E05.mkv", 600.0, 2),
+        left("Salt Road S01E03.mkv", SEEN, 3),
+    ];
+
+    assert_eq!(resumed(&files), at("Salt Road S01E05.mkv", 1, 5, 600.0));
+}
+
+#[test]
 fn a_special_left_part_way_is_taken_up() {
     let files = [
         left("Salt Road S00E02.mkv", 600.0, 1),

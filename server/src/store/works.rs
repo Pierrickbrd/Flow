@@ -69,8 +69,8 @@ struct Kept<'a> {
     document: &'a Document,
 }
 
-/// What `Kept` adds to the document. Read apart, and only when asked: to read a flattened field
-/// holds the whole in memory first, and a grid reads thousands.
+/// What `Kept` adds to the document. Read apart: to read a flattened field holds the whole in
+/// memory first.
 #[derive(Deserialize)]
 struct Written {
     /// That of the server that wrote it, 0 before there was one.
@@ -390,8 +390,10 @@ impl Store {
     /// The matches stay: they hold the corrections made by hand.
     pub fn drop_works_before(&self, time: i64) -> Result<(), StoreError> {
         let database = self.database();
-        database.execute("DELETE FROM works WHERE fetched_at < ?1", [time])?;
-        self.cache().forget_all();
+        // Asked at each pass, which mostly drops nothing.
+        if database.execute("DELETE FROM works WHERE fetched_at < ?1", [time])? > 0 {
+            self.cache().forget_all();
+        }
         Ok(())
     }
 }

@@ -190,10 +190,11 @@ pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
             .min_by_key(|card| card.place)
     };
     started
-        // Left before a later one was watched to its end: it waits.
         .filter(|card| card.state.updated_at >= seen_at)
-        .or_else(next)
+        // Left before another was watched to its end: it waits only for one not seen yet.
+        .or_else(|| next().filter(|card| !card.state.seen))
         .or(started)
+        .or_else(next)
         .or_else(|| regular().min_by_key(|card| card.place))
 }
 

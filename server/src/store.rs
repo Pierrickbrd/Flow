@@ -545,11 +545,11 @@ impl Store {
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
-    /// Each use is one statement or one transaction: a panic elsewhere leaves nothing half done.
     fn cache(&self) -> MutexGuard<'_, works::Cache> {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Each use is one statement or one transaction: a panic elsewhere leaves nothing half done.
     fn database(&self) -> MutexGuard<'_, Connection> {
         self.database.lock().unwrap_or_else(PoisonError::into_inner)
     }

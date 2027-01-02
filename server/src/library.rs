@@ -234,13 +234,13 @@ fn texts<S: Serializer>(paths: &[PathBuf], out: S) -> Result<S::Ok, S::Error> {
 
 /// The fields of `names::recognize`, none for a name it cannot read.
 #[derive(Default, Serialize)]
-struct Facts {
+struct Facts<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    series: Option<String>,
+    series: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    title: Option<String>,
+    title: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     year: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -252,11 +252,11 @@ struct Facts {
 }
 
 fn recognized<S: Serializer>(what: &Recognized, out: S) -> Result<S::Ok, S::Error> {
-    let facts = match what.clone() {
+    let facts = match what {
         Recognized::Film { title, year } => Facts {
             kind: Some("film"),
             title: Some(title),
-            year: Some(year),
+            year: Some(*year),
             ..Facts::default()
         },
         Recognized::Episode {
@@ -269,11 +269,11 @@ fn recognized<S: Serializer>(what: &Recognized, out: S) -> Result<S::Ok, S::Erro
         } => Facts {
             kind: Some("episode"),
             series: Some(series),
-            title,
-            year,
-            season: Some(season),
-            episode: Some(first),
-            last_episode: (last != first).then_some(last),
+            title: title.as_deref(),
+            year: *year,
+            season: Some(*season),
+            episode: Some(*first),
+            last_episode: (last != first).then_some(*last),
         },
         Recognized::Unknown => Facts::default(),
     };
