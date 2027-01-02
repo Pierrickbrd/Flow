@@ -150,7 +150,8 @@ build_client() {
     DESTDIR="$stage" cmake --install "$build" --strip
     check_version "$stage/usr/bin/flow-desktop" flow-desktop
     add_documents "$stage" flow-desktop
-    install -m 0644 "$mpv/share/doc/flow-mpv/"* "$stage/usr/share/doc/flow-desktop/licenses/"
+    install -m 0644 "$mpv/share/doc/flow-mpv/"* "$root/packaging/licenses/"{OFL,Apache}-*.txt \
+        "$stage/usr/share/doc/flow-desktop/licenses/"
 
     # Where the program's $ORIGIN leads, dpkg-shlibdeps only follows in a tree with this folder.
     install -d -m 0755 "$stage/DEBIAN"

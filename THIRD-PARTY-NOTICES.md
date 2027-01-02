@@ -11,3 +11,6 @@
 | mpv (libmpv) | shipped in the `flow-desktop` package, built by `tools/build_mpv.sh` without its GPL parts | LGPL-2.1-or-later, some files ISC or MIT; `licenses/` in the `flow-desktop` package, where `SOURCES` names the exact sources |
 | libplacebo, with fast_float and the loader glad generates | linked into that libmpv | LGPL-2.1-or-later, MIT, and others named in the files; `licenses/` in the `flow-desktop` package |
 | FFmpeg, libass and the other libraries libmpv uses | from the system's packages, not shipped with Flow | as the distribution builds them; `/usr/share/doc/<package>/copyright` |
+| Barlow Condensed | font built into `flow-desktop` | OFL-1.1; `packaging/licenses/OFL-BarlowCondensed.txt`, and `licenses/` in the `flow-desktop` package |
+| Inter | font built into `flow-desktop` | OFL-1.1; `packaging/licenses/OFL-Inter.txt`, and `licenses/` in the `flow-desktop` package |
+| Material Icons Round | icon font built into `flow-desktop` | Apache-2.0; `packaging/licenses/Apache-MaterialIcons.txt`, and `licenses/` in the `flow-desktop` package |
