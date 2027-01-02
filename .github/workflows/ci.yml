@@ -71,7 +71,7 @@ jobs:
       - run: cargo fmt --check
       # The same run is written down for the analyser; the exit status is still clippy's.
       - run: cargo clippy --locked --all-targets --message-format=json -- -D warnings > ../clippy.json
-      - uses: taiki-e/install-action@742a3317eac7bd62f91cd888b4eead5e784ba833 # v2.87.1
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-llvm-cov
       - run: cargo llvm-cov --locked --all-targets --lcov --output-path ../lcov.info
