@@ -9,53 +9,37 @@ FocusScope {
 
     signal play(string video, string title, double position)
     signal open(string workId)
+    // What was entered is there for the keyboard.
+    signal ready()
 
     required property Catalogue catalogue
     // As it is being written.
     required property string text
     property alias last: view.last
 
-    readonly property string wanted: text.trim()
-    // What the server was last asked, and what the cards shown were found for.
-    property string asked
-    property string answered
-    readonly property bool failed: !results.loading && results.error !== "" && answered !== asked
-    readonly property bool found: works.cards.length + files.cards.length > 0 && !failed
+    readonly property bool found: works.cards.length + files.cards.length > 0 && !results.failed
     // Whether there is something here for the keyboard.
     readonly property bool enterable: found || again.visible
 
     function refresh() {
-        pause.stop();
-        page.asked = page.wanted;
-        if (page.wanted !== "") {
-            results.works({ q: page.wanted });
-        } else {
-            page.answered = "";
-            results.clear();
-        }
+        results.refresh();
     }
 
-    // Nothing is left of a search that was erased; another one waits for the end of the word.
-    onWantedChanged: {
-        if (page.wanted === "")
-            page.refresh();
-        else
-            pause.restart();
+    function enter() {
+        results.enter();
     }
+
     Keys.onDownPressed: event => event.accepted = view.step(1)
     Keys.onUpPressed: event => event.accepted = view.step(-1)
 
-    Timer {
-        id: pause
-        interval: 250
-        onTriggered: page.refresh()
-    }
-
-    ServerPage {
+    Search {
         id: results
+        words: page.text
+        onSought: words => results.works({ q: words })
+        onReady: page.ready()
         // Copies: what is taken as it is stays a view of the answer.
         onAnswerChanged: {
-            const anew = page.answered !== page.asked;
+            const anew = results.answered !== results.asked;
             works.show(Array.from(results.answer.works ?? [], work => Object.assign({}, work)), anew);
             files.show(Array.from(results.answer.files ?? [], file => Object.assign({}, file)), anew);
             if (anew) {
@@ -64,10 +48,6 @@ FocusScope {
             }
             // Once the grids have taken it in.
             Qt.callLater(view.settle);
-        }
-        onLoadingChanged: {
-            if (!results.loading && results.error === "")
-                page.answered = page.asked;
         }
     }
 
@@ -142,7 +122,7 @@ FocusScope {
     Column {
         id: words
 
-        readonly property bool none: !page.failed && page.answered !== ""
+        readonly property bool none: !results.failed && results.answered !== ""
 
         anchors.centerIn: parent
         width: parent.width - 2 * Theme.margin
@@ -162,18 +142,18 @@ FocusScope {
             height: 36
             horizontalAlignment: Text.AlignHCenter
             visible: words.none
-            text: qsTr("Aucun titre pour « %1 »").arg(page.answered)
+            text: qsTr("Aucun titre pour « %1 »").arg(results.answered)
             font.pixelSize: Theme.brandSize
         }
 
         Message {
             width: parent.width
             text: {
-                if (page.failed)
+                if (results.failed && !results.loading)
                     return results.error;
                 if (words.none)
                     return qsTr("Vérifie l’orthographe, ou essaie le titre original.");
-                return page.wanted === "" ? qsTr("Cherche un titre, ou le nom d’un fichier ou d’un dossier.") : qsTr("Chargement…");
+                return results.wanted === "" ? qsTr("Cherche un titre, ou le nom d’un fichier ou d’un dossier.") : qsTr("Chargement…");
             }
         }
 
@@ -182,7 +162,7 @@ FocusScope {
             anchors.horizontalCenter: parent.horizontalCenter
             focus: visible
             // An address that is refused stays so until the application is started again.
-            visible: page.failed && String(page.catalogue.server) !== ""
+            visible: results.failed && !results.loading && String(page.catalogue.server) !== ""
             text: qsTr("Réessayer")
             onClicked: page.refresh()
         }

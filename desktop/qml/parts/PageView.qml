@@ -42,6 +42,8 @@ Flickable {
 
     // To the row above or below, or else half a window further; false at the end of the page.
     function step(by) {
+        if (!view.visible)
+            return false;
         const open = view.open();
         const at = open.findIndex(row => row.activeFocus);
         const to = at < 0 && by < 0 ? undefined : open[at + by];
@@ -98,6 +100,15 @@ Flickable {
         const top = part === view.crown || y - 104 < Theme.section ? 0 : y - 104;
         const bottom = part === view.crown ? 0 : y + part.height + Theme.gutter - view.height;
         view.glideTo(Math.min(Math.max(view.contentY, bottom), top));
+    }
+
+    // Shows a part the page has run past, or is not yet at; false when its middle is in sight.
+    function recover(part) {
+        const middle = part.mapToItem(view.contentItem, 0, part.height / 2).y - view.bound;
+        if (middle > 80 && middle < view.height)
+            return false;
+        view.reveal(part);
+        return true;
     }
 
     // To the very top, at once.

@@ -20,6 +20,8 @@ FocusScope {
     // The page shown is that of the search: its words are written here.
     property bool searching: false
     readonly property string text: search.text
+    // The keyboard is where they are written.
+    readonly property bool writing: searching && search.activeFocus
     // Over a picture that has its own shade.
     property bool clear: false
 

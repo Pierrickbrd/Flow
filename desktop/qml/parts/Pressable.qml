@@ -18,6 +18,14 @@ Item {
             control.clicked();
     }
 
+    // The page it is in may have left it behind: a key then only brings it back in sight.
+    function recover() {
+        let page = control.parent;
+        while (page && !(page instanceof PageView))
+            page = page.parent;
+        return (page as PageView)?.recover(control) ?? false;
+    }
+
     activeFocusOnTab: true
     Accessible.role: control.pressable ? Accessible.Button : Accessible.StaticText
     Accessible.name: control.label
@@ -27,7 +35,7 @@ Item {
         if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter && event.key !== Qt.Key_Space)
             return;
         event.accepted = true;
-        if (!event.isAutoRepeat)
+        if (!event.isAutoRepeat && !control.recover())
             control.press();
     }
 

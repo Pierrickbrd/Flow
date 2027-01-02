@@ -34,7 +34,7 @@ if(FLOW_MPV_PREFIX)
 endif()
 
 set(qml_files qml/Main.qml qml/CategoryPage.qml qml/FilmPage.qml qml/Header.qml qml/Hero.qml qml/HomePage.qml
-    qml/Message.qml qml/PageStack.qml qml/PlayerScreen.qml qml/PosterGrid.qml qml/SearchPage.qml qml/SeriesPage.qml qml/TextButton.qml qml/Theme.qml
+    qml/Message.qml qml/PageStack.qml qml/PlayerScreen.qml qml/PosterGrid.qml qml/Search.qml qml/SearchPage.qml qml/SeriesPage.qml qml/TextButton.qml qml/Theme.qml
     qml/Words.qml qml/WorkPage.qml qml/WorkPoster.qml
     qml/parts/Backdrop.qml qml/parts/Card.qml qml/parts/CardGrid.qml qml/parts/CastRail.qml qml/parts/Choice.qml qml/parts/FocusRing.qml qml/parts/Heading.qml
     qml/parts/Icon.qml qml/parts/IconButton.qml

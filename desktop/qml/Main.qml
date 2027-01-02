@@ -214,7 +214,7 @@ Window {
             onBack: pages.pop()
             searching: pages.current instanceof SearchPage
             onSearched: shell.search()
-            onEntered: shell.enter()
+            onEntered: pages.current.enter()
             onChosen: category => {
                 while (pages.depth > 0)
                     pages.pop();
@@ -256,6 +256,10 @@ Window {
             anchors.fill: parent
             catalogue: catalogue
             text: header.text
+            onReady: {
+                if (header.writing)
+                    shell.enter();
+            }
             onPlay: (video, title, position) => window.play(video, title, position)
             onOpen: id => shell.open(id)
         }

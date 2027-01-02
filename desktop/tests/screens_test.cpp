@@ -852,6 +852,52 @@ private slots:
         QTRY_VERIFY(isOn(u"Écume"_s));
     }
 
+    void enter_on_a_card_out_of_sight_brings_it_back_and_does_nothing_else()
+    {
+        Library server;
+        server.others["/home"] = home({started(first, u"Brume"_s, 40, 60, 20)},
+                                      {started(second, u"Marée"_s, 0, 60, 4)},
+                                      {added(u"movie-9"_s, u"Écume"_s)});
+        server.others["/home?category=films"] = home({}, {}, {added(u"movie-9"_s, u"Écume"_s)});
+        server.others["/works?category=films&sort=title"] = works(upTo(40));
+        server.others["/works/movie-9"] = whole(featured(u"movie-9"_s, u"Écume"_s, {}));
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        const auto inSight = [&] {
+            const QQuickItem *card = screens.window->activeFocusItem();
+            return card->mapToScene({}).y() >= 80
+                && card->mapToScene({0, card->height()}).y() <= 720;
+        };
+        // A row of the home page, run over by the page once it stands still.
+        QTest::qWait(300);
+        screens.view()->setProperty("contentY", screens.end());
+        QVERIFY(!inSight());
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(inSight());
+        QCOMPARE(screens.player->files(), QStringList());
+        QVERIFY(screens.showing(u"Brume"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(screens.player->files(), QStringList{u"<b>Clair</b>"_s});
+        screens.press(Qt::Key_Escape);
+
+        // The grid of a category, left under the window.
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(screens.showing(u"Film 1"_s));
+        QSignalSpy opened(screens.page(), SIGNAL(open(QString)));
+        for (int i = 0; i < 2; ++i)
+            screens.press(Qt::Key_Down);
+        QCOMPARE(screens.window->activeFocusItem()->property("title").toString(), u"Film 1"_s);
+        QTest::qWait(300);
+        screens.view()->setProperty("contentY", 0);
+        QVERIFY(!inSight());
+        screens.press(Qt::Key_Space);
+        QTRY_VERIFY(inSight());
+        QCOMPARE(opened.size(), 0);
+        screens.press(Qt::Key_Space);
+        QCOMPARE(opened.takeFirst(), QVariantList{u"movie-1"_s});
+    }
+
     void works_that_cannot_be_read_are_asked_again()
     {
         Library server;
@@ -1449,6 +1495,26 @@ private slots:
                  u"0 épisode · aucun téléchargé"_s);
     }
 
+    void with_nothing_to_go_on_with_the_season_shown_is_the_servers_choice()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"tv-3"_s, u"Écume"_s)});
+        // What is said of the seasons is the server's too, whatever their episodes are.
+        const QJsonArray seasons{season(1, {}, {episode(1, u"Le quai"_s, first)}, false),
+                                 season(2, {}, {episode(1, u"Le môle"_s, {})}, true, 7)};
+        server.others["/works/tv-3"] =
+            whole(featured(u"tv-3"_s, u"Écume"_s, {}),
+                  {{u"seasons"_s, seasons}, {u"openSeason"_s, 2}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"1. Le môle"_s));
+        QCOMPARE(screens.showing(u"count"_s)->property("text").toString(),
+                 u"1 épisode · 7 vus"_s);
+        screens.click(u"season"_s);
+        QVERIFY(screens.showing(u"pas téléchargée"_s));
+    }
+
     void the_hero_goes_from_work_to_work_and_plays()
     {
         Library server;
@@ -1495,26 +1561,6 @@ private slots:
                           Qt::NoModifier, Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(screens.window, &wheel);
         QTRY_VERIFY(view->property("contentY").toDouble() > 50);
-    void with_nothing_to_go_on_with_the_season_shown_is_the_servers_choice()
-    {
-        Library server;
-        server.others["/home"] = home({}, {}, {added(u"tv-3"_s, u"Écume"_s)});
-        // What is said of the seasons is the server's too, whatever their episodes are.
-        const QJsonArray seasons{season(1, {}, {episode(1, u"Le quai"_s, first)}, false),
-                                 season(2, {}, {episode(1, u"Le môle"_s, {})}, true, 7)};
-        server.others["/works/tv-3"] =
-            whole(featured(u"tv-3"_s, u"Écume"_s, {}),
-                  {{u"seasons"_s, seasons}, {u"openSeason"_s, 2}});
-        const Screens screens;
-        QTRY_VERIFY(screens.showing(u"Écume"_s));
-        screens.click(u"2021"_s);
-        QTRY_VERIFY(screens.showing(u"1. Le môle"_s));
-        QCOMPARE(screens.showing(u"count"_s)->property("text").toString(),
-                 u"1 épisode · 7 vus"_s);
-        screens.click(u"season"_s);
-        QVERIFY(screens.showing(u"pas téléchargée"_s));
-    }
-
         QTRY_VERIFY(!view->property("moving").toBool());
 
         for (int i = 0; i < 3; ++i)
@@ -1738,6 +1784,137 @@ private slots:
         screens.type("j");
         QTRY_VERIFY(screens.showing(u"Le serveur a répondu 500."_s));
         QVERIFY(!screens.showing(u"Sombre"_s));
+    }
+
+    void enter_in_the_field_waits_for_the_cards_of_the_words_written()
+    {
+        Library server;
+        server.others["/works?q=ij"] =
+            R"({"works":[],"files":[{"video":"0000000000000002","title":"Nouveau","folder":""}]})";
+        const Listed screens;
+        screens.press(Qt::Key_Up);
+        QVERIFY(screens.showing(u"field"_s)->hasActiveFocus());
+        server.silent = true;
+        screens.type("j");
+        screens.press(Qt::Key_Return);
+        // Asked at once, and the cards of before are not gone to.
+        QTRY_COMPARE(server.requests.last(), "GET /works?q=ij HTTP/1.1"_ba);
+        const qsizetype asked = server.requests.size();
+        QVERIFY(screens.showing(u"field"_s)->hasActiveFocus());
+        screens.press(Qt::Key_Return);
+        QVERIFY(screens.showing(u"field"_s)->hasActiveFocus());
+        QTest::qWait(400);
+        QCOMPARE(server.requests.size(), asked);
+        server.held.last()->write(httpResponse(server.others["/works?q=ij"]));
+        QTRY_COMPARE(screens.window->activeFocusItem()->property("title").toString(), u"Nouveau"_s);
+
+        // Not once one went on writing.
+        screens.press(Qt::Key_Up);
+        screens.press(Qt::Key_Backspace);
+        screens.press(Qt::Key_Return);
+        QTRY_COMPARE(server.requests.last(), "GET /works?q=i HTTP/1.1"_ba);
+        server.silent = false;
+        screens.type("j");
+        QTRY_VERIFY(server.requests.last().contains("q=ij"));
+        QTest::qWait(200);
+        QVERIFY(screens.showing(u"field"_s)->hasActiveFocus());
+    }
+
+    void after_a_failed_search_the_cards_of_before_do_not_come_back()
+    {
+        Library server;
+        const Listed screens;
+        screens.press(Qt::Key_Up);
+        server.refusal = httpResponse({}, "500 Internal Server Error");
+        screens.type("j");
+        QTRY_VERIFY(screens.showing(u"Le serveur a répondu 500."_s));
+        server.silent = true;
+        screens.type("k");
+        QTRY_COMPARE(server.requests.last(), "GET /works?q=ijk HTTP/1.1"_ba);
+        QVERIFY(!screens.showing(u"Sombre"_s));
+        QVERIFY(!screens.showing(u"Aucun titre"_s));
+        QVERIFY(screens.showing(loading));
+        // Nor once it fails again, be it for the words of those cards.
+        server.silent = false;
+        for (int i = 0; i < 2; ++i)
+            screens.press(Qt::Key_Backspace);
+        QTRY_COMPARE(server.requests.last(), "GET /works?q=i HTTP/1.1"_ba);
+        QTRY_VERIFY(screens.showing(u"Le serveur a répondu 500."_s));
+        QVERIFY(!screens.showing(u"Sombre"_s));
+        server.refusal.clear();
+        screens.click(u"Réessayer"_s);
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
+    }
+
+    void up_from_a_failed_search_goes_to_the_field()
+    {
+        Library server;
+        QJsonArray many;
+        for (int i = 0; i < 40; ++i)
+            many.append(added(u"movie-%1"_s.arg(i), u"Film %1"_s.arg(i)));
+        server.others[found] =
+            QJsonDocument(QJsonObject{{u"works"_s, many}, {u"files"_s, QJsonArray()}}).toJson();
+        const Screens screens;
+        screens.click(u"search"_s);
+        screens.type("i");
+        QTRY_VERIFY(screens.showing(u"results"_s));
+        screens.showing(u"results"_s)->setProperty("contentY", 900);
+        server.refusal = httpResponse({}, "500 Internal Server Error");
+        screens.type("j");
+        QTRY_VERIFY(screens.showing(u"Réessayer"_s));
+        screens.press(Qt::Key_Down);
+        QVERIFY(!screens.showing(u"field"_s)->hasActiveFocus());
+        screens.press(Qt::Key_Up);
+        QVERIFY(screens.showing(u"field"_s)->hasActiveFocus());
+    }
+
+    void enter_on_a_result_out_of_sight_brings_it_back()
+    {
+        Library server;
+        QJsonArray many;
+        for (int i = 0; i < 12; ++i)
+            many.append(added(u"movie-%1"_s.arg(i), u"Film %1"_s.arg(i)));
+        QJsonArray files;
+        for (int i = 0; i < 30; ++i)
+            files.append(QJsonObject{{u"video"_s, second}, {u"title"_s, u"Rush %1"_s.arg(i)},
+                                     {u"folder"_s, {}}});
+        server.others[found] =
+            QJsonDocument(QJsonObject{{u"works"_s, many}, {u"files"_s, files}}).toJson();
+        const Screens screens;
+        screens.click(u"search"_s);
+        screens.type("i");
+        QTRY_VERIFY(screens.showing(u"Film 0"_s));
+        QQuickItem *results = screens.showing(u"results"_s);
+        const auto top = [&] { return screens.window->activeFocusItem()->mapToScene({}).y(); };
+        // The works, run past; then the files, left under the window.
+        screens.press(Qt::Key_Down);
+        for (const double away : {3000.0, 0.0}) {
+            if (away == 0) {
+                while (!screens.window->activeFocusItem()->property("title").toString().startsWith(u"Rush"))
+                    screens.press(Qt::Key_Down);
+            }
+            QTest::qWait(300);
+            results->setProperty("contentY", away);
+            QVERIFY(top() < 0 || top() > 720);
+            screens.press(Qt::Key_Return);
+            QTRY_VERIFY(top() >= 80 && top() < 600);
+            QVERIFY(screens.showing(u"results"_s));
+            QCOMPARE(screens.player->files(), QStringList());
+        }
+    }
+
+    void a_list_that_cannot_be_read_is_said_over_an_empty_home_page()
+    {
+        Library server;
+        const QByteArray videos = server.others["/videos"];
+        server.others["/videos"] = "{}";
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"La réponse du serveur est illisible."_s));
+        QCOMPARE(server.requests.value(1), "GET /home HTTP/1.1"_ba);
+        server.others["/videos"] = videos;
+        screens.click(u"Réessayer"_s);
+        QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
     }
 
     void a_page_that_cannot_be_read_says_why_and_is_asked_again()
