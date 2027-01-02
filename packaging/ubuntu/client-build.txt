@@ -35,6 +35,8 @@ libxkbcommon-dev
 libzimg-dev
 wayland-protocols
 zlib1g-dev
+# Reads the logo, for the client's tests.
+libqt6svg6
 qml6-module-qtquick
 qml6-module-qtquick-window
 qml6-module-qtqml-workerscript

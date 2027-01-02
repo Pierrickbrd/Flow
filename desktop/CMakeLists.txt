@@ -33,13 +33,16 @@ if(FLOW_MPV_PREFIX)
     endif()
 endif()
 
-set(qml_files qml/Main.qml qml/LibraryScreen.qml qml/Message.qml qml/PlayerScreen.qml
-    qml/TextButton.qml qml/Theme.qml
+set(qml_files qml/Main.qml qml/AllVideos.qml qml/Header.qml qml/Hero.qml qml/HomePage.qml
+    qml/Message.qml qml/PageStack.qml qml/PlayerScreen.qml qml/TextButton.qml qml/Theme.qml
+    qml/Words.qml
     qml/parts/Card.qml qml/parts/FocusRing.qml qml/parts/Icon.qml qml/parts/IconButton.qml
-    qml/parts/Mention.qml qml/parts/Picture.qml qml/parts/PillButton.qml qml/parts/Poster.qml
+    qml/parts/Logo.qml qml/parts/Mention.qml qml/parts/Picture.qml qml/parts/PillButton.qml qml/parts/Poster.qml
     qml/parts/Pressable.qml qml/parts/ProgressLine.qml qml/parts/Rail.qml qml/parts/WideCard.qml)
-set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Words.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set(fonts fonts/BarlowCondensed-Bold.ttf fonts/Inter.ttf fonts/MaterialIconsRound-Regular.otf)
+set(mark ../assets/logos/flow-mark-dark.svg)
+set_source_files_properties(${mark} PROPERTIES QT_RESOURCE_ALIAS flow-mark.svg)
 # The prefix is said, and the files aliased: the default moved between Qt 6.4 and 6.5.
 foreach(file IN LISTS qml_files)
     get_filename_component(name ${file} NAME)
@@ -64,7 +67,7 @@ function(add_application target main)
         # Plugins are loaded at run time from the system, none is linked in.
         NO_IMPORT_SCAN
         QML_FILES ${qml_files}
-        RESOURCES ${fonts})
+        RESOURCES ${fonts} ${mark})
     target_link_libraries(${target} PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network
         Qt6::OpenGL
         Qt6::Quick PkgConfig::mpv)
@@ -114,6 +117,8 @@ add_test(NAME shows COMMAND screens-test)
 add_application(parts-test tests/parts_test.cpp)
 target_link_libraries(parts-test PRIVATE Qt6::Test)
 add_test(NAME parts COMMAND parts-test)
+# Run side by side on one display, their windows would take the keyboard from each other.
+set_tests_properties(draws shows parts PROPERTIES RESOURCE_LOCK screen)
 add_test(NAME reports-version COMMAND flow-desktop --version)
 set_tests_properties(reports-version PROPERTIES PASS_REGULAR_EXPRESSION "^flow-desktop ${PROJECT_VERSION}")
 add_test(NAME checks-startup COMMAND flow-desktop --check-startup)

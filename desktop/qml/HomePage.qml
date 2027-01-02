@@ -1,0 +1,191 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+
+// The home page, or that of a category, as the server composes it.
+FocusScope {
+    id: home
+
+    signal play(string video, string title, double position)
+
+    required property Catalogue catalogue
+    property string category
+    // Nothing of the page stands under the header yet.
+    readonly property bool atTop: hero.visible && view.contentY < 200
+
+    readonly property var answer: page.answer
+    readonly property bool bare: ["featured", "resume", "next", "recent"].every(row => !(home.answer[row]?.length > 0))
+    readonly property bool loading: catalogue.loading || page.loading
+    readonly property string error: page.error || catalogue.error
+
+    function refresh() {
+        page.home(home.category);
+    }
+
+    // To the row above or below; false when there is none.
+    function step(by) {
+        const rows = [hero, resume, next, recent].filter(row => row.visible && (row !== hero || hero.playable));
+        const at = rows.findIndex(row => row.activeFocus);
+        const to = at < 0 && by < 0 ? undefined : rows[at + by];
+        to?.forceActiveFocus();
+        return to !== undefined;
+    }
+
+    // Brings a row between the header and the bottom of the window.
+    function reveal(row) {
+        const top = row === hero ? 0 : rows.y + row.y - 104;
+        const bottom = row === hero ? 0 : rows.y + row.y + row.height + Theme.gutter - view.height;
+        const place = Math.min(Math.max(view.contentY, bottom), top);
+        glide.stop();
+        glide.to = Math.max(0, Math.min(place, view.contentHeight - view.height));
+        glide.start();
+    }
+
+    onCategoryChanged: {
+        glide.stop();
+        view.contentY = 0;
+        home.refresh();
+    }
+    Keys.onDownPressed: event => event.accepted = home.step(1)
+    Keys.onUpPressed: event => event.accepted = home.step(-1)
+
+    ServerPage {
+        id: page
+    }
+
+    component Started: Rail {
+        id: started
+
+        key: "video"
+        pictureHeight: Theme.wideHeight
+        width: parent?.width ?? 0
+        onActiveFocusChanged: {
+            if (started.activeFocus)
+                home.reveal(started);
+        }
+        delegate: WideCard {
+            required property var modelData
+
+            title: modelData.title
+            subtitle: {
+                const number = Words.number(modelData.season, modelData.episode);
+                if (number === "")
+                    return String(modelData.year ?? modelData.folder ?? "");
+                return modelData.episodeTitle ? number + " — " + modelData.episodeTitle : number;
+            }
+            image: Server.image(modelData.image ?? "")
+            mention: Words.length(modelData.duration - modelData.position)
+            progress: modelData.duration > 0 ? modelData.position / modelData.duration : 0
+            onClicked: home.play(modelData.video, modelData.title, modelData.position)
+        }
+    }
+
+    Flickable {
+        id: view
+        objectName: "view"
+        anchors.fill: parent
+        contentHeight: rows.y + rows.height + Theme.margin
+        boundsBehavior: Flickable.StopAtBounds
+        visible: !home.bare
+        onMovementStarted: glide.stop()
+
+        NumberAnimation {
+            id: glide
+            target: view
+            property: "contentY"
+            duration: 200
+            easing.type: Easing.OutCubic
+        }
+
+        Hero {
+            id: hero
+            width: parent.width
+            works: home.answer.featured ?? []
+            onPlay: (video, title, position) => home.play(video, title, position)
+            onActiveFocusChanged: {
+                if (hero.activeFocus)
+                    home.reveal(hero);
+            }
+        }
+
+        Column {
+            id: rows
+            y: hero.works.length > 0 ? hero.rows : 104
+            width: parent.width
+            spacing: Theme.section
+
+            Started {
+                id: resume
+                objectName: "resume"
+                title: qsTr("Reprendre la lecture")
+                model: home.answer.resume ?? []
+            }
+
+            Started {
+                id: next
+                objectName: "next"
+                title: qsTr("À suivre")
+                model: home.answer.next ?? []
+            }
+
+            Rail {
+                id: recent
+                objectName: "recent"
+                width: parent.width
+                title: qsTr("Ajouts récents")
+                pictureHeight: Theme.posterHeight
+                model: home.answer.recent ?? []
+                onActiveFocusChanged: {
+                    if (recent.activeFocus)
+                        home.reveal(recent);
+                }
+                delegate: Poster {
+                    required property var modelData
+
+                    title: modelData.title
+                    subtitle: String(modelData.year ?? "")
+                    image: Server.image(modelData.poster ?? "")
+                    // Until the title has a page to open.
+                    pressable: false
+                }
+            }
+        }
+    }
+
+    Column {
+        anchors.centerIn: parent
+        width: parent.width - 2 * Theme.margin
+        spacing: Theme.buttonGap
+        visible: home.bare
+
+        Message {
+            width: parent.width
+            text: {
+                if (home.loading)
+                    return qsTr("Chargement…");
+                if (home.error !== "")
+                    return home.error;
+                if (home.answer.recent === undefined)
+                    return qsTr("Chargement…");
+                if (home.category === "films")
+                    return qsTr("Aucun film dans la bibliothèque");
+                if (home.category === "series")
+                    return qsTr("Aucune série dans la bibliothèque");
+                if (home.category === "animes")
+                    return qsTr("Aucun animé dans la bibliothèque");
+                if (home.catalogue.videos.length > 0)
+                    return qsTr("Aucun titre reconnu pour l’instant : les fichiers sont dans « Toutes les vidéos »");
+                return qsTr("Aucune vidéo dans la bibliothèque");
+            }
+        }
+
+        PillButton {
+            anchors.horizontalCenter: parent.horizontalCenter
+            focus: true
+            // An address that is refused stays so until the application is started again.
+            visible: !home.loading && home.error !== "" && String(home.catalogue.server) !== ""
+            text: qsTr("Réessayer")
+            onClicked: home.catalogue.reload()
+        }
+    }
+}

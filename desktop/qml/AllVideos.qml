@@ -3,46 +3,25 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Flow
 
-// What the server has, as a plain list.
+// What the server has, as a plain list. Until every video has a page of its own to be played from.
 FocusScope {
     id: library
 
-    signal chosen(url address, string id, string name, double startAt)
+    signal chosen(string id, string name, double startAt)
 
-    property alias sending: catalogue.sending
+    required property Catalogue catalogue
     property var lines: []
 
     readonly property bool failed: catalogue.error !== ""
     // An address that is refused stays so until the application is started again.
     readonly property bool retriable: failed && String(catalogue.server) !== ""
 
-    function reload() {
-        catalogue.reload();
-    }
-
-    function seenFrom(id) {
-        return catalogue.seenFrom(id);
-    }
-
-    function keep(id, position, duration) {
-        catalogue.keep(id, position, duration);
-    }
-
-    function refresh() {
-        catalogue.refresh();
-    }
-
-    function send() {
-        catalogue.send();
-    }
-
     function choose(index) {
-        const video = catalogue.videos[index];
-        const kept = video ? catalogue.progress[video.id] : undefined;
+        const video = library.catalogue.videos[index];
         if (video)
-            library.chosen(catalogue.fileUrl(video.id), video.id, video.name, kept ? kept.position : 0);
+            library.chosen(video.id, video.name, library.catalogue.progress[video.id]?.position ?? 0);
         else if (library.retriable)
-            catalogue.reload();
+            library.catalogue.reload();
     }
 
     // A line the wheel has left behind is shown first: nothing plays that was not seen.
@@ -57,20 +36,26 @@ FocusScope {
     Keys.onReturnPressed: library.chooseCurrent()
     Keys.onEnterPressed: library.chooseCurrent()
 
-    Catalogue {
-        id: catalogue
-        onVideosChanged: {
-            const was = list.currentIndex;
-            const chosen = library.lines[was]?.id;
-            // Array.from: under Qt 6.4, the list assigned as it is stays a view of the
-            // catalogue's, and the line chosen would be read in the new one.
-            library.lines = Array.from(catalogue.videos);
-            // Now, so that the list moves its current line before it is set here, not after.
-            list.forceLayout();
-            const at = library.lines.findIndex(video => video.id === chosen);
-            // Gone: the line at the same place, or the last one.
-            list.currentIndex = at >= 0 ? at : Math.max(0, Math.min(was, list.count - 1));
-            list.positionViewAtIndex(list.currentIndex, ListView.Contain);
+    function renew() {
+        const was = list.currentIndex;
+        const chosen = library.lines[was]?.id;
+        // Array.from: under Qt 6.4, the list assigned as it is stays a view of the
+        // catalogue's, and the line chosen would be read in the new one.
+        library.lines = Array.from(library.catalogue.videos);
+        // Now, so that the list moves its current line before it is set here, not after.
+        list.forceLayout();
+        const at = library.lines.findIndex(video => video.id === chosen);
+        // Gone: the line at the same place, or the last one.
+        list.currentIndex = at >= 0 ? at : Math.max(0, Math.min(was, list.count - 1));
+        list.positionViewAtIndex(list.currentIndex, ListView.Contain);
+    }
+
+    Component.onCompleted: library.renew()
+
+    Connections {
+        target: library.catalogue
+        function onVideosChanged() {
+            library.renew();
         }
     }
 
@@ -86,12 +71,13 @@ FocusScope {
             top: parent.top
             left: parent.left
             right: parent.right
-            margins: 56
+            margins: Theme.margin
+            topMargin: 104
         }
         elide: Text.ElideRight
         maximumLineCount: 1
-        visible: catalogue.skipped.length > 0
-        text: qsTr("Dossiers illisibles ou vides (%1) : ").arg(catalogue.skipped.length) + Array.from(catalogue.skipped).join(", ")
+        visible: library.catalogue.skipped.length > 0
+        text: qsTr("Dossiers illisibles ou vides (%1) : ").arg(library.catalogue.skipped.length) + Array.from(library.catalogue.skipped).join(", ")
         color: "#95a3a1"
         font.pixelSize: 14
     }
@@ -106,7 +92,7 @@ FocusScope {
             right: parent.right
             leftMargin: 56
             rightMargin: 56
-            topMargin: skipped.visible ? 80 + skipped.implicitHeight : 56
+            topMargin: skipped.visible ? 128 + skipped.implicitHeight : 104
             bottomMargin: 56
         }
         focus: true
@@ -117,7 +103,7 @@ FocusScope {
             id: row
             required property var modelData
             required property int index
-            readonly property var kept: catalogue.progress[row.modelData.id]
+            readonly property var kept: library.catalogue.progress[row.modelData.id]
             width: ListView.view.width
             height: 64
             color: ListView.isCurrentItem ? "#192121" : "transparent"
@@ -196,10 +182,10 @@ FocusScope {
             width: parent.width
             text: {
                 // Not over a list that is only being read again.
-                if (catalogue.loading && list.count === 0)
+                if (library.catalogue.loading && list.count === 0)
                     return qsTr("Chargement…");
                 if (library.failed)
-                    return catalogue.error;
+                    return library.catalogue.error;
                 return list.count === 0 ? qsTr("Aucune vidéo dans la bibliothèque") : "";
             }
         }
@@ -208,7 +194,7 @@ FocusScope {
             anchors.horizontalCenter: parent.horizontalCenter
             visible: library.retriable
             text: qsTr("Réessayer")
-            onClicked: catalogue.reload()
+            onClicked: library.catalogue.reload()
         }
     }
 }

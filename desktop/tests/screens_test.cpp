@@ -32,6 +32,43 @@ QByteArray film(char luma, int seconds = 60)
     return "YUV4MPEG2 W160 H90 F5:1 Ip A1:1 C420jpeg\n" + frame.repeated(seconds * 5);
 }
 
+// The rows of a page, as the server composes them.
+QByteArray home(const QJsonArray &resume = {}, const QJsonArray &next = {},
+                const QJsonArray &recent = {}, const QJsonArray &featured = {})
+{
+    return QJsonDocument(QJsonObject{{u"featured"_s, featured}, {u"resume"_s, resume},
+                                     {u"next"_s, next}, {u"recent"_s, recent}}).toJson();
+}
+
+// A card of "Reprendre la lecture" or "À suivre": an episode, or a film without a number.
+QJsonObject started(const QString &video, const QString &title, int position, int duration,
+                    const QJsonValue &episode = {})
+{
+    const bool film = episode.isNull();
+    return {{u"video"_s, video}, {u"workId"_s, u"tv-1"_s},
+            {u"category"_s, film ? u"films"_s : u"series"_s}, {u"title"_s, title},
+            {u"year"_s, 2019}, {u"folder"_s, {}}, {u"season"_s, film ? QJsonValue() : 2},
+            {u"episode"_s, episode}, {u"episodeTitle"_s, film ? QJsonValue() : u"La crue"_s},
+            {u"image"_s, {}}, {u"position"_s, position}, {u"duration"_s, duration}};
+}
+
+QJsonObject added(const QString &id, const QString &title)
+{
+    return {{u"id"_s, id}, {u"title"_s, title}, {u"year"_s, 2021}, {u"poster"_s, {}}};
+}
+
+QJsonObject featured(const QString &id, const QString &title, const QJsonValue &resume)
+{
+    return {{u"id"_s, id}, {u"category"_s, u"series"_s}, {u"title"_s, title}, {u"year"_s, 2005},
+            {u"rating"_s, 8.25}, {u"genres"_s, QJsonArray{u"Drame"_s, u"Mystère"_s}},
+            {u"certification"_s, u"12"_s}, {u"seasons"_s, 2}, {u"endYear"_s, 2020},
+            {u"overview"_s, u"Une ville sous la brume."_s}, {u"backdrop"_s, QString()},
+            {u"logo"_s, {}}, {u"resume"_s, resume}};
+}
+
+const QString first = u"0000000000000001"_s;
+const QString second = u"0000000000000002"_s;
+
 // Two films, light then dark, under names only plain text shows as they are.
 class Library : public FileServer
 {
@@ -43,7 +80,8 @@ public:
                   {"/videos",
                    R"({"videos":[{"id":"0000000000000001","name":"<b>Clair</b>","folder":"Films"},)"
                    R"({"id":"0000000000000002","name":"Sombre","folder":"Animés"}],)"
-                   R"("skipped":["Perdu","Illisible"]})"}};
+                   R"("skipped":["Perdu","Illisible"]})"},
+                  {"/home", home()}};
         qputenv("FLOW_SERVER", url({}).toEncoded());
     }
 };
@@ -63,12 +101,12 @@ public:
         // and without Qt too; these come out right, and graphics cards draw both.
         for (const char *scaler : {"scale", "cscale"})
             mpv_set_property_string(player->handle().get(), scaler, "bilinear");
-        window->resize(640, 360);
+        window->resize(960, 720);
         window->requestActivate();
         active = QTest::qWaitForWindowActive(window);
     }
 
-    // What is on the screen and holds this text.
+    // What is on the screen and holds this text, or is named so.
     QQuickItem *showing(const QString &text) const { return find(window->contentItem(), text); }
 
     // Whether a position is still on its way.
@@ -103,7 +141,7 @@ private:
     {
         if (!item->isVisible())
             return nullptr;
-        if (item->property("text").toString().contains(text))
+        if (item->objectName() == text || item->property("text").toString().contains(text))
             return item;
         const QList<QQuickItem *> children = item->childItems();
         for (QQuickItem *child : children) {
@@ -112,6 +150,13 @@ private:
         }
         return nullptr;
     }
+};
+
+// The same, on the plain list of every video.
+class Listed : public Screens
+{
+public:
+    Listed() { click(u"Toutes les vidéos"_s); }
 };
 
 const QString loading = u"Chargement…"_s;
@@ -182,10 +227,274 @@ private slots:
 
     void cleanup() { qunsetenv("FLOW_SERVER"); }
 
-    void without_files_the_library_is_shown()
+    void the_home_page_shows_its_rows()
+    {
+        Library server;
+        server.others["/home"] = home({started(first, u"<b>Brume</b>"_s, 120, 1700, 20),
+                                       started(second, u"Dunes"_s, 600, 9360)},
+                                      {started(second, u"Marée"_s, 0, 3720, 4)},
+                                      {added(u"movie-3"_s, u"Écume"_s)},
+                                      {featured(u"tv-1"_s, u"Les Passeurs"_s,
+                                                QJsonObject{{u"video"_s, first}, {u"season"_s, 2},
+                                                            {u"episode"_s, 20},
+                                                            {u"position"_s, 120}})});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Les Passeurs"_s));
+        for (const QString &text :
+             {u"2005 – 2020   ·   ★ 8,3   ·   2 saisons   ·   Drame, Mystère   ·   12+"_s,
+              u"Une ville sous la brume."_s, u"Reprendre S2 · É20"_s, u"Reprendre la lecture"_s,
+              u"<b>Brume</b>"_s, u"S2 · É20 — La crue"_s, u"27 min"_s, u"Dunes"_s, u"2 h 26"_s,
+              u"À suivre"_s, u"Marée"_s, u"1 h 02"_s, u"Ajouts récents"_s, u"Écume"_s, u"2021"_s})
+            QVERIFY2(screens.showing(text), qPrintable(text));
+        QVERIFY(!screens.showing(loading));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
+        // The disk is read for the list first.
+        QCOMPARE(server.requests.value(0), "GET /videos HTTP/1.1"_ba);
+        QCOMPARE(server.requests.value(1), "GET /home HTTP/1.1"_ba);
+    }
+
+    void a_card_plays_from_where_it_was_left()
+    {
+        Library server;
+        server.others["/home"] = home({started(first, u"Brume"_s, 40, 60, 20)},
+                                      {started(second, u"Marée"_s, 0, 60, 4)});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        screens.click(u"Brume"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        // Under the name of the list, five seconds before.
+        QCOMPARE(screens.player->files(), QStringList{u"<b>Clair</b>"_s});
+        QVERIFY(screens.player->position() >= 34 && screens.player->position() < 39);
+        screens.press(Qt::Key_Escape);
+
+        screens.click(u"Marée"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
+        QVERIFY(screens.player->position() < 10);
+    }
+
+    void played_again_before_the_page_is_read_it_starts_where_it_was_left()
+    {
+        Library server;
+        server.others["/home"] = home({started(first, u"Brume"_s, 31, 60, 20)});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        screens.click(u"Brume"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        screens.player->seek(45);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->position() >= 45
+                                     && !screens.player->property("waiting").toBool(),
+                                 patience);
+        server.silent = true;
+        screens.press(Qt::Key_Escape);
+        server.silent = false;
+        screens.click(u"Brume"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QVERIFY(screens.player->position() >= 39);
+    }
+
+    void back_from_the_player_the_page_is_read_again_and_keeps_its_place()
+    {
+        Library server;
+        QJsonArray recent;
+        for (int i = 0; i < 12; ++i)
+            recent.append(added(u"movie-%1"_s.arg(i), u"Titre %1"_s.arg(i)));
+        const QJsonObject mist = started(first, u"Brume"_s, 40, 60, 20);
+        const QJsonObject dunes = started(second, u"Dunes"_s, 31, 60);
+        const QJsonObject tide = started(u"0000000000000003"_s, u"Marée"_s, 40, 60, 4);
+        server.others["/home"] = home({tide}, {mist, dunes}, recent);
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Dunes"_s));
+        auto *view = screens.window->findChild<QQuickItem *>(u"view"_s);
+        auto *next = screens.window->findChild<QQuickItem *>(u"next"_s);
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Up);
+        QTRY_VERIFY(view->property("contentY").toDouble() > 0);
+        QTest::qWait(300);
+        const double place = view->property("contentY").toDouble();
+        screens.press(Qt::Key_Right);
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
+
+        const qsizetype asked = server.requests.size();
+        server.others["/home"] = home({tide}, {dunes, mist}, recent);
+        screens.press(Qt::Key_Escape);
+        QTRY_VERIFY(server.requests.size() >= asked + 2);
+        QVERIFY(server.requests.mid(asked).indexOf("GET /videos HTTP/1.1")
+                < server.requests.mid(asked).indexOf("GET /home HTTP/1.1"));
+        // The card played is the first now, and the keyboard is still on it.
+        QQuickItem *list = next->findChild<QQuickItem *>(u"list"_s);
+        QTRY_COMPARE(list->property("currentIndex").toInt(), 0);
+        const auto *current = list->property("currentItem").value<QQuickItem *>();
+        QCOMPARE(current->property("title").toString(), u"Dunes"_s);
+        QVERIFY(current->hasActiveFocus());
+        QTest::qWait(300);
+        QCOMPARE(view->property("contentY").toDouble(), place);
+    }
+
+    void each_tab_asks_for_its_category()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-1"_s, u"Écume"_s)});
+        server.others["/home?category=films"] = home({}, {}, {added(u"movie-2"_s, u"Dunes"_s)});
+        server.others["/home?category=series"] = home();
+        server.others["/home?category=animes"] = home();
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(screens.showing(u"Dunes"_s));
+        QVERIFY(!screens.showing(u"Écume"_s));
+        // With the keyboard from there, back to the first.
+        screens.press(Qt::Key_Up);
+        for (const QString &none : {u"Aucune série"_s, u"Aucun animé"_s}) {
+            screens.press(Qt::Key_Right);
+            screens.press(Qt::Key_Return);
+            QTRY_VERIFY2(screens.showing(none), qPrintable(none));
+        }
+        for (int i = 0; i < 3; ++i)
+            screens.press(Qt::Key_Left);
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+    }
+
+    void the_hero_goes_from_work_to_work_and_plays()
+    {
+        Library server;
+        const auto at = [](const QString &video, int position) {
+            return QJsonObject{{u"video"_s, video}, {u"season"_s, {}}, {u"episode"_s, {}},
+                               {u"position"_s, position}};
+        };
+        server.others["/home"] = home({}, {}, {},
+                                      {featured(u"movie-1"_s, u"Écume"_s, at(first, 40)),
+                                       featured(u"movie-2"_s, u"Dunes"_s, at(second, 0)),
+                                       featured(u"movie-3"_s, u"Grève"_s, {})});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        QCOMPARE(screens.showing(u"Reprendre"_s)->property("text").toString(), u"Reprendre"_s);
+        // Nothing of it is on the disk: no button.
+        screens.click(u"dot2"_s);
+        QVERIFY(screens.showing(u"Grève"_s));
+        QVERIFY(!screens.showing(u"Lecture"_s));
+        screens.click(u"dot0"_s);
+        QVERIFY(screens.showing(u"Écume"_s));
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Right);
+        QVERIFY(screens.showing(u"Dunes"_s));
+        QVERIFY(screens.showing(u"Lecture"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
+    }
+
+    void the_page_runs_under_the_wheel_and_the_keyboard()
+    {
+        Library server;
+        server.others["/home"] = home({started(first, u"Brume"_s, 40, 60, 20)},
+                                      {started(second, u"Marée"_s, 0, 60, 4)},
+                                      {added(u"movie-3"_s, u"Écume"_s)});
+        const Screens screens;
+        QVERIFY(screens.active);
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        screens.window->grabWindow();
+        auto *view = screens.window->findChild<QQuickItem *>(u"view"_s);
+        // Over a row, which only runs sideways.
+        const QPointF over = screens.showing(u"Brume"_s)->mapToScene({10, 5});
+        QWheelEvent wheel(over, screens.window->mapToGlobal(over), {}, {0, -240}, Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(screens.window, &wheel);
+        QTRY_VERIFY(view->property("contentY").toDouble() > 50);
+        QTRY_VERIFY(!view->property("moving").toBool());
+
+        for (int i = 0; i < 3; ++i)
+            screens.press(Qt::Key_Down);
+        const QQuickItem *recent = screens.window->findChild<QQuickItem *>(u"recent"_s);
+        QVERIFY(recent->hasFocus());
+        QTRY_VERIFY(recent->mapToScene({0, recent->height()}).y() <= 720);
+        for (int i = 0; i < 2; ++i)
+            screens.press(Qt::Key_Up);
+        QTRY_VERIFY(screens.window->findChild<QQuickItem *>(u"resume"_s)->mapToScene({}).y() >= 80);
+        // What was added has no page yet: nothing happens.
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Return);
+        QCOMPARE(screens.player->files(), QStringList());
+    }
+
+    void the_list_of_every_video_opens_over_the_page_and_closes()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(!screens.showing(u"arrow_back"_s));
+        screens.click(u"Toutes les vidéos"_s);
+        QVERIFY(screens.showing(u"Sombre"_s));
+        QVERIFY(!screens.showing(u"Écume"_s));
+        // Not by a key that is held, from the player.
+        QKeyEvent held(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier, QString(), true);
+        QCoreApplication::sendEvent(screens.window, &held);
+        QVERIFY(screens.showing(u"Sombre"_s));
+        screens.press(Qt::Key_Escape);
+        QVERIFY(screens.showing(u"Écume"_s));
+        screens.press(Qt::Key_Escape);
+        QVERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"Toutes les vidéos"_s);
+        screens.click(u"arrow_back"_s);
+        QVERIFY(screens.showing(u"Écume"_s));
+        // A tab leaves it too.
+        screens.click(u"Toutes les vidéos"_s);
+        screens.click(u"Accueil"_s);
+        QVERIFY(screens.showing(u"Écume"_s));
+    }
+
+    void a_page_that_cannot_be_read_says_why_and_is_asked_again()
+    {
+        Library server;
+        server.refusal = httpResponse(R"({"error":"<i>base</i>"})", "503 Service Unavailable");
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"ne peut pas lire sa bibliothèque : <i>base</i>"_s));
+        // Enter tries again.
+        screens.press(Qt::Key_Return);
+        QVERIFY(screens.showing(loading));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
+        QTRY_VERIFY(screens.showing(u"<i>base</i>"_s));
+        server.refusal.clear();
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        screens.click(u"Réessayer"_s);
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
+        // What is shown stays when the next reading fails.
+        server.refusal = httpResponse({}, "500 Internal Server Error");
+        const qsizetype asked = server.requests.size();
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_VERIFY(server.requests.size() >= asked + 2);
+        QTest::qWait(200);
+        QVERIFY(screens.showing(u"Écume"_s));
+        // The keyboard still finds its way.
+        screens.press(Qt::Key_Down);
+        QVERIFY(screens.window->findChild<QQuickItem *>(u"recent"_s)->hasFocus());
+    }
+
+    void a_home_page_with_nothing_says_so()
+    {
+        Library server;
+        {
+            const Screens screens;
+            QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        }
+        server.others["/videos"] = R"({"videos":[],"skipped":[]})";
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Aucune vidéo dans la bibliothèque"_s));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
+    }
+
+    void every_video_is_in_a_list()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"<b>Clair</b>"_s));
         QCOMPARE(screens.showing(u"<b>Clair</b>"_s)->property("textFormat").toInt(),
                  int(Qt::PlainText));
@@ -199,7 +508,7 @@ private slots:
     void choosing_a_video_shows_the_player()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QVERIFY(screens.active);
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.click(u"Sombre"_s);
@@ -223,7 +532,7 @@ private slots:
     void a_video_chosen_before_there_is_a_picture_waits_for_it()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         QTRY_VERIFY(screens.window->property("ready").toBool());
         screens.window->setProperty("ready", false);
@@ -239,7 +548,7 @@ private slots:
     {
         Library server;
         server.stall = server.others["/videos/0000000000000001/file"].size() / 10;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
@@ -260,7 +569,7 @@ private slots:
     {
         Library server;
         server.stall = server.others["/videos/0000000000000001/file"].size() / 2;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
@@ -274,7 +583,7 @@ private slots:
     void a_video_the_server_does_not_send_can_be_tried_again()
     {
         Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         server.refusal = httpResponse({}, "404 Not Found");
         screens.press(Qt::Key_Return);
@@ -290,7 +599,7 @@ private slots:
     {
         Library server;
         server.cut = server.others["/videos/0000000000000001/file"].size() / 10;
-        const Screens screens;
+        const Listed screens;
         // FFmpeg would try again for eleven seconds.
         const char *once[] = {"change-list", "stream-lavf-o", "append", "reconnect_delay_max=0",
                               nullptr};
@@ -322,7 +631,7 @@ private slots:
                                       {u"folder"_s, u"Films"_s}});
         }
         server.others["/videos"] = QJsonDocument(QJsonObject{{u"videos"_s, videos}}).toJson();
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Film 10"_s));
         screens.window->grabWindow();
         QQuickItem *list = screens.window->findChild<QQuickItem *>(u"videos"_s);
@@ -340,7 +649,7 @@ private slots:
     void without_opengl_it_is_said_and_one_can_leave()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.window->property("ready").toBool());
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         QMetaObject::invokeMethod(screens.window->findChild<QQuickItem *>(u"picture"_s), "ready",
@@ -356,7 +665,7 @@ private slots:
     void escape_goes_back_and_stops()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
@@ -380,7 +689,7 @@ private slots:
     void a_maximised_window_is_maximised_again_after_full_screen()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.window->showMaximized();
         screens.press(Qt::Key_Return);
@@ -398,7 +707,7 @@ private slots:
     void the_arrow_leaves_full_screen_too()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Return);
         screens.press(Qt::Key_F);
@@ -410,7 +719,7 @@ private slots:
     void a_silent_server_does_not_hold_anyone()
     {
         Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.window->property("ready").toBool());
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         server.silent = true;
@@ -431,7 +740,7 @@ private slots:
     void the_picture_of_the_film_before_does_not_stay_under_the_next()
     {
         Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.grey() > 180, patience);
@@ -446,7 +755,7 @@ private slots:
     {
         Library server;
         server.others["/videos"].replace("<b>Clair</b>", QByteArray(1000, 'a'));
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"aaa"_s));
         QVERIFY(screens.showing(u"aaa"_s)->width() < screens.window->width());
         screens.press(Qt::Key_Return);
@@ -456,7 +765,7 @@ private slots:
     void an_error_of_the_player_is_shown()
     {
         Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         server.refusal = httpResponse({}, "404 Not Found");
         screens.press(Qt::Key_Return);
@@ -470,7 +779,7 @@ private slots:
     {
         Library server;
         server.refusal = httpResponse(R"({"error":"<i>disk</i>"})", "503 Service Unavailable");
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"ne peut pas lire ses vidéos : <i>disk</i>"_s));
         QVERIFY(!screens.showing(loading));
         screens.press(Qt::Key_Return);
@@ -485,7 +794,7 @@ private slots:
     void an_address_that_is_refused_is_not_tried_again()
     {
         qputenv("FLOW_SERVER", "ftp://127.0.0.1");
-        const Screens screens;
+        const Listed screens;
         QVERIFY(screens.showing(u"FLOW_SERVER"_s));
         QVERIFY(!screens.showing(u"Réessayer"_s));
     }
@@ -494,7 +803,7 @@ private slots:
     {
         Library server;
         server.others["/videos"] = R"({"videos":[],"skipped":[]})";
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Aucune vidéo"_s));
         QVERIFY(!screens.showing(u"illisibles"_s));
         screens.press(Qt::Key_Return);
@@ -524,7 +833,7 @@ private slots:
     void the_first_film_and_the_one_after_both_show_a_picture()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         QVERIFY(screens.grey() < 40);
         screens.press(Qt::Key_Return);
@@ -542,7 +851,7 @@ private slots:
         server.others["/videos"].replace(
             R"("name":"Sombre")",
             R"("name":"s01e02","kind":"episode","series":"Sombre","season":1,"episode":2)");
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre · S1 E2"_s));
         QQuickItem *row = screens.showing(u"Sombre · S1 E2"_s)->parentItem()->parentItem();
         QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Name),
@@ -556,7 +865,7 @@ private slots:
     {
         Library server;
         server.others["/videos"] = leftAt(120, 1700);
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"27 min"_s));
         QQuickItem *row = screens.showing(u"27 min"_s)->parentItem();
         QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Description),
@@ -567,7 +876,7 @@ private slots:
     {
         Library server;
         server.others["/videos"] = leftAt(40, 60);
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"1 min"_s));
         QQuickItem *row = screens.showing(u"1 min"_s)->parentItem();
         QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Description),
@@ -578,7 +887,7 @@ private slots:
     {
         Library server;
         server.others["/videos"] = leftAt(40, 60);
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"1 min"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
@@ -594,7 +903,7 @@ private slots:
     {
         Library server;
         server.others["/videos"] = leftAt(40, 60);
-        const Screens screens;
+        const Listed screens;
         // What the screen says stands, not what the catalogue would refuse anyway.
         const QSignalSpy reached(screens.window->findChild<QQuickItem *>(u"playback"_s),
                                  SIGNAL(reached(double,double)));
@@ -619,7 +928,7 @@ private slots:
     void the_screen_is_held_only_while_a_video_plays()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         const QObject *awake = screens.window->findChild<QObject *>(u"awake"_s);
         QVERIFY(awake);
         QVERIFY(!awake->property("on").toBool());
@@ -637,7 +946,7 @@ private slots:
     void the_position_is_sent_on_the_way_out()
     {
         Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
@@ -663,7 +972,7 @@ private slots:
     void the_position_is_sent_every_ten_seconds()
     {
         Library server;
-        Screens screens;
+        Listed screens;
         playPastTheFirstSeconds(screens, server);
         const qsizetype sent = told(server).size();
         QTRY_VERIFY_WITH_TIMEOUT(told(server).size() > sent, patience);
@@ -673,7 +982,7 @@ private slots:
     void closing_the_window_tells_the_position_first()
     {
         Library server;
-        Screens screens;
+        Listed screens;
         playPastTheFirstSeconds(screens, server);
         pauseAndWait(screens, server);
         const qsizetype sent = told(server).size();
@@ -688,7 +997,7 @@ private slots:
     void a_silent_server_does_not_keep_the_window_open()
     {
         Library server;
-        Screens screens;
+        Listed screens;
         playPastTheFirstSeconds(screens, server);
         pauseAndWait(screens, server);
         const qsizetype sent = told(server).size();
@@ -702,7 +1011,7 @@ private slots:
     void closing_the_window_sends_what_the_server_could_not_take()
     {
         Library server;
-        Screens screens;
+        Listed screens;
         playPastTheFirstSeconds(screens, server);
         server.silent = true;
         const qsizetype held = server.held.size();
@@ -722,7 +1031,7 @@ private slots:
     void the_list_is_read_again_when_the_window_comes_back()
     {
         Library server;
-        Screens screens;
+        Listed screens;
         QVERIFY(screens.active);
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         server.others["/videos"].replace("Sombre", "Ailleurs");
@@ -737,7 +1046,7 @@ private slots:
     void a_list_grown_shorter_keeps_a_line_chosen()
     {
         Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Down);
         screens.press(Qt::Key_Return);
@@ -751,7 +1060,7 @@ private slots:
     void chosen_again_before_the_server_answers_it_starts_where_it_was_left()
     {
         Library server;
-        Screens screens;
+        Listed screens;
         playPastTheFirstSeconds(screens, server);
         screens.player->seek(45);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->position() >= 45
@@ -771,7 +1080,7 @@ private slots:
         Library server;
         server.others["/videos"] = leftAt(40, 60);
         server.others["/videos/0000000000000001/file"] = film(char(200), 35);
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"1 min"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled() && screens.player->position() < 10,
@@ -789,7 +1098,7 @@ private slots:
             R"({"videos":[{"id":"0000000000000001","name":"Clair","folder":"Films",)"
             R"("seenFrom":34,"progress":{"position":33,"duration":35}}]})";
         server.others["/videos/0000000000000001/file"] = film(char(200), 35);
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"1 min"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled() && screens.player->position() >= 27,
@@ -801,7 +1110,7 @@ private slots:
         for (const int target : {45, 57}) {
             Library server;
             server.cut = server.others["/videos/0000000000000001/file"].size() / 10;
-            Screens screens;
+            Listed screens;
             const char *once[] = {"change-list", "stream-lavf-o", "append",
                                   "reconnect_delay_max=0", nullptr};
             QCOMPARE(mpv_command(screens.player->handle().get(), once), 0);
@@ -818,7 +1127,7 @@ private slots:
     void the_line_chosen_stays_chosen_when_the_list_changes()
     {
         Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Down);
         screens.press(Qt::Key_Return);
@@ -833,7 +1142,7 @@ private slots:
     void a_renderer_built_again_goes_on_from_where_the_video_stood()
     {
         const Library server;
-        const Screens screens;
+        const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);

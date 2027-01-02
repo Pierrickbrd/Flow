@@ -20,7 +20,7 @@ Pressable {
     // Height over width.
     required property real ratio
 
-    readonly property bool lit: !card.absent && (card.hovered || card.activeFocus)
+    readonly property bool lit: card.pressable && (card.hovered || card.activeFocus)
 
     label: card.title
     pressable: !card.absent

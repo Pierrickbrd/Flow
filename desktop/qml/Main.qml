@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Window
 import Flow
@@ -8,11 +10,14 @@ Window {
     title: "Flow"
     width: 1440
     height: 900
+    // Under these the header and the words over the pictures run into each other.
+    minimumWidth: 960
+    minimumHeight: 540
     visible: true
-    color: "#0b1010"
+    color: Theme.paper
 
     // What `flow-desktop <files or folders>` was given, set before the window is built. Without
-    // any, the server's videos are listed.
+    // any, the server's pages are shown.
     property var paths: []
     readonly property bool local: paths.length > 0
     // The video of the server that was chosen, and whether one is.
@@ -36,7 +41,22 @@ Window {
         else if (window.local)
             player.open(window.paths);
         else if (window.chosen)
-            player.stream(window.address, window.name, window.startAt, library.seenFrom(window.videoId));
+            player.stream(window.address, window.name, window.startAt, catalogue.seenFrom(window.videoId));
+    }
+
+    // A video of the server, from `position`, in seconds.
+    function play(id, title, position) {
+        // The one played last was left later than the page on the screen may know.
+        if (id === window.videoId)
+            position = catalogue.progress[id]?.position ?? 0;
+        window.address = catalogue.fileUrl(id);
+        window.videoId = id;
+        // Array.from: as in AllVideos.
+        window.name = Array.from(catalogue.videos).find(video => video.id === id)?.name ?? title;
+        window.startAt = position;
+        window.chosen = true;
+        if (window.ready)
+            window.start();
     }
 
     function leave() {
@@ -46,8 +66,8 @@ Window {
 
     // Another window may have moved on since the list was read.
     onActiveChanged: {
-        if (window.active && library.visible)
-            library.refresh();
+        if (window.active && shell.visible)
+            catalogue.refresh();
     }
 
     // The window stays until the server has the last position, a second at most.
@@ -56,8 +76,8 @@ Window {
             return;
         playback.keep();
         // And what the server could not take before.
-        library.send();
-        if (library.sending) {
+        catalogue.send();
+        if (catalogue.sending) {
             close.accepted = false;
             lastWait.start();
         }
@@ -71,14 +91,27 @@ Window {
 
     Component.onCompleted: {
         if (!window.local)
-            library.reload();
+            catalogue.reload();
+    }
+
+    Catalogue {
+        id: catalogue
+        onSendingChanged: {
+            if (!catalogue.sending && lastWait.running)
+                window.leave();
+        }
+        // The server reads the disk for its list: the pages asked after it know the new files.
+        onLoadingChanged: {
+            if (!catalogue.loading)
+                home.refresh();
+        }
     }
 
     Player {
         id: player
     }
 
-    // Always there, under the list too: a video chosen has then nothing to wait for.
+    // Always there, under the pages too: a video chosen has then nothing to wait for.
     VideoItem {
         objectName: "picture"
         anchors.fill: parent
@@ -96,37 +129,80 @@ Window {
         id: playback
         objectName: "playback"
         anchors.fill: parent
-        visible: !library.visible
+        visible: !shell.visible
         focus: visible
         player: player
         window: window
         blind: window.blind
         canLeave: !window.local
-        onReached: (position, duration) => library.keep(window.videoId, position, duration)
+        onReached: (position, duration) => catalogue.keep(window.videoId, position, duration)
         onClosed: {
             player.stop();
             window.chosen = false;
-            library.refresh();
+            catalogue.refresh();
         }
     }
 
-    LibraryScreen {
-        id: library
+    FocusScope {
+        id: shell
         anchors.fill: parent
         visible: !window.local && !window.chosen
         focus: visible
-        onSendingChanged: {
-            if (!library.sending && lastWait.running)
-                window.leave();
+        Keys.onUpPressed: header.enter()
+        Keys.onEscapePressed: event => {
+            // Held a little long, the key that leaves the video would leave the page too.
+            if (!event.isAutoRepeat && pages.depth > 0)
+                pages.pop();
         }
-        onChosen: (address, id, name, startAt) => {
-            window.address = address;
-            window.videoId = id;
-            window.name = name;
-            window.startAt = startAt;
-            window.chosen = true;
-            if (window.ready)
-                window.start();
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.paper
+        }
+
+        PageStack {
+            id: pages
+            anchors.fill: parent
+            focus: true
+
+            HomePage {
+                id: home
+                anchors.fill: parent
+                focus: true
+                catalogue: catalogue
+                category: header.category
+                onPlay: (video, title, position) => window.play(video, title, position)
+            }
+        }
+
+        Header {
+            id: header
+            width: parent.width
+            clear: pages.depth === 0 && home.atTop
+            canGoBack: pages.depth > 0
+            onBack: pages.pop()
+            onEverything: pages.push(everything)
+            onChosen: category => {
+                while (pages.depth > 0)
+                    pages.pop();
+                header.category = category;
+            }
+            Keys.onDownPressed: {
+                pages.forceActiveFocus();
+                if (pages.depth === 0)
+                    home.step(1);
+            }
+            Keys.onUpPressed: {}
+        }
+    }
+
+    Component {
+        id: everything
+
+        AllVideos {
+            anchors.fill: parent
+            catalogue: catalogue
+            onChosen: (id, name, startAt) => window.play(id, name, startAt)
         }
     }
 }
