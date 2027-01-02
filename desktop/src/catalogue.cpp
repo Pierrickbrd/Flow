@@ -127,10 +127,6 @@ void Catalogue::reload()
         return;
     m_quiet = false;
     ask();
-    if (!m_error.isEmpty()) {
-        m_error.clear();
-        emit errorChanged();
-    }
 }
 
 void Catalogue::refresh()

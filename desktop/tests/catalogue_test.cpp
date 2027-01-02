@@ -279,8 +279,9 @@ private slots:
         QVERIFY(!catalogue.error().isEmpty());
         server.reply = listing("a");
         catalogue.reload();
-        QCOMPARE(catalogue.error(), QString());
+        QVERIFY(!catalogue.error().isEmpty());
         QTRY_COMPARE(catalogue.videos().size(), 1);
+        QCOMPARE(catalogue.error(), QString());
     }
 
     void the_last_reload_asked_wins()

@@ -21,7 +21,7 @@ HomePage {
         // Whether the cards are those asked for: until they are, a failure is said.
         property bool answered: false
 
-        readonly property bool failed: !answered && !works.loading && works.error !== ""
+        readonly property bool failed: !answered && works.error !== ""
         // Not `visible`, which is false under the player too: the page would lose its height.
         readonly property bool full: grid.cards.length > 0 && !failed
         readonly property var orders: [
@@ -120,7 +120,7 @@ HomePage {
                     page.view.arrive(head);
             }
             Keys.onDownPressed: event => {
-                const to = all.failed ? nothing : all.full ? grid : null;
+                const to = nothing.actionable ? nothing : all.full ? grid : null;
                 event.accepted = to !== null;
                 to?.forceActiveFocus();
             }
@@ -225,7 +225,7 @@ HomePage {
             y: grid.y + Theme.section
             width: grid.width
             visible: !all.full
-            loading: !all.failed && !all.answered
+            loading: all.failed ? works.loading : !all.answered
             error: all.failed ? works.error : ""
             title: qsTr("Aucun titre ne correspond à ces filtres")
             onActiveFocusChanged: {

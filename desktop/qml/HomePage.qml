@@ -48,13 +48,15 @@ FocusScope {
         id: page
     }
 
-    // What is missing from the library, and would be looked for in vain.
+    // Why the page may not be up to date, and what is missing from the library, which would be
+    // looked for in vain.
     component Skipped: Message {
         readonly property var folders: home.category === "" ? Array.from(home.catalogue.skipped) : []
+        readonly property string missing: folders.length > 0 ? qsTr("Dossiers illisibles ou vides (%1) : %2").arg(folders.length).arg(folders.join(", ")) : ""
 
         x: Theme.margin
         width: home.width - 2 * Theme.margin
-        text: folders.length > 0 ? qsTr("Dossiers illisibles ou vides (%1) : %2").arg(folders.length).arg(folders.join(", ")) : ""
+        text: [home.error, missing].filter(line => line !== "").join("\n")
         color: Theme.inkSoft
         font.pixelSize: Theme.smallSize
     }
@@ -90,7 +92,8 @@ FocusScope {
         id: view
         objectName: "view"
         anchors.fill: parent
-        contentHeight: (skipped.visible ? skipped.y + skipped.height : rows.y + rows.height) + Theme.margin
+        // Not `visible`, which is false under another page too.
+        contentHeight: (skipped.text !== "" ? skipped.y + skipped.height : rows.y + rows.height) + Theme.margin
         visible: !home.bare
         stops: [hero].concat(Array.from(rows.children))
         crown: hero
@@ -170,7 +173,7 @@ FocusScope {
         anchors.top: notice.bottom
         anchors.topMargin: Theme.gutter
         horizontalAlignment: Text.AlignHCenter
-        visible: notice.visible && !home.loading && home.error === "" && text !== ""
+        visible: notice.visible && !notice.loading && home.error === "" && text !== ""
     }
 
     Notice {
@@ -181,7 +184,8 @@ FocusScope {
 
         visible: home.bare
         focus: actionable
-        loading: home.loading || (home.error === "" && home.answer.recent === undefined)
+        // What is known stays said while it is asked again.
+        loading: home.error === "" ? home.answer.recent === undefined : home.loading
         error: home.error
         retriable: String(home.catalogue.server) !== ""
         icon: "video_library"

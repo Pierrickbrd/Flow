@@ -26,6 +26,7 @@ public:
     // with other filters, keeps what it shows until the new answer, and through a failure, but
     // for a work that is no longer there.
     QVariantMap answer() const { return m_answer; }
+    // Why the last answer did not come. Asked again, the same page keeps it until the next.
     QString error() const { return m_error; }
     bool loading() const { return m_reply != nullptr; }
 

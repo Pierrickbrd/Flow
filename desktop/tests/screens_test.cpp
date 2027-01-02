@@ -967,8 +967,16 @@ private slots:
         QTRY_VERIFY(screens.showing(u"illisible"_s));
         QVERIFY(!screens.showing(u"Film 1"_s));
         // But those already there stay when they only could not be read again.
-        server.others["/works?category=films&sort=year"] = works({1});
+        // Nor are they back while these are asked again.
+        server.silent = true;
         screens.click(u"Réessayer"_s);
+        QTRY_COMPARE(server.held.size(), 1);
+        QVERIFY(!screens.showing(u"Film 1"_s));
+        QVERIFY(screens.showing(loading));
+        screens.press(Qt::Key_Down);
+        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"sort"_s);
+        server.silent = false;
+        server.held.first()->write(httpResponse(works({1})));
         QTRY_VERIFY(screens.showing(u"Film 1"_s) && !screens.showing(u"Film 2"_s));
         server.others["/works?category=films&sort=year"] = "{}";
         const qsizetype asked = server.requests.size();
@@ -1961,6 +1969,21 @@ private slots:
         QVERIFY(!screens.showing(u"Réessayer"_s));
     }
 
+    void a_list_that_cannot_be_read_is_said_under_the_rows()
+    {
+        Library server;
+        const QByteArray videos = server.others["/videos"];
+        server.others["/videos"] = "{}";
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(screens.showing(u"La réponse du serveur est illisible."_s));
+        server.others["/videos"] = videos;
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_VERIFY(!screens.showing(u"illisible."_s));
+        QVERIFY(screens.showing(u"Écume"_s));
+    }
+
     void a_title_is_put_right_by_the_keyboard()
     {
         Mistaken server;
@@ -2213,6 +2236,7 @@ private slots:
         QTRY_VERIFY(server.requests.size() >= asked + 2);
         QTest::qWait(200);
         QVERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(screens.showing(u"Le serveur a répondu 500."_s));
         // The keyboard still finds its way.
         screens.press(Qt::Key_Down);
         QVERIFY(screens.window->findChild<QQuickItem *>(u"recent"_s)->hasFocus());
@@ -2249,6 +2273,25 @@ private slots:
         QVERIFY(!screens.showing(u"Rechercher un fichier"_s));
     }
 
+    void an_empty_home_page_read_again_keeps_its_button_and_the_keyboard()
+    {
+        Library server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Rechercher un fichier"_s));
+        QTRY_VERIFY(screens.showing(u"Rechercher un fichier"_s)->hasActiveFocus());
+        server.silent = true;
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_COMPARE(server.held.size(), 1);
+        for (int asked = 1; asked <= 2; ++asked) {
+            QTRY_COMPARE(server.held.size(), asked);
+            QVERIFY(!screens.showing(loading));
+            QVERIFY(screens.showing(u"Dossiers illisibles"_s));
+            QVERIFY(screens.showing(u"Rechercher un fichier"_s)->hasActiveFocus());
+            server.held.last()->write(
+                httpResponse(server.others[asked == 1 ? "/videos" : "/home"]));
+        }
+    }
+
     void the_folders_that_cannot_be_read_are_said_on_the_home_page()
     {
         const QString missing = u"Dossiers illisibles ou vides (2) : <i>Perdu</i>, Illisible"_s;
@@ -2270,6 +2313,16 @@ private slots:
         for (int i = 0; i < 3; ++i)
             screens.press(Qt::Key_Down);
         QTRY_VERIFY(said->mapToScene({0, said->height()}).y() <= 540);
+
+        // Hidden by another page, they still count in the height of this one.
+        QTest::qWait(300);
+        const double place = screens.view()->property("contentY").toDouble();
+        QCOMPARE(place, screens.end());
+        screens.click(u"search"_s);
+        QTest::qWait(100);
+        screens.press(Qt::Key_Escape);
+        QTest::qWait(300);
+        QCOMPARE(screens.view()->property("contentY").toDouble(), place);
     }
 
     void a_server_that_is_away_is_said_in_one_way_on_every_page()

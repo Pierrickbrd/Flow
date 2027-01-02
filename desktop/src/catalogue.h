@@ -41,6 +41,7 @@ public:
     QVariantList videos() const { return m_videos; }
     // The folders the server could not read, or that held videos and are now empty.
     QStringList skipped() const { return m_skipped; }
+    // Why the list could not be read, until it is.
     QString error() const { return m_error; }
     bool loading() const { return m_reply != nullptr; }
     // By identifier, the position and the duration of the videos that can be taken up again.

@@ -129,12 +129,17 @@ void ServerPage::ask(const QString &path, const Server::Query &query)
         return;
     m_asked = Server::request(m_server, path, given(query));
     const QString subject = path + u'?' + (query.isEmpty() ? QString() : query.first().second);
-    const bool gone = subject != m_subject && !m_answer.isEmpty();
+    const bool other = subject != m_subject;
+    const bool gone = other && !m_answer.isEmpty();
     m_subject = subject;
+    if (other)
+        m_error.clear();
     if (gone)
         m_answer.clear();
     follow(m_network.get(m_asked));
     // Once all is set: what listens may ask for something else.
+    if (other)
+        emit errorChanged();
     if (gone)
         emit answerChanged();
 }
@@ -146,8 +151,6 @@ void ServerPage::follow(QNetworkReply *reply)
     m_reply = reply;
     Server::bound(reply, Server::maxAnswer, m_timeout);
     connect(reply, &QNetworkReply::finished, this, &ServerPage::read);
-    m_error.clear();
-    emit errorChanged();
     emit loadingChanged();
 }
 
