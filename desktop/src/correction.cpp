@@ -23,14 +23,14 @@ QString failureOf(QNetworkReply &reply)
     case 409:
         return Correction::tr("Le nom de ce fichier n’est pas reconnu : il faut d’abord le "
                               "renommer.");
-    // No answer, one that is refused, or a database that cannot be written: as for a page.
+    // No answer, one that is refused, or a disk that cannot be read or written: as for a page.
     case 0:
     case 403:
     case 503: {
         QJsonObject answer;
         return Server::failureOf(reply, answer,
-                                 Correction::tr("La correction n’a pas été gardée : le serveur "
-                                                "ne peut pas l’écrire pour l’instant."));
+                                 Correction::tr("La correction n’a pas été gardée, le serveur "
+                                                "répond : %1"));
     }
     default:
         return Correction::tr("La correction n’a pas été gardée : le serveur a répondu %1.")

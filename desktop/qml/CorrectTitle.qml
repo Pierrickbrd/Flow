@@ -24,7 +24,7 @@ FocusScope {
     readonly property bool valid: found && search.answered === search.wanted && !correction.sending
 
     function step(by) {
-        const open = [box, results, buttons].filter(stop => stop.visible);
+        const open = [box, results, again, buttons].filter(stop => stop.visible);
         open[open.findIndex(stop => stop.activeFocus) + by]?.forceActiveFocus();
     }
 
@@ -105,8 +105,8 @@ FocusScope {
             height: 16
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideMiddle
-            // A series is corrected whole.
-            text: (dialog.type === "tv" ? qsTr("Toute la série, dont le fichier : %1") : qsTr("Fichier : %1")).arg(dialog.file)
+            // What is corrected is the name the episodes were recognised under.
+            text: (dialog.type === "tv" ? qsTr("Ce fichier et ceux du même nom de série : %1") : qsTr("Fichier : %1")).arg(dialog.file)
             textFormat: Text.PlainText
             maximumLineCount: 1
             color: Theme.inkSoft
@@ -242,6 +242,18 @@ FocusScope {
                 if (search.failed)
                     return search.error;
                 return search.answered === "" ? qsTr("Cherche le titre de ce fichier.") : qsTr("Aucun titre pour « %1 »").arg(search.answered);
+            }
+        }
+
+        PillButton {
+            id: again
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: results.y + results.height / 2 + Theme.gutter
+            visible: search.failed && !search.loading
+            text: qsTr("Réessayer")
+            onClicked: {
+                box.forceActiveFocus();
+                search.enter();
             }
         }
 

@@ -411,7 +411,7 @@ private slots:
         QCOMPARE(errorFor("409 Conflict"),
                  u"Le nom de ce fichier n’est pas reconnu : il faut d’abord le renommer."_s);
         QCOMPARE(errorFor("503 Service Unavailable"),
-                 u"La correction n’a pas été gardée : le serveur ne peut pas l’écrire pour l’instant."_s);
+                 u"La correction n’a pas été gardée, le serveur répond : in English"_s);
         QVERIFY(errorFor("503 Service Unavailable", "flow.db").startsWith(u"La base de progression"));
         QVERIFY(errorFor("403 Forbidden").startsWith(u"Le serveur a refusé la demande"));
         for (const QByteArray &status : {"200 OK"_ba, "500 Internal Server Error"_ba})

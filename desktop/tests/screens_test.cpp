@@ -2074,6 +2074,33 @@ private slots:
         QVERIFY(!screens.showing(u"Quel est ce titre ?"_s));
     }
 
+    void other_words_do_not_keep_the_line_chosen_and_a_failed_search_is_tried_again()
+    {
+        Mistaken server;
+        server.others["/search?type=movie&q=%C3%89cumes"] =
+            candidates({candidate(u"movie-5"_s, u"Houle"_s, u"Houle"_s, 1990),
+                        candidate(u"movie-6"_s, u"Ressac"_s, u"Ressac"_s, 1991)});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"correct"_s));
+        screens.click(u"correct"_s);
+        QTRY_VERIFY(screens.showing(u"noire"_s));
+        screens.click(u"noire"_s);
+        QCOMPARE(screens.showing(u"candidates"_s)->property("currentIndex").toInt(), 1);
+        screens.showing(u"sought"_s)->forceActiveFocus();
+        server.refusal = httpResponse({}, "503 Service Unavailable");
+        screens.type("s");
+        QTRY_VERIFY(screens.showing(u"La recherche sur TMDB est impossible"_s));
+        // Without the keyboard too.
+        server.refusal.clear();
+        screens.click(u"Réessayer"_s);
+        QTRY_VERIFY(screens.showing(u"Ressac"_s));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
+        QVERIFY(screens.showing(u"candidates"_s)->hasActiveFocus());
+        QCOMPARE(screens.showing(u"candidates"_s)->property("currentIndex").toInt(), 0);
+    }
+
     void a_window_that_closes_waits_for_the_correction()
     {
         Mistaken server;
@@ -2121,7 +2148,7 @@ private slots:
         screens.press(Qt::Key_Tab);
         QCOMPARE(screens.window->activeFocusItem()->objectName(), u"correct"_s);
         screens.press(Qt::Key_Return);
-        QVERIFY(screens.showing(u"Toute la série, dont le fichier : Sombre"_s));
+        QVERIFY(screens.showing(u"Ce fichier et ceux du même nom de série : Sombre"_s));
         QTRY_VERIFY(screens.showing(u"Aucun titre pour « Marée »"_s));
         // Nothing to send.
         screens.click(u"Valider"_s);
@@ -2138,10 +2165,8 @@ private slots:
         server.refusal.clear();
         server.others["/search?type=tv&q=Mar%C3%A9es"] =
             candidates({candidate(u"tv-9"_s, u"Marées"_s, u"Marées"_s, 2019)});
+        // Enter asks for the same words again.
         screens.press(Qt::Key_Return);
-        QTest::qWait(100);
-        screens.press(Qt::Key_Backspace);
-        screens.type("s");
         QTRY_VERIFY(screens.showing(u"Série · 2019"_s));
         // A poster that is relayed does not stay under the name of the one the library keeps.
         QQuickItem *title = screens.showing(u"Série · 2019"_s);

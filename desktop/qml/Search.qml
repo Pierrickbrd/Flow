@@ -39,7 +39,8 @@ ServerPage {
 
     function enter() {
         search.entering = true;
-        if (search.asked !== search.wanted)
+        // After a failure, the same words are asked again.
+        if (search.asked !== search.wanted || (search.failed && !search.loading))
             search.refresh();
         search.settle();
     }
