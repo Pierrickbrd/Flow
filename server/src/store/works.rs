@@ -128,6 +128,13 @@ impl Cache {
         self.generation += 1;
         self.works.remove(id);
     }
+
+    /// Keeps what was read at this `generation`, unless something was forgotten since.
+    fn put(&mut self, generation: u64, id: &str, read: &Stored) {
+        if self.generation == generation {
+            self.works.insert(id.to_owned(), read.clone());
+        }
+    }
 }
 
 /// 0 for a year or an identifier there is not: a key cannot hold nothing.
@@ -361,10 +368,7 @@ impl Store {
         let read = found
             .and_then(|(category, text, fetched_at)| Stored::read(&category, &text, fetched_at));
         if let Some(kept) = &read {
-            let mut cache = self.cache();
-            if cache.generation == generation {
-                cache.works.insert(id.to_owned(), kept.clone());
-            }
+            self.cache().put(generation, id, kept);
         }
         Ok(read)
     }
@@ -395,5 +399,25 @@ impl Store {
             self.cache().forget_all();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Here and not in tests/: only from inside can a write fall between a reading and its keeping.
+    #[test]
+    fn what_was_read_before_a_write_is_not_kept() {
+        let read = Stored::read("films", "{}", 0).unwrap();
+        let mut cache = Cache::default();
+        let before = cache.generation;
+        cache.forget("movie-7");
+
+        cache.put(before, "movie-7", &read);
+        assert!(cache.works.is_empty());
+
+        cache.put(cache.generation, "movie-7", &read);
+        assert!(cache.works.contains_key("movie-7"));
     }
 }
