@@ -339,6 +339,17 @@ impl Store {
         Ok(names.into_iter().map(work).collect())
     }
 
+    /// Whether a work a name leads to has this image, by a name that is one.
+    pub fn shows(&self, image: &str) -> Result<bool, StoreError> {
+        let shown = self.database().query_row(
+            "SELECT EXISTS (SELECT 1 FROM works JOIN matches ON matches.work = works.id
+             WHERE instr(document, ?1))",
+            [format!("\"{image}\"")],
+            |row| row.get(0),
+        )?;
+        Ok(shown)
+    }
+
     /// None also for what cannot be read back.
     pub fn work(&self, id: &str) -> Result<Option<Stored>, StoreError> {
         // The database is free again before the document, which may be long, is read.

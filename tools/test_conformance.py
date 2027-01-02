@@ -91,13 +91,15 @@ class Conformance(unittest.TestCase):
             self.driven([], {}, [summary], {"/works/movie-7": summary})
 
     def test_a_search_must_say_which_files_it_finds(self):
-        file = {"video": "0123456789abcdef", "title": "holiday", "folder": ""}
+        file = {"video": "0123456789abcdef", "title": "holiday", "folder": "", "recognised": None}
         found = {"works": [], "files": [file]}
         self.assertIn("✓ GET /works?q=o", self.driven([], {}, more={"/works?q=o": found}))
         with self.assertRaisesRegex(SystemExit, "without a work"):
             self.driven([], {}, more={"/works?q=o": {"works": []}})
+        known = {**file, "recognised": {"type": "movie", "title": "Low Tide"}}
+        self.driven([], {}, more={"/works?q=o": {"works": [], "files": [known]}})
         del file["folder"]
-        for wrong in (file, {**file, "folder": "", "video": 1}):
+        for wrong in (file, {**known, "video": 1}, {**known, "recognised": {"type": "book", "title": ""}}):
             with self.assertRaises(conformance.jsonschema.ValidationError):
                 self.driven([], {}, more={"/works?q=o": {"works": [], "files": [wrong]}})
 

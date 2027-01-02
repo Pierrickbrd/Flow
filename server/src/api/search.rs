@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::{About, App, WAIT, blocking, failure, title_in};
+use super::{About, App, STORE, WAIT, blocking, failure, stored, title_in};
 use crate::{
     document::candidates,
     matching::{Candidate, Kind, work_id},
@@ -98,10 +98,17 @@ fn results(kind: Kind, found: Vec<Candidate>) -> Vec<Value> {
         .collect()
 }
 
-/// The poster of a recent search, small and not kept. None for any other name: the server
-/// fetches nothing a caller makes up.
+/// The poster of a recent search, small and not kept. None for any other name, as the server
+/// fetches nothing a caller makes up, and for one of the library: the larger image that comes
+/// has the same name, and a screen that was given this one would stay with it.
 pub(super) async fn relayed(app: &App, name: String) -> Option<Response> {
     let tmdb = app.tmdb.clone().filter(|tmdb| tmdb.offered(&name))?;
+    let sought = name.clone();
+    match stored(&STORE, app, move |store| store.shows(&sought)).await {
+        Ok(false) => {}
+        Ok(true) => return None,
+        Err(answer) => return Some(answer),
+    }
     let fetch = move || {
         let poster = tmdb.poster(&name).map_err(io::Error::other)?;
         let kind = type_of(&poster).ok_or_else(|| io::Error::other("TMDB sent no image"))?;

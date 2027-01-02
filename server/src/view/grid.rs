@@ -12,7 +12,7 @@ use super::{Card, File, cards};
 use crate::{
     document::{Category, Document},
     markers::Key,
-    matching::folded,
+    matching::{folded, name_as},
     names::{bare, folder},
 };
 
@@ -172,6 +172,16 @@ pub struct Found {
     title: String,
     /// Tells apart those of one name.
     folder: String,
+    /// None when its name says nothing: no work can be given to it by hand.
+    recognised: Option<Guess>,
+}
+
+/// What a name was recognised as, to search it under.
+#[derive(Debug, Serialize)]
+struct Guess {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    title: String,
 }
 
 /// Those of `alone`, the videos that belong to no work, whose name or one of whose folders
@@ -188,6 +198,10 @@ pub fn files(alone: &[File], asked: &Asked) -> Option<Vec<Found>> {
             video: file.id.clone(),
             title: bare(&file.path),
             folder: folder(&file.path),
+            recognised: name_as(&file.path, &file.what).map(|name| Guess {
+                kind: name.kind.as_str(),
+                title: name.title,
+            }),
         })
         .collect();
     found.sort_by_cached_key(|file| (folded(&file.title), file.video.clone()));

@@ -585,7 +585,7 @@ async fn a_video_whose_work_cannot_be_read_back_is_taken_up_by_its_name() {
 async fn a_search_finds_the_works_and_the_videos_without_one() {
     let setup = two_works().await;
     let holiday = setup.video("holiday").await["id"].clone();
-    let file = json!({"video": holiday, "title": "holiday", "folder": ""});
+    let file = json!({"video": holiday, "title": "holiday", "folder": "", "recognised": null});
 
     for (query, works, files) in [
         // "Low Tide" and "holiday" both hold it.
@@ -620,6 +620,7 @@ async fn a_video_whose_work_cannot_be_read_back_is_found_by_its_name() {
 
     assert_eq!(
         body,
-        json!({"works": [], "files": [{"video": film, "title": "Low Tide (2001)", "folder": ""}]})
+        json!({"works": [], "files": [{"video": film, "title": "Low Tide (2001)", "folder": "",
+            "recognised": {"type": "movie", "title": "Low Tide"}}]})
     );
 }

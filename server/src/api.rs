@@ -70,7 +70,7 @@ static STORE: Semaphore = Semaphore::const_new(1);
 /// The readings of the whole library, one at a time too, apart: a position to keep and a video
 /// to open do not wait for one.
 static LIBRARY: Semaphore = Semaphore::const_new(1);
-/// Positions are kept in tasks of their own, which the limit on connections does not count:
+/// Positions and corrections are kept in tasks of their own, which the limit on connections does not count:
 /// so many at once, the others are refused and told again later.
 static KEEPS: Semaphore = Semaphore::const_new(8);
 /// A progress or a correction is a few words: more is something else, and so is one slow to
@@ -274,16 +274,13 @@ async fn keep(
 }
 
 /// Runs `work` in a task of its own: a client that closes stops waiting after a second, and
-/// the request dropped with its connection would otherwise take the position with it.
+/// the request dropped with its connection would otherwise take what it tells with it.
 async fn apart(
     places: &'static Semaphore,
     work: impl Future<Output = Response> + Send + 'static,
 ) -> Response {
     let Ok(place) = places.try_acquire() else {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "too many positions at once",
-        );
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "too many writes at once");
     };
     let done = tokio::spawn(async move {
         let _place = place;
@@ -594,11 +591,11 @@ mod tests {
         assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    /// A server of one video, in a folder of this name, and the identifier of that video.
-    fn one_video(name: &str) -> (PathBuf, App, String) {
+    /// A server of one video, this file in a folder of this name, and its identifier.
+    fn one_video(name: &str, file: &str) -> (PathBuf, App, String) {
         let folder = std::env::temp_dir().join(format!("flow-test-{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("media")).unwrap();
-        fs::write(folder.join("media/a.mkv"), "film").unwrap();
+        fs::write(folder.join("media").join(file), "film").unwrap();
         let library = Arc::new(Library::new(Some(folder.join("media"))));
         let id = library.videos().unwrap().videos.remove(0).id;
         let app = App {
@@ -622,7 +619,7 @@ mod tests {
     // Here and not in tests/: only from inside can the walk be held back.
     #[tokio::test]
     async fn a_caller_gone_during_the_walk_still_has_its_progress_kept() {
-        let (folder, app, id) = one_video("left");
+        let (folder, app, id) = one_video("left", "a.mkv");
         let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
 
         let asked = SystemTime::now()
@@ -655,10 +652,34 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    // Here and not in tests/: only from inside can the walk be held back.
+    #[tokio::test]
+    async fn a_caller_gone_during_the_walk_still_has_its_correction_kept() {
+        let (folder, app, id) = one_video("corrected", "Low Tide (2001).mkv");
+        let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
+        let told = Request::builder()
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"work":"movie-3"}"#))
+            .unwrap();
+
+        let correcting = correct::work(State(app.clone()), extract::Path(id), told);
+        let gone = tokio::time::timeout(Duration::from_millis(100), correcting).await;
+        assert!(gone.is_err(), "the walk was not held back");
+        drop(places);
+
+        let kept = tokio::time::timeout(LONG / 6, async {
+            while app.store.corrected().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        kept.await.expect("the correction is kept");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
     // Here and not in tests/: only from inside can a reading be held back.
     #[tokio::test]
     async fn neither_a_position_nor_a_file_waits_for_a_reading_of_the_library() {
-        let (folder, app, id) = one_video("library");
+        let (folder, app, id) = one_video("library", "a.mkv");
         let mut listing = app.library.videos().unwrap();
         app.store.remember(&mut listing).unwrap();
         let routes = router(app.clone());

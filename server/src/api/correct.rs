@@ -7,7 +7,7 @@ use axum::{
 };
 use serde_json::Value;
 
-use super::{App, BODY_WAIT, STORE, failure, find, no_such_video, object_in, stored};
+use super::{App, BODY_WAIT, KEEPS, STORE, apart, failure, find, no_such_video, object_in, stored};
 use crate::{
     library::is_identifier,
     matching::{is_work_of, names_of},
@@ -44,6 +44,10 @@ pub(super) async fn work(
     if !is_identifier(&id) {
         return no_such_video();
     }
+    apart(&KEEPS, find_and_correct(app, id, work)).await
+}
+
+async fn find_and_correct(app: App, id: String, work: Option<String>) -> Response {
     match find(&app, id.clone()).await {
         Ok(Some(_)) => {}
         Ok(None) => return no_such_video(),

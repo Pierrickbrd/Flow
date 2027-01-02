@@ -754,13 +754,17 @@ fn found(asked: &Asked) -> Value {
 #[test]
 fn a_video_without_a_work_is_found_by_its_name_or_one_of_its_folders() {
     let (first, second) = (
-        json!({"video": "été 1.mkv", "title": "été 1", "folder": ""}),
-        json!({"video": "Trips/Été 2.mkv", "title": "Été 2", "folder": "Trips"}),
+        json!({"video": "été 1.mkv", "title": "été 1", "folder": "",
+               "recognised": null}),
+        json!({"video": "Trips/Été 2.mkv", "title": "Été 2", "folder": "Trips",
+               "recognised": null}),
     );
     let well = json!({"video": "Salt Road/Season 1/02 - The well.mkv", "title": "02 - The well",
-                      "folder": "Salt Road/Season 1"});
+                      "folder": "Salt Road/Season 1",
+                      "recognised": {"type": "tv", "title": "Salt Road"}});
     let tide = json!({"video": "Low Tide (2001)/grp-lt.mkv", "title": "grp-lt",
-                      "folder": "Low Tide (2001)"});
+                      "folder": "Low Tide (2001)",
+                      "recognised": {"type": "movie", "title": "Low Tide"}});
     assert_eq!(found(&sought("ete")), json!([first, second]));
     assert_eq!(found(&sought("SALT")), json!([well]));
     assert_eq!(found(&sought("season 1")), json!([well]));
