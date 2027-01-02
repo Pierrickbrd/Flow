@@ -1,3 +1,4 @@
+#include <QLibraryInfo>
 #include <QAccessible>
 #include <QColor>
 #include <QFontInfo>
@@ -275,8 +276,12 @@ private slots:
         QVERIFY(read);
         QCOMPARE(read->role(), QAccessible::ProgressBar);
         QCOMPARE(read->text(QAccessible::Name), u"Progression"_s);
-        QCOMPARE(read->valueInterface()->currentValue().toDouble(), 0.5);
-        QCOMPARE(read->valueInterface()->maximumValue().toDouble(), 1);
+        QAccessibleValueInterface *value = read->valueInterface();
+        if (!value && QLibraryInfo::version() < QVersionNumber(6, 5))
+            QSKIP("this Qt gives a progress bar no value to read");
+        QVERIFY(value);
+        QCOMPARE(value->currentValue().toDouble(), 0.5);
+        QCOMPARE(value->maximumValue().toDouble(), 1);
     }
 
     void only_a_card_that_plays_shows_it_under_the_pointer()
