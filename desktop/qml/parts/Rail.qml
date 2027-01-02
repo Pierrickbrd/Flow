@@ -142,7 +142,7 @@ FocusScope {
         visible: list.goesOn
         icon: "chevron_right"
         iconSize: 28
-        name: "Suite de « " + rail.title + " »"
+        name: qsTr("Suite de « %1 »").arg(rail.title)
         // The keyboard walks the row itself.
         activeFocusOnTab: false
         onClicked: rail.goOn()

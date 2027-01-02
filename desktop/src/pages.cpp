@@ -163,8 +163,12 @@ void ServerPage::read()
     QString failed = Server::failureOf(
         *m_reply, answer, tr("Le serveur ne peut pas lire sa bibliothèque : %1"));
     // What the server says of TMDB is in English.
-    if (path == u"/search"_s && status >= 400 && status != 403)
-        failed = tr("La recherche sur TMDB est impossible pour l’instant.");
+    if (path == u"/search"_s && status >= 400 && status != 403) {
+        // Not for now only: until someone gives it one.
+        failed = answer.value(u"error"_s).toString().contains(u"TMDB token"_s)
+            ? tr("Le serveur n’a pas de jeton TMDB : aucun titre ne peut être cherché.")
+            : tr("La recherche sur TMDB est impossible pour l’instant.");
+    }
     // No longer there: nothing of it is to be played.
     if (status == 404 && Server::isWork(path.section(u'/', -1)))
         return show({}, unknown());

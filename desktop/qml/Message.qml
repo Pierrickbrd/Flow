@@ -8,7 +8,7 @@ Text {
     maximumLineCount: 6
     elide: Text.ElideRight
     visible: text !== ""
-    color: "#e5ebea"
+    color: Theme.ink
     font.family: Theme.textFont
     font.pixelSize: 16
 }

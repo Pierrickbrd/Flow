@@ -774,6 +774,7 @@ private slots:
             "503 Service Unavailable"));
         QVERIFY2(said.startsWith(u"La base de progression"_s), qPrintable(said));
         QVERIFY(said.contains(u"flow.db"_s));
+        QVERIFY(said.endsWith(u"redémarre-le."_s));
     }
 
     void the_progress_follows_what_is_told()

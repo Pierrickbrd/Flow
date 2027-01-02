@@ -132,8 +132,8 @@ QString Server::failureOf(QNetworkReply &reply, QJsonObject &answer, const QStri
             return tr("Le serveur a répondu %1.").arg(status);
         // The server's sentence names the file: the media folder is not what is wrong.
         if (said.contains(u"flow.db"_s))
-            return tr("La base de progression du serveur est illisible : mettez de "
-                      "côté flow.db, dans son dossier de données, et redémarrez-le.");
+            return tr("La base de progression du serveur est illisible : mets de "
+                      "côté flow.db, dans son dossier de données, et redémarre-le.");
         return status == 503 ? QString(unavailable).replace(u"%1"_s, said) : said;
     }
     // A machine that is off refuses, or lets the whole time pass. One that is there and has no

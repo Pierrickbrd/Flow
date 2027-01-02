@@ -38,5 +38,5 @@ private:
 
 QNetworkAccessManager *ImageAccessFactory::create(QObject *parent)
 {
-    return new ImageAccess(parent, m_timeout);
+    return new ImageAccess(parent, m_timeout); // NOSONAR: Qt takes it
 }

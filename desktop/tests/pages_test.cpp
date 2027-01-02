@@ -295,6 +295,10 @@ private slots:
         const auto work = [](ServerPage &page) { page.work(u"movie-7"_s); };
         QCOMPARE(errorFor(away, home), u"Le serveur ne peut pas lire sa bibliothèque : no"_s);
         QCOMPARE(errorFor(away, search), u"La recherche sur TMDB est impossible pour l’instant."_s);
+        QCOMPARE(errorFor(httpResponse(R"({"error":"the server has no TMDB token: nothing"})",
+                                       "503 Service Unavailable"),
+                          search),
+                 u"Le serveur n’a pas de jeton TMDB : aucun titre ne peut être cherché."_s);
         QCOMPARE(errorFor(missing, work), u"Ce titre n’est pas dans la bibliothèque."_s);
         QCOMPARE(errorFor(missing, home), u"no"_s);
     }

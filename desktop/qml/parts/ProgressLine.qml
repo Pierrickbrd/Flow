@@ -13,7 +13,7 @@ Rectangle {
     radius: height / 2
     color: Theme.rule
     Accessible.role: Accessible.ProgressBar
-    Accessible.name: "Progression"
+    Accessible.name: qsTr("Progression")
 
     Rectangle {
         width: parent.width * Math.max(0, Math.min(1, line.value))
