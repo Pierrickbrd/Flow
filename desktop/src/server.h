@@ -12,7 +12,7 @@
 class QJsonObject;
 
 // How the server is reached: where it is, what may be asked of it, within which bounds, and what
-// its failures are called. Of this, QML only sees image().
+// its failures are called. Of this, QML only sees image() and unreachable().
 class Server : public QObject
 {
     Q_OBJECT
@@ -30,6 +30,8 @@ public:
     // FLOW_SERVER, or this machine's; empty when FLOW_SERVER is refused, as badAddress() says.
     static QUrl address();
     static QString badAddress();
+    // The failure of a server that says nothing at all, which a page draws in its own way.
+    Q_INVOKABLE static QString unreachable();
 
     // Of a video.
     static bool isIdentifier(const QString &id);

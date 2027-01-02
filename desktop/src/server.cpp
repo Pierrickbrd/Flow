@@ -35,6 +35,11 @@ QString Server::badAddress()
     return tr("FLOW_SERVER doit être http:// ou https://, un hôte et au plus un port.");
 }
 
+QString Server::unreachable()
+{
+    return tr("Le serveur ne répond pas : vérifie qu’il est allumé et sur le même réseau.");
+}
+
 // The server's own words go into mpv and into addresses: nothing but these shapes may.
 bool Server::isIdentifier(const QString &id)
 {
@@ -107,11 +112,11 @@ void Server::drop(QNetworkReply *&reply, const QObject *listener)
 
 QString Server::failureOf(QNetworkReply &reply, QJsonObject &answer, const QString &unavailable)
 {
-    if (const bool tooBig = reply.property("tooBig").toBool();
-        tooBig || reply.property("late").toBool())
-        return tooBig ? tr("La réponse du serveur est trop grosse.")
-                      : tr("Le serveur n’a pas répondu à temps.");
+    if (reply.property("tooBig").toBool())
+        return tr("La réponse du serveur est trop grosse.");
     const int status = reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status != 0 && reply.property("late").toBool())
+        return tr("Le serveur n’a pas répondu à temps.");
     if (status == 403)
         return tr("Le serveur a refusé la demande : il répond à localhost ou à une "
                   "adresse IP, pas à un autre nom.");
@@ -131,6 +136,10 @@ QString Server::failureOf(QNetworkReply &reply, QJsonObject &answer, const QStri
                       "côté flow.db, dans son dossier de données, et redémarrez-le.");
         return status == 503 ? QString(unavailable).replace(u"%1"_s, said) : said;
     }
+    // A machine that is off refuses, or lets the whole time pass. One that is there and has no
+    // certificate to show is something else.
+    if (status == 0 && failure != QNetworkReply::SslHandshakeFailedError)
+        return unreachable();
     if (failure != QNetworkReply::NoError)
         return tr("Le serveur est injoignable : %1").arg(cause);
     return {};

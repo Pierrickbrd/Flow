@@ -33,8 +33,8 @@ if(FLOW_MPV_PREFIX)
     endif()
 endif()
 
-set(qml_files qml/Main.qml qml/CategoryPage.qml qml/CorrectTitle.qml qml/FilmPage.qml qml/Header.qml qml/Hero.qml qml/HomePage.qml
-    qml/Message.qml qml/PageStack.qml qml/PlayerScreen.qml qml/PosterGrid.qml qml/Search.qml qml/SearchPage.qml qml/SeriesPage.qml qml/TextButton.qml qml/Theme.qml
+set(qml_files qml/Main.qml qml/AboutPage.qml qml/CategoryPage.qml qml/CorrectTitle.qml qml/FilmPage.qml qml/Header.qml qml/Hero.qml qml/HomePage.qml
+    qml/Message.qml qml/Notice.qml qml/PageStack.qml qml/PlayerScreen.qml qml/PosterGrid.qml qml/Search.qml qml/SearchPage.qml qml/SeriesPage.qml qml/TextButton.qml qml/Theme.qml
     qml/Words.qml qml/WorkPage.qml qml/WorkPoster.qml
     qml/parts/Backdrop.qml qml/parts/Card.qml qml/parts/CardGrid.qml qml/parts/CastRail.qml qml/parts/Choice.qml qml/parts/Cross.qml qml/parts/FocusRing.qml qml/parts/Heading.qml
     qml/parts/Icon.qml qml/parts/IconButton.qml
@@ -44,6 +44,9 @@ set_source_files_properties(qml/Theme.qml qml/Words.qml PROPERTIES QT_QML_SINGLE
 set(fonts fonts/BarlowCondensed-Bold.ttf fonts/Inter.ttf fonts/MaterialIconsRound-Regular.otf)
 set(mark ../assets/logos/flow-mark-dark.svg)
 set_source_files_properties(${mark} PROPERTIES QT_RESOURCE_ALIAS flow-mark.svg)
+# As TMDB gives it, from its attribution page: not to be changed.
+set(tmdb logos/tmdb.svg)
+set_source_files_properties(${tmdb} PROPERTIES QT_RESOURCE_ALIAS tmdb.svg)
 # The prefix is said, and the files aliased: the default moved between Qt 6.4 and 6.5.
 foreach(file IN LISTS qml_files)
     get_filename_component(name ${file} NAME)
@@ -68,7 +71,7 @@ function(add_application target main)
         # Plugins are loaded at run time from the system, none is linked in.
         NO_IMPORT_SCAN
         QML_FILES ${qml_files}
-        RESOURCES ${fonts} ${mark})
+        RESOURCES ${fonts} ${mark} ${tmdb})
     target_link_libraries(${target} PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network
         Qt6::OpenGL
         Qt6::Quick PkgConfig::mpv)

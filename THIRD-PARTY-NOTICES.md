@@ -13,4 +13,5 @@
 | FFmpeg, libass and the other libraries libmpv uses | from the system's packages, not shipped with Flow | as the distribution builds them; `/usr/share/doc/<package>/copyright` |
 | Barlow Condensed | font built into `flow-desktop` | OFL-1.1; `packaging/licenses/OFL-BarlowCondensed.txt`, and `licenses/` in the `flow-desktop` package |
 | Inter | font built into `flow-desktop` | OFL-1.1; `packaging/licenses/OFL-Inter.txt`, and `licenses/` in the `flow-desktop` package |
+| TMDB's logo | built into `flow-desktop`, unchanged, for the attribution TMDB asks for | a mark of TMDB, used under its [attribution rules](https://www.themoviedb.org/about/logos-attribution) |
 | Material Icons Round | icon font built into `flow-desktop` | Apache-2.0; `packaging/licenses/Apache-MaterialIcons.txt`, and `licenses/` in the `flow-desktop` package |

@@ -10,6 +10,8 @@ FocusScope {
     signal play(string video, string title, double position)
     // The page of a title, by its identifier.
     signal open(string workId)
+    // A search is wanted.
+    signal searched()
     // The page is being read, the first time or again.
     signal asked()
 
@@ -46,6 +48,17 @@ FocusScope {
         id: page
     }
 
+    // What is missing from the library, and would be looked for in vain.
+    component Skipped: Message {
+        readonly property var folders: home.category === "" ? Array.from(home.catalogue.skipped) : []
+
+        x: Theme.margin
+        width: home.width - 2 * Theme.margin
+        text: folders.length > 0 ? qsTr("Dossiers illisibles ou vides (%1) : %2").arg(folders.length).arg(folders.join(", ")) : ""
+        color: Theme.inkSoft
+        font.pixelSize: Theme.smallSize
+    }
+
     component Started: Rail {
         id: started
 
@@ -77,7 +90,7 @@ FocusScope {
         id: view
         objectName: "view"
         anchors.fill: parent
-        contentHeight: rows.y + rows.height + Theme.margin
+        contentHeight: (skipped.visible ? skipped.y + skipped.height : rows.y + rows.height) + Theme.margin
         visible: !home.bare
         stops: [hero].concat(Array.from(rows.children))
         crown: hero
@@ -144,42 +157,51 @@ FocusScope {
                 }
             }
         }
+
+        Skipped {
+            id: skipped
+            y: rows.y + rows.height + Theme.section
+            horizontalAlignment: Text.AlignLeft
+        }
     }
 
-    Column {
-        anchors.centerIn: parent
-        width: parent.width - 2 * Theme.margin
-        spacing: Theme.buttonGap
+    // With nothing else to show, under what is said of it.
+    Skipped {
+        anchors.top: notice.bottom
+        anchors.topMargin: Theme.gutter
+        horizontalAlignment: Text.AlignHCenter
+        visible: notice.visible && !home.loading && home.error === "" && text !== ""
+    }
+
+    Notice {
+        id: notice
+
+        // Some files are there, of which none is known as a film or an episode.
+        readonly property bool unknown: home.category === "" && home.catalogue.videos.length > 0
+
         visible: home.bare
-
-        Message {
-            width: parent.width
-            text: {
-                if (home.loading)
-                    return qsTr("Chargement…");
-                if (home.error !== "")
-                    return home.error;
-                if (home.answer.recent === undefined)
-                    return qsTr("Chargement…");
-                if (home.category === "films")
-                    return qsTr("Aucun film dans la bibliothèque");
-                if (home.category === "series")
-                    return qsTr("Aucune série dans la bibliothèque");
-                if (home.category === "animes")
-                    return qsTr("Aucun animé dans la bibliothèque");
-                if (home.catalogue.videos.length > 0)
-                    return qsTr("Aucun titre reconnu pour l’instant : les fichiers se trouvent par la recherche");
-                return qsTr("Aucune vidéo dans la bibliothèque");
-            }
+        focus: actionable
+        loading: home.loading || (home.error === "" && home.answer.recent === undefined)
+        error: home.error
+        retriable: String(home.catalogue.server) !== ""
+        icon: "video_library"
+        title: {
+            if (home.category === "films")
+                return qsTr("Aucun film pour l’instant");
+            if (home.category === "series")
+                return qsTr("Aucune série pour l’instant");
+            if (home.category === "animes")
+                return qsTr("Aucun animé pour l’instant");
+            return notice.unknown ? qsTr("Aucun titre reconnu pour l’instant") : qsTr("Rien à regarder pour l’instant");
         }
-
-        PillButton {
-            anchors.horizontalCenter: parent.horizontalCenter
-            focus: visible
-            // An address that is refused stays so until the application is started again.
-            visible: !home.loading && home.error !== "" && String(home.catalogue.server) !== ""
-            text: qsTr("Réessayer")
-            onClicked: home.catalogue.reload()
+        detail: {
+            if (notice.unknown)
+                return qsTr("Les fichiers se trouvent par la recherche, avec leur nom ou celui de leur dossier.");
+            return home.category === "" ? qsTr("Dépose des fichiers dans le dossier des médias.") : qsTr("Les titres reconnus se rangent ici d’eux-mêmes.");
         }
+        action: notice.unknown ? qsTr("Rechercher un fichier") : ""
+        actionIcon: "search"
+        onRetried: home.catalogue.reload()
+        onActed: home.searched()
     }
 }

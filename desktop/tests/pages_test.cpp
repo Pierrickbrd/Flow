@@ -309,7 +309,7 @@ private slots:
         ServerPage page(nullptr, 100ms);
         page.home();
         QTRY_VERIFY(!page.loading());
-        QCOMPARE(page.error(), u"Le serveur n’a pas répondu à temps."_s);
+        QCOMPARE(page.error(), Server::unreachable());
     }
 
     void neither_a_redirect_nor_a_proxy_is_followed()
@@ -418,7 +418,7 @@ private slots:
             QCOMPARE(errorFor(status),
                      u"La correction n’a pas été gardée : le serveur a répondu %1."_s.arg(
                          QString::fromUtf8(status.first(3))));
-        QCOMPARE(errorAfter({}, 100ms), u"Le serveur n’a pas répondu à temps."_s);
+        QCOMPARE(errorAfter({}, 100ms), Server::unreachable());
     }
 
     void an_image_has_an_address_by_its_name_only()

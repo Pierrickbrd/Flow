@@ -183,23 +183,11 @@ FocusScope {
         }
     }
 
-    Column {
-        anchors.centerIn: parent
-        width: parent.width - 2 * Theme.margin
-        spacing: Theme.buttonGap
+    Notice {
         visible: !page.there
-
-        Message {
-            width: parent.width
-            text: server.loading || server.error === "" ? qsTr("Chargement…") : server.error
-        }
-
-        PillButton {
-            anchors.horizontalCenter: parent.horizontalCenter
-            focus: visible
-            visible: !server.loading && server.error !== ""
-            text: qsTr("Réessayer")
-            onClicked: page.refresh()
-        }
+        focus: actionable
+        loading: server.loading || server.error === ""
+        error: server.error
+        onRetried: page.refresh()
     }
 }

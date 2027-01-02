@@ -75,7 +75,7 @@ HomePage {
 
         // Hidden, the button is no place for the keyboard.
         onFailedChanged: {
-            if (!all.failed && again.focus)
+            if (!all.failed && nothing.focus)
                 head.focus = true;
         }
         objectName: "all"
@@ -120,7 +120,7 @@ HomePage {
                     page.view.arrive(head);
             }
             Keys.onDownPressed: event => {
-                const to = all.failed ? again : all.full ? grid : null;
+                const to = all.failed ? nothing : all.full ? grid : null;
                 event.accepted = to !== null;
                 to?.forceActiveFocus();
             }
@@ -219,32 +219,23 @@ HomePage {
             Keys.onUpPressed: head.forceActiveFocus()
         }
 
-        Column {
+        Notice {
+            id: nothing
             x: Theme.margin
             y: grid.y + Theme.section
             width: grid.width
-            spacing: Theme.buttonGap
             visible: !all.full
-
-            Message {
-                width: parent.width
-                text: {
-                    if (all.failed)
-                        return works.error;
-                    return all.answered ? qsTr("Aucun titre ne correspond à ces filtres") : qsTr("Chargement…");
-                }
+            loading: !all.failed && !all.answered
+            error: all.failed ? works.error : ""
+            title: qsTr("Aucun titre ne correspond à ces filtres")
+            onActiveFocusChanged: {
+                if (nothing.activeFocus)
+                    page.view.reveal(nothing);
             }
-
-            PillButton {
-                id: again
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: all.failed
-                text: qsTr("Réessayer")
-                Keys.onUpPressed: head.forceActiveFocus()
-                onClicked: {
-                    head.forceActiveFocus();
-                    all.renew();
-                }
+            Keys.onUpPressed: head.forceActiveFocus()
+            onRetried: {
+                head.forceActiveFocus();
+                all.renew();
             }
         }
     }

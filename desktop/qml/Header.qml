@@ -2,8 +2,8 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 
-// Over every page: the name, the four tabs, the search, and the way back from a page opened over
-// them.
+// Over every page: the name, the four tabs, the search, what Flow is made with, and the way back
+// from a page opened over them.
 FocusScope {
     id: header
 
@@ -11,6 +11,8 @@ FocusScope {
     signal back()
     // A search is wanted.
     signal searched()
+    // What Flow is made with.
+    signal about()
     // Enter, in the field of the search.
     signal entered()
 
@@ -128,7 +130,7 @@ FocusScope {
     SearchField {
         id: search
         anchors.right: parent.right
-        anchors.rightMargin: Theme.margin
+        anchors.rightMargin: Theme.margin + (explain.visible ? explain.width + 12 : 0)
         y: 18
         open: header.searching
         // Beside the tabs, however narrow the window.
@@ -136,5 +138,23 @@ FocusScope {
         onWanted: header.searched()
         onEntered: header.entered()
         Keys.onLeftPressed: tabs.itemAt(tabs.count - 1).forceActiveFocus()
+        Keys.onRightPressed: {
+            if (explain.visible)
+                explain.forceActiveFocus();
+        }
+    }
+
+    // shortcut: on its own in the header until there are settings, where it goes.
+    IconButton {
+        id: explain
+        objectName: "about"
+        anchors.right: parent.right
+        anchors.rightMargin: Theme.margin
+        y: 18
+        visible: !header.searching
+        icon: "info_outline"
+        name: qsTr("À propos")
+        onClicked: header.about()
+        Keys.onLeftPressed: search.enter()
     }
 }

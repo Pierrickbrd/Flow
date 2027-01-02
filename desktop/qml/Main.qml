@@ -254,6 +254,7 @@ Window {
                 category: header.category
                 onPlay: (video, title, position) => window.play(video, title, position)
                 onOpen: id => shell.open(id)
+                onSearched: shell.search()
             }
         }
 
@@ -265,6 +266,10 @@ Window {
             onBack: pages.pop()
             searching: pages.current instanceof SearchPage
             onSearched: shell.search()
+            onAbout: {
+                if (!(pages.current instanceof AboutPage))
+                    pages.push(explained);
+            }
             onEntered: pages.current.enter()
             onChosen: category => {
                 while (pages.depth > 0)
@@ -289,6 +294,14 @@ Window {
             anchors.fill: parent
             correction: correction
             onClosed: shell.endCorrection()
+        }
+    }
+
+    Component {
+        id: explained
+
+        AboutPage {
+            anchors.fill: parent
         }
     }
 

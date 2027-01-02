@@ -189,7 +189,18 @@ private slots:
         Catalogue catalogue;
         catalogue.reload();
         QTRY_VERIFY(!catalogue.loading());
-        QVERIFY2(catalogue.error().startsWith(u"Le serveur est injoignable"_s),
+        QCOMPARE(catalogue.error(), Server::unreachable());
+        QVERIFY(catalogue.error().startsWith(u"Le serveur ne répond pas"_s));
+    }
+
+    void a_server_without_a_certificate_is_not_passed_off_as_one_that_is_off()
+    {
+        FakeServer server("not a certificate");
+        qputenv("FLOW_SERVER", "https://127.0.0.1:" + QByteArray::number(server.serverPort()));
+        Catalogue catalogue;
+        catalogue.reload();
+        QTRY_VERIFY(!catalogue.loading());
+        QVERIFY2(catalogue.error().startsWith(u"Le serveur est injoignable : "_s),
                  qPrintable(catalogue.error()));
     }
 
@@ -214,7 +225,7 @@ private slots:
         Catalogue catalogue(nullptr, 100ms);
         catalogue.reload();
         QTRY_VERIFY(!catalogue.loading());
-        QCOMPARE(catalogue.error(), u"Le serveur n’a pas répondu à temps."_s);
+        QCOMPARE(catalogue.error(), Server::unreachable());
     }
 
     void a_server_that_trickles_is_given_up()

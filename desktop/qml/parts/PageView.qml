@@ -83,7 +83,8 @@ Flickable {
         const was = view.bound;
         glide.stop();
         glide.to = Math.max(0, Math.min(place, view.contentHeight - view.height));
-        glide.start();
+        if (glide.to !== view.contentY)
+            glide.start();
         return glide.to !== was;
     }
 

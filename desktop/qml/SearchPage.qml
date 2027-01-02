@@ -21,7 +21,7 @@ FocusScope {
 
     readonly property bool found: works.cards.length + files.cards.length > 0 && !results.failed
     // Whether there is something here for the keyboard.
-    readonly property bool enterable: found || again.visible
+    readonly property bool enterable: found || notice.actionable
 
     function refresh() {
         results.refresh();
@@ -133,52 +133,20 @@ FocusScope {
         }
     }
 
-    Column {
-        id: words
+    Notice {
+        id: notice
 
-        readonly property bool none: !results.failed && results.answered !== ""
+        readonly property bool none: results.answered !== ""
 
-        anchors.centerIn: parent
-        width: parent.width - 2 * Theme.margin
-        spacing: Theme.pictureGap
         visible: !page.found
-
-        Icon {
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: words.none
-            name: "search_off"
-            size: 48
-            color: Theme.inkSoft
-        }
-
-        Heading {
-            width: parent.width
-            height: 36
-            horizontalAlignment: Text.AlignHCenter
-            visible: words.none
-            text: qsTr("Aucun titre pour « %1 »").arg(results.answered)
-            font.pixelSize: Theme.brandSize
-        }
-
-        Message {
-            width: parent.width
-            text: {
-                if (results.failed && !results.loading)
-                    return results.error;
-                if (words.none)
-                    return qsTr("Vérifie l’orthographe, ou essaie le titre original.");
-                return results.wanted === "" ? qsTr("Cherche un titre, ou le nom d’un fichier ou d’un dossier.") : qsTr("Chargement…");
-            }
-        }
-
-        PillButton {
-            id: again
-            anchors.horizontalCenter: parent.horizontalCenter
-            focus: visible
-            // An address that is refused stays so until the application is started again.
-            visible: results.failed && !results.loading && String(page.catalogue.server) !== ""
-            text: qsTr("Réessayer")
-            onClicked: page.refresh()
-        }
+        focus: actionable
+        // The words of before, found in vain, stay said until the answer.
+        loading: results.failed ? results.loading : !none && results.wanted !== ""
+        error: results.failed ? results.error : ""
+        retriable: String(page.catalogue.server) !== ""
+        icon: none ? "search_off" : ""
+        title: none ? qsTr("Aucun titre pour « %1 »").arg(results.answered) : ""
+        detail: none ? qsTr("Vérifie l’orthographe, ou essaie le titre original.") : qsTr("Cherche un titre, ou le nom d’un fichier ou d’un dossier.")
+        onRetried: page.refresh()
     }
 }

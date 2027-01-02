@@ -2227,8 +2227,127 @@ private slots:
         }
         server.others["/videos"] = R"({"videos":[],"skipped":[]})";
         const Screens screens;
-        QTRY_VERIFY(screens.showing(u"Aucune vidéo dans la bibliothèque"_s));
-        QVERIFY(!screens.showing(u"Réessayer"_s));
+        QTRY_VERIFY(screens.showing(u"Rien à regarder pour l’instant"_s));
+        QVERIFY(screens.showing(u"video_library"_s));
+        QVERIFY(screens.showing(u"Dépose des fichiers dans le dossier des médias."_s));
+        // No button that would do nothing.
+        for (const QString &none : {u"Réessayer"_s, u"Rechercher"_s, u"Dossiers illisibles"_s})
+            QVERIFY2(!screens.showing(none), qPrintable(none));
+    }
+
+    void files_that_are_not_recognised_lead_to_the_search()
+    {
+        const Library server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Rechercher un fichier"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"field"_s));
+        QVERIFY(screens.showing(u"field"_s)->hasActiveFocus());
+        // A category has no such files to offer.
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(screens.showing(u"Aucun film pour l’instant"_s));
+        QVERIFY(!screens.showing(u"Rechercher un fichier"_s));
+    }
+
+    void the_folders_that_cannot_be_read_are_said_on_the_home_page()
+    {
+        const QString missing = u"Dossiers illisibles ou vides (2) : <i>Perdu</i>, Illisible"_s;
+        Library server;
+        server.others["/videos"].replace("Perdu", "<i>Perdu</i>");
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(missing));
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(screens.showing(u"Aucun film"_s));
+        QVERIFY(!screens.showing(missing));
+
+        // Under the rows when there are some, where the keyboard goes.
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        screens.window->resize(960, 540);
+        screens.click(u"Accueil"_s);
+        QTRY_VERIFY(screens.showing(u"Écume"_s) && screens.showing(missing));
+        const QQuickItem *said = screens.showing(missing);
+        screens.press(Qt::Key_Down);
+        for (int i = 0; i < 3; ++i)
+            screens.press(Qt::Key_Down);
+        QTRY_VERIFY(said->mapToScene({0, said->height()}).y() <= 540);
+    }
+
+    void a_server_that_is_away_is_said_in_one_way_on_every_page()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        server.others["/works/movie-3"] = whole(featured(u"movie-3"_s, u"Écume"_s, {}));
+        const quint16 port = server.serverPort();
+        const auto away = [](const Screens &screens) {
+            return screens.showing(u"Le serveur ne répond pas"_s) && screens.showing(u"cloud_off"_s)
+                && screens.showing(u"Vérifie que le serveur est allumé et sur le même réseau."_s)
+                && screens.showing(u"Réessayer"_s);
+        };
+        server.close();
+        const Screens screens;
+        QTRY_VERIFY(away(screens));
+        QVERIFY(server.listen(QHostAddress::LocalHost, port));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(!away(screens));
+
+        server.close();
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(away(screens));
+        QVERIFY(server.listen(QHostAddress::LocalHost, port));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s));
+
+        server.close();
+        screens.click(u"search"_s);
+        screens.type("i");
+        QTRY_VERIFY(away(screens));
+        QVERIFY(server.listen(QHostAddress::LocalHost, port));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
+    }
+
+    void what_flow_is_made_with_is_said_in_one_place()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(!screens.showing(u"TMDB"_s));
+        screens.press(Qt::Key_Up);
+        for (int i = 0; i < 5; ++i)
+            screens.press(Qt::Key_Right);
+        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"about"_s);
+        screens.press(Qt::Key_Left);
+        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"search"_s);
+        screens.press(Qt::Key_Right);
+        screens.press(Qt::Key_Return);
+        QVERIFY(screens.showing(u"This product uses TMDB and the TMDB APIs but is not endorsed, "
+                                "certified, or otherwise approved by TMDB"_s));
+        QVERIFY(screens.showing(u"Flow, version"_s));
+
+        // The logo is drawn, its gradient from green to blue included.
+        QQuickItem *logo = screens.showing(u"tmdb"_s);
+        QTRY_COMPARE(logo->property("status").toInt(), 1);
+        const QImage image = screens.window->grabWindow();
+        const auto at = [&](double x, double y) {
+            return image.pixelColor((logo->mapToScene({x * logo->width(), y * logo->height()})
+                                     * image.devicePixelRatio()).toPoint());
+        };
+        const QColor left = at(0.03, 0.78);
+        const QColor right = at(0.97, 0.22);
+        QVERIFY2(left.green() > left.blue() && left.red() > 120, qPrintable(left.name()));
+        QVERIFY2(right.blue() > right.green() && right.red() < 30, qPrintable(right.name()));
+
+        // Asked again, it is not opened twice; and it is left as any page.
+        screens.click(u"about"_s);
+        screens.press(Qt::Key_Escape);
+        QVERIFY(!screens.showing(u"This product uses TMDB"_s));
+        QVERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"about"_s);
+        QVERIFY(screens.showing(u"This product uses TMDB"_s));
+        screens.click(u"search"_s);
+        QVERIFY(!screens.showing(u"about"_s));
     }
 
     void choosing_a_video_shows_the_player()
