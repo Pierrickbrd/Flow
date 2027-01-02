@@ -48,10 +48,6 @@ FocusScope {
         page.read();
         view.settle();
     })
-    onVisibleChanged: {
-        if (page.visible)
-            view.settle();
-    }
     Keys.onDownPressed: event => event.accepted = view.step(1)
     Keys.onUpPressed: event => event.accepted = view.step(-1)
 

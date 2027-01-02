@@ -27,6 +27,9 @@ Flickable {
 
     // The row that had the keyboard may be gone: the next one takes it, or else the last.
     function settle() {
+        // Hidden, no row is there to take it: once back.
+        if (!view.visible)
+            return;
         const open = view.open();
         const at = view.stops.findIndex(row => row.focus);
         const to = open.find(row => view.stops.indexOf(row) >= at) ?? open[open.length - 1];
@@ -71,6 +74,8 @@ Flickable {
 
     boundsBehavior: Flickable.StopAtBounds
     onMovementStarted: glide.stop()
+    // Once the rows have taken in what the page is given.
+    onVisibleChanged: Qt.callLater(view.settle)
 
     NumberAnimation {
         id: glide

@@ -29,7 +29,7 @@ HomePage {
             { name: qsTr("Ajout récent"), value: "added" },
             { name: qsTr("Année de sortie"), value: "year" }
         ]
-        // Where it stood in the page before its last move.
+        // Where it stood among the rows before its last move.
         property real stood: 0
 
         function refresh() {
@@ -73,6 +73,11 @@ HomePage {
             return [{ name: none, value: "" }].concat(Array.from(values ?? [], value => ({ name: String(value), value: String(value) })));
         }
 
+        // Hidden, the button is no place for the keyboard.
+        onFailedChanged: {
+            if (!all.failed && again.focus)
+                head.focus = true;
+        }
         objectName: "all"
         visible: page.category !== ""
         width: parent?.width ?? 0
@@ -80,7 +85,7 @@ HomePage {
         height: Math.max(grid.y + grid.height, page.height - 104 - Theme.margin)
         // A row above came or went: what is looked at stays in sight.
         onYChanged: {
-            if (page.view.contentY > 0 && all.stood < page.view.contentY + page.height / 2)
+            if (page.view.contentY > 0 && all.parent.y + all.stood < page.view.contentY + page.height / 2)
                 page.view.shift(all.y - all.stood);
             all.stood = all.y;
         }

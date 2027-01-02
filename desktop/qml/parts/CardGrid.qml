@@ -80,6 +80,13 @@ FocusScope {
             if (grid.activeFocus && !grid.renewing)
                 body.view.reveal(grid.currentItem);
         }
+        // From past the end of the last line, to its last card.
+        Keys.onDownPressed: event => {
+            const line = Math.floor(grid.currentIndex / body.columns);
+            event.accepted = grid.currentIndex + body.columns >= grid.count && line < Math.floor((grid.count - 1) / body.columns);
+            if (event.accepted)
+                grid.currentIndex = grid.count - 1;
+        }
         // Out of its first line.
         Keys.onUpPressed: event => {
             event.accepted = grid.currentIndex < body.columns;

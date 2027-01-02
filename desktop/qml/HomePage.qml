@@ -97,6 +97,16 @@ FocusScope {
 
         Column {
             id: rows
+
+            // Where it stood before its last move.
+            property real stood: 0
+
+            // The hero over them came or went: what is looked at stays in sight.
+            onYChanged: {
+                if (view.contentY > 0 && rows.stood < view.contentY + view.height / 2)
+                    view.shift(rows.y - rows.stood);
+                rows.stood = rows.y;
+            }
             y: hero.works.length > 0 ? hero.rows : 104
             width: parent.width
             spacing: Theme.section

@@ -876,6 +876,162 @@ private slots:
                     && screens.showing(screens.window->activeFocusItem()->objectName()));
     }
 
+    void a_category_without_rows_says_one_thing_at_a_time()
+    {
+        Library server;
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        screens.window->resize(960, 540);
+        const auto said = [&](const QString &text) {
+            const QList<QQuickItem *> items = screens.window->findChildren<QQuickItem *>();
+            return std::count_if(items.begin(), items.end(), [&](const QQuickItem *item) {
+                return item->isVisible() && item->inherits("QQuickText")
+                    && item->property("text").toString().contains(text);
+            });
+        };
+        screens.click(u"Films"_s);
+        QCOMPARE(said(loading), 1);
+        QTRY_VERIFY(screens.showing(u"Aucun film"_s));
+        QTest::qWait(200);
+        QCOMPARE(said(u"Aucun"_s), 1);
+        QVERIFY(!screens.showing(u"Tous les films"_s));
+        server.refusal = httpResponse({}, "500 Internal Server Error");
+        screens.click(u"Séries"_s);
+        QTRY_VERIFY(screens.showing(u"Réessayer"_s));
+        QTest::qWait(200);
+        QCOMPARE(said(u"Réessayer"_s), 1);
+        QVERIFY(!screens.showing(u"Toutes les séries"_s));
+    }
+
+    void read_again_under_another_page_the_home_page_keeps_its_keyboard()
+    {
+        Library server;
+        const QJsonArray works{featured(u"tv-1"_s, u"Les Passeurs"_s, {})};
+        const QJsonObject mist = started(first, u"Brume"_s, 40, 60, 20);
+        const QJsonObject tide = started(second, u"Marée"_s, 0, 60, 4);
+        const QJsonArray recent{added(u"movie-3"_s, u"Écume"_s)};
+        server.others["/home"] = home({mist}, {tide}, recent, works);
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        const auto *resume = screens.window->findChild<QQuickItem *>(u"resume"_s);
+        const auto *next = screens.window->findChild<QQuickItem *>(u"next"_s);
+        QTRY_VERIFY(screens.window->activeFocusItem()->property("text").toString()
+                    == u"Détails"_s);
+        for (int i = 0; i < 2; ++i)
+            screens.press(Qt::Key_Down);
+        QVERIFY(next->hasFocus());
+        QTest::qWait(300);
+        const double place = screens.view()->property("contentY").toDouble();
+        QVERIFY(place > 0);
+        const auto again = [&] {
+            const qsizetype asked = server.requests.size();
+            QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+            QTRY_VERIFY(server.requests.size() >= asked + 2);
+            QTest::qWait(200);
+        };
+        screens.click(u"Toutes les vidéos"_s);
+        server.others["/home"] = home({mist}, {tide, mist}, recent, works);
+        again();
+        screens.press(Qt::Key_Escape);
+        QVERIFY(next->hasActiveFocus());
+        QTest::qWait(300);
+        QCOMPARE(screens.view()->property("contentY").toDouble(), place);
+
+        // And gives it to the next row when its own went away meanwhile.
+        screens.click(u"Toutes les vidéos"_s);
+        server.others["/home"] = home({mist}, {}, recent, works);
+        again();
+        screens.press(Qt::Key_Escape);
+        QTRY_VERIFY(screens.window->findChild<QQuickItem *>(u"recent"_s)->hasActiveFocus());
+        QVERIFY(!resume->hasFocus());
+    }
+
+    void what_comes_above_or_under_what_is_looked_at_does_not_move_it()
+    {
+        Library server;
+        const QJsonArray recent{added(u"movie-9"_s, u"Écume"_s)};
+        const QJsonObject mist = started(first, u"Brume"_s, 40, 60);
+        const QJsonObject tide = started(second, u"Marée"_s, 0, 60, 4);
+        const QJsonArray works{featured(u"movie-9"_s, u"Grève"_s, {})};
+        server.others["/home?category=films"] = home({mist}, {}, {}, works);
+        server.others["/works?category=films&sort=title"] = ::works(upTo(400));
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(screens.showing(u"Film 1"_s));
+        screens.window->grabWindow();
+        QTest::qWait(300);
+        const auto again = [&] {
+            QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        };
+        // A row under the one looked at.
+        screens.view()->setProperty("contentY", 150);
+        const double at = screens.showing(u"Brume"_s)->mapToScene({}).y();
+        server.others["/home?category=films"] = home({mist}, {tide}, recent, works);
+        again();
+        QTRY_VERIFY(screens.showing(u"Marée"_s));
+        QTest::qWait(200);
+        QCOMPARE(screens.showing(u"Brume"_s)->mapToScene({}).y(), at);
+
+        // The featured works go, and come back, over the grid.
+        screens.view()->setProperty("contentY", 4000);
+        screens.window->grabWindow();
+        const QString seen = u"Film 30"_s;
+        QVERIFY(screens.showing(seen));
+        const double there = screens.showing(seen)->mapToScene({}).y();
+        for (const QJsonArray &above : {QJsonArray(), works}) {
+            server.others["/home?category=films"] = home({mist}, {tide}, recent, above);
+            again();
+            QTRY_COMPARE(screens.page()->property("answer").toMap()[u"featured"_s].toList().size(),
+                         above.size());
+            QTest::qWait(200);
+            screens.window->grabWindow();
+            QCOMPARE(screens.showing(seen)->mapToScene({}).y(), there);
+        }
+    }
+
+    void down_from_past_the_end_of_the_last_line_goes_to_the_last_card()
+    {
+        Library server;
+        server.others["/home?category=films"] = home({}, {}, {added(u"movie-9"_s, u"Écume"_s)});
+        server.others["/works?category=films&sort=title"] = works(upTo(6));
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(screens.showing(u"Film 6"_s));
+        for (int i = 0; i < 2; ++i)
+            screens.press(Qt::Key_Down);
+        for (int i = 0; i < 3; ++i)
+            screens.press(Qt::Key_Right);
+        const auto isOn = [&](const QString &title) {
+            return screens.window->activeFocusItem()->property("title").toString() == title;
+        };
+        QVERIFY(isOn(u"Film 4"_s));
+        for (int i = 0; i < 2; ++i) {
+            screens.press(Qt::Key_Down);
+            QVERIFY(isOn(u"Film 6"_s));
+        }
+    }
+
+    void the_button_of_the_grid_gives_the_keyboard_back_once_hidden()
+    {
+        Library server;
+        server.others["/home?category=films"] = home({}, {}, {added(u"movie-9"_s, u"Écume"_s)});
+        server.others["/works?category=films&sort=title"] = "{}";
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        screens.click(u"Films"_s);
+        QTRY_VERIFY(screens.showing(u"Réessayer"_s));
+        for (int i = 0; i < 2; ++i)
+            screens.press(Qt::Key_Down);
+        QCOMPARE(screens.window->activeFocusItem()->property("text").toString(), u"Réessayer"_s);
+        // Read again without it.
+        server.others["/works?category=films&sort=title"] = works({1, 2});
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_VERIFY(screens.showing(u"Film 1"_s));
+        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"genre"_s);
+    }
+
     void a_film_has_its_page()
     {
         Library server;
