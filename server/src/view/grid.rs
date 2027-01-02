@@ -3,6 +3,7 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashMap},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use crate::{
 pub struct Work {
     pub id: String,
     pub category: Category,
-    pub document: Document,
+    pub document: Arc<Document>,
     pub files: Vec<File>,
 }
 
@@ -50,7 +51,7 @@ pub struct Asked {
 impl Asked {
     /// All that is asked but `unseen`, which takes the files, and `q`.
     fn suits(&self, work: &Work) -> bool {
-        let Document { genres, year, .. } = &work.document;
+        let Document { genres, year, .. } = &*work.document;
         self.category.is_none_or(|asked| work.category == asked)
             && self.year.is_none_or(|asked| *year == Some(asked))
             && (self.genre.as_ref()).is_none_or(|asked| genres.contains(asked))
@@ -123,19 +124,19 @@ impl Count {
 impl Summary {
     /// `cards` are those of this work.
     pub fn of(work: Work, cards: &[Card]) -> Self {
-        let document = work.document;
+        let document = &work.document;
         let count = Count::of(cards);
         // A film counts as one episode here, and does not say so.
         let is_film = cards.iter().all(|card| card.place.is_none());
         Self {
             id: work.id,
             category: work.category.as_str(),
-            title: document.title,
-            original_title: document.original_title,
-            original_language: document.original_language,
+            title: document.title.clone(),
+            original_title: document.original_title.clone(),
+            original_language: document.original_language.clone(),
             year: document.year,
-            poster: document.poster,
-            genres: document.genres,
+            poster: document.poster.clone(),
+            genres: document.genres.clone(),
             runtime: document.runtime,
             added: (work.files.iter().map(|file| file.modified).max()).unwrap_or_default(),
             seen: count.episodes > 0 && count.seen_episodes == count.episodes,
@@ -215,7 +216,9 @@ pub struct Filters {
 pub fn filters(works: Vec<Work>) -> Filters {
     let years = works.iter().filter_map(|work| work.document.year);
     let years = years.map(Reverse).collect();
-    let genres = works.into_iter().flat_map(|work| work.document.genres);
+    let genres = works
+        .into_iter()
+        .flat_map(|work| work.document.genres.clone());
     let genres: BTreeSet<String> = genres.collect();
     let mut genres: Vec<String> = genres.into_iter().collect();
     genres.sort_by_cached_key(|genre| folded(genre));

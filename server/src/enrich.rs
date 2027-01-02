@@ -190,7 +190,7 @@ impl Enricher {
                 continue;
             }
             let imdb = self.store.work(&key.work)?;
-            let imdb = imdb.and_then(|kept| kept.document.imdb_id);
+            let imdb = imdb.and_then(|kept| kept.document.imdb_id.clone());
             let media = Media {
                 kind,
                 tmdb,
@@ -308,11 +308,15 @@ impl Enricher {
         }
         let mut stalled = self.stalled.lock().unwrap_or_else(PoisonError::into_inner);
         let after = stalled.take();
-        let from = after.as_ref().map_or(Unbounded, Excluded);
-        let wrapped = after.iter().flat_map(|after| names.range(..=after));
+        // Those without a work first: a new film does not wait for a library asked again.
+        let classified = self.store.classified()?;
+        let mut order: Vec<&Name> = names.keys().collect();
+        order.sort_by_key(|name| classified.contains_key(name));
+        let start = (order.iter()).position(|name| Some(*name) == after.as_ref());
+        let start = start.map_or(0, |at| at + 1);
         let mut tried = BTreeSet::new();
         let mut last = after.clone();
-        for (name, _) in names.range((from, Unbounded)).chain(wrapped) {
+        for &name in order.iter().cycle().skip(start).take(order.len()) {
             // A correction made meanwhile goes first: it does not wait for the other names.
             for (corrected, work) in self.store.awaiting()? {
                 if !names.contains_key(&corrected) || !tried.insert((corrected.clone(), work)) {

@@ -58,7 +58,7 @@ impl Category {
 /// Images are names of TMDB, without their slash: `is_image_name` holds for each. A field
 /// added later is left empty in what was kept before it, which stays readable: raise `VERSION`
 /// of store/works.rs for it to be asked again.
-#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct Document {
@@ -88,7 +88,7 @@ pub struct Document {
     pub certification: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Role {
     pub name: String,
@@ -96,7 +96,7 @@ pub struct Role {
     pub profile: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Season {
     /// 0 for the specials.
@@ -105,7 +105,7 @@ pub struct Season {
     pub episodes: Vec<Episode>,
 }
 
-#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Episode {
     pub number: u32,

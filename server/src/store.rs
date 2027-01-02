@@ -306,6 +306,9 @@ fn note(database: &Connection, video: &Video) -> rusqlite::Result<()> {
 
 pub struct Store {
     database: Mutex<Connection>,
+    cache: Mutex<works::Cache>,
+    /// What each path was recognised as: a pure reading of it, never to be done twice.
+    recognized: Mutex<HashMap<PathBuf, Recognized>>,
 }
 
 impl Store {
@@ -365,6 +368,8 @@ impl Store {
         database.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         Ok(Self {
             database: Mutex::new(database),
+            cache: Mutex::default(),
+            recognized: Mutex::default(),
         })
     }
 
@@ -436,14 +441,24 @@ impl Store {
             })?;
             rows.collect::<Result<_, _>>()?
         };
-        let files = rows.into_iter().map(|(id, path, modified, left)| File {
-            id,
-            what: recognize(&path),
-            path,
-            modified,
-            left,
+        let mut recognized = (self.recognized.lock()).unwrap_or_else(PoisonError::into_inner);
+        // Only the paths still there are kept.
+        let mut there = HashMap::with_capacity(rows.len());
+        let files = rows.into_iter().map(|(id, path, modified, left)| {
+            let what = recognized.remove(&path);
+            let what = what.unwrap_or_else(|| recognize(&path));
+            there.insert(path.clone(), what.clone());
+            File {
+                id,
+                what,
+                path,
+                modified,
+                left,
+            }
         });
-        Ok(files.collect())
+        let files = files.collect();
+        *recognized = there;
+        Ok(files)
     }
 
     /// Takes note of what a whole reading of the media folder found. What is not there any more
@@ -531,6 +546,10 @@ impl Store {
     }
 
     /// Each use is one statement or one transaction: a panic elsewhere leaves nothing half done.
+    fn cache(&self) -> MutexGuard<'_, works::Cache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn database(&self) -> MutexGuard<'_, Connection> {
         self.database.lock().unwrap_or_else(PoisonError::into_inner)
     }

@@ -30,8 +30,7 @@ use crate::{
     images::Images,
     library::{Library, Listing, is_gone, is_identifier},
     markers::{Progress, key_of},
-    matching::name_of,
-    names::recognize,
+    matching::name_as,
     store::{Store, StoreError},
     tmdb::Tmdb,
 };
@@ -219,13 +218,13 @@ async fn videos(State(app): State<App>) -> Response {
     // Without what was kept there is no list: a video would start over, and be written over.
     let complete = move |store: &Store| {
         let credits = store.credits()?;
-        let names = listing.videos.iter().map(|video| name_of(&video.path));
+        let names = (listing.videos.iter()).map(|video| name_as(&video.path, &video.what));
         let works = store.works_of(names)?;
         let mut seen_from = HashMap::new();
         for (video, work) in listing.videos.iter_mut().zip(works) {
             if let Some((work, category)) = work {
                 video.category = Some(category.as_str());
-                let key = key_of(&recognize(&video.path), &work);
+                let key = key_of(&video.what, &work);
                 video.work = Some(work);
                 video.seen_from = key.and_then(|key| credits.get(&key).copied());
                 if let Some(from) = video.seen_from {

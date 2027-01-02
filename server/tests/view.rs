@@ -1,7 +1,7 @@
 //! What a title page shows of the files of its work, what its button takes up, the grids and
 //! the home page.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use flow_server::{
     document::{Category, Document, Episode, Season},
@@ -499,10 +499,10 @@ fn work(id: &str, title: &str, files: Vec<File>) -> Work {
     Work {
         id: id.to_owned(),
         category: Category::Series,
-        document: Document {
+        document: Arc::new(Document {
             title: title.to_owned(),
             ..Document::default()
-        },
+        }),
         files,
     }
 }
@@ -557,7 +557,7 @@ fn an_episode_that_is_not_on_the_disk_keeps_no_series_from_being_seen() {
         "Salt Road",
         vec![left("Salt Road S01E01.mkv", SEEN, 1)],
     );
-    work.document.seasons = series(&[(1, 3)]).seasons;
+    Arc::make_mut(&mut work.document).seasons = series(&[(1, 3)]).seasons;
 
     let grid = grid::grid(vec![work], &HashMap::new(), &Asked::default());
 
@@ -597,10 +597,10 @@ fn shelf() -> Vec<Work> {
         .iter_mut()
         .zip([Some(1990), None, Some(1980), Some(2002)])
     {
-        work.document.year = year;
+        Arc::make_mut(&mut work.document).year = year;
     }
-    works[0].document.genres = vec!["Drame".into(), "Étrange".into()];
-    works[1].document.genres = vec!["Zombies".into(), "Drame".into()];
+    Arc::make_mut(&mut works[0].document).genres = vec!["Drame".into(), "Étrange".into()];
+    Arc::make_mut(&mut works[1].document).genres = vec!["Zombies".into(), "Drame".into()];
     works
 }
 
@@ -676,7 +676,7 @@ fn a_title_is_sought_without_accents_or_case_anywhere_in_it() {
     assert_eq!(shown(&of_1990), ["movie-4"]);
 
     let mut salt = work("tv-9", "Route du sel", vec![file("a.mkv")]);
-    salt.document.original_title = "Salt Road".into();
+    Arc::make_mut(&mut salt.document).original_title = "Salt Road".into();
     let found = grid::grid(vec![salt], &HashMap::new(), &sought("salt road"));
     assert_eq!(found.len(), 1);
 }
@@ -741,7 +741,7 @@ fn a_video_without_a_work_has_no_category_genre_or_year() {
 #[test]
 fn the_filters_are_the_genres_by_name_and_the_newest_years_first_each_once() {
     let mut works = shelf();
-    works[1].document.year = Some(1990);
+    Arc::make_mut(&mut works[1].document).year = Some(1990);
 
     let filters = serde_json::to_value(grid::filters(works)).unwrap();
 
@@ -827,10 +827,10 @@ fn a_video_that_belongs_to_no_work_is_taken_up_only_when_no_category_is_asked() 
 fn a_card_to_take_up_has_the_image_of_its_episode_or_else_of_its_work() {
     let taken_up = |id: &str, path: &str, still: Option<&str>, backdrop: Option<&str>| {
         let mut work = work(id, "Salt Road", vec![left(path, 600.0, 1)]);
-        work.document.backdrop = backdrop.map(str::to_owned);
-        work.document.poster = Some("poster.jpg".into());
-        work.document.seasons = series(&[(1, 2), (2, 2)]).seasons;
-        let listed = &mut work.document.seasons[1].episodes[1];
+        Arc::make_mut(&mut work.document).backdrop = backdrop.map(str::to_owned);
+        Arc::make_mut(&mut work.document).poster = Some("poster.jpg".into());
+        Arc::make_mut(&mut work.document).seasons = series(&[(1, 2), (2, 2)]).seasons;
+        let listed = &mut Arc::make_mut(&mut work.document).seasons[1].episodes[1];
         listed.title = "The well".into();
         listed.still = still.map(str::to_owned);
         at_home(vec![work], &[])["resume"][0].clone()
@@ -887,7 +887,7 @@ fn films(count: i64, started: i64) -> Vec<Work> {
                 ..its
             }],
         );
-        film.document.backdrop = Some(format!("{number}.jpg"));
+        Arc::make_mut(&mut film.document).backdrop = Some(format!("{number}.jpg"));
         film
     };
     (1..=count).map(film).collect()
@@ -922,21 +922,19 @@ fn five_works_with_a_backdrop_are_featured_those_to_take_up_first_and_none_twice
     assert_eq!(featured(films(8, 2)), ["2", "1", "8", "7", "6"]);
     assert_eq!(featured(films(3, 2)), ["2", "1", "3"]);
     let mut works = films(4, 2);
-    works[1].document.backdrop = None;
-    works[3].document.backdrop = None;
+    Arc::make_mut(&mut works[1].document).backdrop = None;
+    Arc::make_mut(&mut works[3].document).backdrop = None;
     assert_eq!(featured(works), ["1", "3"]);
 }
 
 #[test]
 fn a_featured_work_says_what_to_play_as_its_page_does() {
     let mut work = work("tv-9", "Salt Road", vec![file("Salt Road S01E02.mkv")]);
-    work.document = Document {
-        year: Some(2002),
-        overview: "A road.".into(),
-        backdrop: Some("back.jpg".into()),
-        logo: Some("logo.png".into()),
-        ..work.document
-    };
+    let document = Arc::make_mut(&mut work.document);
+    document.year = Some(2002);
+    document.overview = "A road.".into();
+    document.backdrop = Some("back.jpg".into());
+    document.logo = Some("logo.png".into());
 
     let home = at_home(vec![work], &[]);
 

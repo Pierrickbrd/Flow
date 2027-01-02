@@ -1,6 +1,6 @@
 //! The works and their images, read from the database and the images folder.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     Json,
@@ -163,6 +163,7 @@ fn whole(store: &Store, id: String) -> Result<Option<Page>, StoreError> {
     let (mut files, _) = files_by_work(store, |work, _| work == id)?;
     let files = files.remove(&id).unwrap_or_default();
     let credits = store.credits()?;
+    let document = Arc::unwrap_or_clone(document);
     Ok(Some(view::page(id, category, document, &files, &credits)))
 }
 

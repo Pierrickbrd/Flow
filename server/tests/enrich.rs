@@ -423,6 +423,26 @@ fn a_work_kept_by_an_older_server_is_asked_again_and_stays_with_its_date_until_t
 }
 
 #[test]
+fn a_new_film_is_asked_before_those_to_be_asked_again() {
+    let setup = Setup::new(&["Low Tide (2001).mkv"]);
+    setup.fake.film(7, "Low Tide", 2001);
+    setup.enricher.pass(NOW).unwrap();
+    setup.sql(AGED);
+    // By name, it comes after.
+    setup.media.file("Salt Road (2002).mkv");
+    let mut listing = Library::new(Some(setup.media.0.clone())).videos().unwrap();
+    setup.enricher.store.remember(&mut listing).unwrap();
+    setup.fake.film(8, "Salt Road", 2002);
+    setup.fake.asked();
+
+    setup.enricher.pass(NOW + 1).unwrap();
+
+    let asked = setup.fake.asked();
+    let first = |sought: &str| asked.iter().position(|its| its.contains(sought));
+    assert!(first("movie/8") < first("movie/7"), "{asked:?}");
+}
+
+#[test]
 fn past_180_days_a_work_is_dropped_even_without_a_token_and_the_match_stays() {
     let mut setup = Setup::new(&["Low Tide (2001).mkv"]);
     setup.fake.film(7, "Low Tide", 2001);

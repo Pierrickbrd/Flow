@@ -40,8 +40,11 @@ pub struct Video {
     pub seen_from: Option<f64>,
     /// Relative to the root. Never sent, the application having no business with the disk:
     /// only what it says of the video is.
-    #[serde(flatten, serialize_with = "recognized")]
+    #[serde(skip)]
     pub path: PathBuf,
+    /// What `path` was recognised as, once for all that is asked of it.
+    #[serde(flatten, serialize_with = "recognized")]
+    pub what: Recognized,
     /// In whole seconds: a copy to another file system may not keep more.
     #[serde(skip)]
     pub modified: i64,
@@ -200,6 +203,7 @@ fn add(
             work: None,
             seen_from: None,
             path: relative.to_owned(),
+            what: names::recognize(relative),
             modified: metadata.mtime(),
         });
     }
@@ -247,8 +251,8 @@ struct Facts {
     last_episode: Option<u32>,
 }
 
-fn recognized<S: Serializer>(path: &Path, out: S) -> Result<S::Ok, S::Error> {
-    let facts = match names::recognize(path) {
+fn recognized<S: Serializer>(what: &Recognized, out: S) -> Result<S::Ok, S::Error> {
+    let facts = match what.clone() {
         Recognized::Film { title, year } => Facts {
             kind: Some("film"),
             title: Some(title),

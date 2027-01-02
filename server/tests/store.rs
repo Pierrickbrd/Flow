@@ -331,7 +331,7 @@ fn a_work_says_whether_this_server_reads_as_much_of_it_as_what_kept_it() {
 
     let kept = store.work("movie-7").unwrap().unwrap();
     assert!(kept.is_current());
-    assert_eq!(kept.document, document);
+    assert_eq!(*kept.document, document);
 
     // As a server from before `version` left it.
     Connection::open(folder.0.join("flow.db"))
@@ -343,4 +343,17 @@ fn a_work_says_whether_this_server_reads_as_much_of_it_as_what_kept_it() {
         (&*kept.document.title, kept.is_current()),
         ("Low Tide", false)
     );
+
+    // What is kept again, or dropped, is what is read from then on.
+    let renamed = Document {
+        title: "High Tide".into(),
+        ..Document::default()
+    };
+    store
+        .save_work("movie-7", Category::Films, &renamed, 1)
+        .unwrap();
+    let kept = store.work("movie-7").unwrap().unwrap();
+    assert_eq!(*kept.document, renamed);
+    store.drop_works_before(2).unwrap();
+    assert!(store.work("movie-7").unwrap().is_none());
 }
