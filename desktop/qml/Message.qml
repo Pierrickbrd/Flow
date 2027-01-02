@@ -9,5 +9,6 @@ Text {
     elide: Text.ElideRight
     visible: text !== ""
     color: "#e5ebea"
+    font.family: Theme.textFont
     font.pixelSize: 16
 }

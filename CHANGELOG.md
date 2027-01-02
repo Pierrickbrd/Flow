@@ -47,7 +47,8 @@ the server, the application and the API share one version.
   once. The films, the series and the anime each have all their titles under these rows, by genre, year or not seen
   yet, and sorted by title, date added or year. A poster, or "Détails", opens the page of the film or of the series:
   what it is about, who made it and plays in it, what to go on with, and each season's episodes, those that are not on
-  the disk in grey. "Toutes les vidéos" lists every video, and the folders the server could not read. Arrows and Enter choose, Escape comes back. It says when the server cannot be reached, and tries
+  the disk in grey. The magnifier finds titles in the library, and plays the files that were recognised as nothing, by
+  their name or that of their folder. Arrows and Enter choose, Escape comes back. It says when the server cannot be reached, and tries
   again when asked.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full
   screen, N and P change file, A and S change audio and subtitle track, L lists the files, I says what mpv is doing.

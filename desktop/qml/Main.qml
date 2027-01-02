@@ -51,7 +51,7 @@ Window {
             position = catalogue.progress[id]?.position ?? 0;
         window.address = catalogue.fileUrl(id);
         window.videoId = id;
-        // Array.from: as in AllVideos.
+        // Array.from: under Qt 6.4, the list is only a view of the catalogue's.
         window.name = Array.from(catalogue.videos).find(video => video.id === id)?.name ?? title;
         window.startAt = position;
         window.chosen = true;
@@ -156,6 +156,28 @@ Window {
                 page.refresh?.();
         }
 
+        function open(id) {
+            pages.push(id.startsWith("movie-") ? film : series, { workId: id });
+        }
+
+        // One search at a time: from a page opened there, back to it.
+        function search() {
+            if (pages.pages.some(page => page instanceof SearchPage)) {
+                while (!(pages.current instanceof SearchPage))
+                    pages.pop();
+            } else {
+                header.erase();
+                pages.push(found);
+            }
+            header.enter();
+        }
+
+        // From the header; not to a page that has nothing for the keyboard.
+        function enter() {
+            if (pages.current?.enterable ?? true)
+                pages.forceActiveFocus();
+        }
+
         Keys.onUpPressed: header.enter()
         Keys.onEscapePressed: event => {
             // Held a little long, the key that leaves the video would leave the page too.
@@ -180,7 +202,7 @@ Window {
                 catalogue: catalogue
                 category: header.category
                 onPlay: (video, title, position) => window.play(video, title, position)
-                onOpen: id => pages.push(id.startsWith("movie-") ? film : series, { workId: id })
+                onOpen: id => shell.open(id)
             }
         }
 
@@ -190,7 +212,9 @@ Window {
             clear: pages.current ? pages.current.atTop ?? false : home.atTop
             canGoBack: pages.depth > 0
             onBack: pages.pop()
-            onEverything: pages.push(everything)
+            searching: pages.current instanceof SearchPage
+            onSearched: shell.search()
+            onEntered: shell.enter()
             onChosen: category => {
                 while (pages.depth > 0)
                     pages.pop();
@@ -202,7 +226,7 @@ Window {
                 if (header.activeFocus && page.last)
                     page.last = null;
             }
-            Keys.onDownPressed: pages.forceActiveFocus()
+            Keys.onDownPressed: shell.enter()
             Keys.onUpPressed: {}
         }
     }
@@ -226,12 +250,14 @@ Window {
     }
 
     Component {
-        id: everything
+        id: found
 
-        AllVideos {
+        SearchPage {
             anchors.fill: parent
             catalogue: catalogue
-            onChosen: (id, name, startAt) => window.play(id, name, startAt)
+            text: header.text
+            onPlay: (video, title, position) => window.play(video, title, position)
+            onOpen: id => shell.open(id)
         }
     }
 }

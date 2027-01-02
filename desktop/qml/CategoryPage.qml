@@ -205,7 +205,7 @@ HomePage {
             }
         }
 
-        CardGrid {
+        PosterGrid {
             id: grid
             name: "grid"
             x: Theme.margin
@@ -215,17 +215,8 @@ HomePage {
             visible: all.full
             view: page.view
             start: (all.parent?.y ?? 0) + all.y + y
-            columns: Math.max(1, Math.floor((width + Theme.gutter) / (Theme.posterWidth + Theme.gutter)))
-            lineHeight: Math.round(cardWidth * Theme.posterHeight / Theme.posterWidth) + Theme.pictureGap + 20 + Theme.lineGap + 18
-            onOutAbove: head.forceActiveFocus()
-
-            delegate: WorkPoster {
-                required property int index
-
-                width: grid.cardWidth
-                work: grid.cards[index] ?? null
-                onClicked: page.open(work.id)
-            }
+            onOpen: id => page.open(id)
+            Keys.onUpPressed: head.forceActiveFocus()
         }
 
         Column {

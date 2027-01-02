@@ -5,9 +5,6 @@ import QtQuick
 FocusScope {
     id: body
 
-    // Up, from the first line.
-    signal outAbove()
-
     required property PageView view
     // Where it begins in the page.
     required property real start
@@ -86,12 +83,6 @@ FocusScope {
             event.accepted = grid.currentIndex + body.columns >= grid.count && line < Math.floor((grid.count - 1) / body.columns);
             if (event.accepted)
                 grid.currentIndex = grid.count - 1;
-        }
-        // Out of its first line.
-        Keys.onUpPressed: event => {
-            event.accepted = grid.currentIndex < body.columns;
-            if (event.accepted)
-                body.outAbove();
         }
     }
 

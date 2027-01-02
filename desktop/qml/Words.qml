@@ -36,6 +36,15 @@ QtObject {
         return work.endYear && work.endYear !== work.year ? work.year + " – " + work.endYear : String(work.year ?? "");
     }
 
+    // Of a work, by its category in the contract.
+    function kind(category) {
+        if (category === "films")
+            return qsTr("Film");
+        if (category === "series")
+            return qsTr("Série");
+        return category === "animes" ? qsTr("Animé") : "";
+    }
+
     function rating(work) {
         return work.rating === null ? "" : "★ " + work.rating.toFixed(1).replace(".", ",");
     }

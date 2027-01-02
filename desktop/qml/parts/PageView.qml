@@ -94,7 +94,8 @@ Flickable {
     // Brings a part of the page between the header and the bottom of the window.
     function reveal(part) {
         const y = part.mapToItem(view.contentItem, 0, 0).y;
-        const top = part === view.crown ? 0 : y - 104;
+        // The first cards are seen with the title over them.
+        const top = part === view.crown || y - 104 < Theme.section ? 0 : y - 104;
         const bottom = part === view.crown ? 0 : y + part.height + Theme.gutter - view.height;
         view.glideTo(Math.min(Math.max(view.contentY, bottom), top));
     }

@@ -2,17 +2,24 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 
-// Over every page: the name, the four tabs, and the way back from a page opened over them.
+// Over every page: the name, the four tabs, the search, and the way back from a page opened over
+// them.
 FocusScope {
     id: header
 
     signal chosen(string category)
     signal back()
-    signal everything()
+    // A search is wanted.
+    signal searched()
+    // Enter, in the field of the search.
+    signal entered()
 
     // That of the tab shown: films, series, animes, or none for the home page.
     property string category
     property bool canGoBack: false
+    // The page shown is that of the search: its words are written here.
+    property bool searching: false
+    readonly property string text: search.text
     // Over a picture that has its own shade.
     property bool clear: false
 
@@ -23,8 +30,16 @@ FocusScope {
         { category: "animes", name: qsTr("Animés") }
     ]
 
+    // For a new search.
+    function erase() {
+        search.clear();
+    }
+
     function enter() {
-        tabs.itemAt(header.names.findIndex(tab => tab.category === header.category)).forceActiveFocus();
+        if (header.searching)
+            search.enter();
+        else
+            tabs.itemAt(header.names.findIndex(tab => tab.category === header.category)).forceActiveFocus();
     }
 
     height: 80
@@ -82,6 +97,7 @@ FocusScope {
     }
 
     Row {
+        id: names
         x: 216
         y: 18
         spacing: 32
@@ -94,22 +110,29 @@ FocusScope {
                 required property int index
 
                 label: modelData.name
-                current: modelData.category === header.category
+                current: !header.searching && modelData.category === header.category
                 onClicked: header.chosen(modelData.category)
                 Keys.onLeftPressed: tabs.itemAt(index - 1)?.forceActiveFocus()
-                Keys.onRightPressed: tabs.itemAt(index + 1)?.forceActiveFocus()
+                Keys.onRightPressed: {
+                    if (index + 1 < tabs.count)
+                        tabs.itemAt(index + 1).forceActiveFocus();
+                    else
+                        search.enter();
+                }
             }
         }
     }
 
-    // Goes away with AllVideos.
-    Name {
+    SearchField {
+        id: search
         anchors.right: parent.right
         anchors.rightMargin: Theme.margin
         y: 18
-        visible: !header.canGoBack
-        label: qsTr("Toutes les vidéos")
-        Accessible.role: Accessible.Button
-        onClicked: header.everything()
+        open: header.searching
+        // Beside the tabs, however narrow the window.
+        room: Math.min(400, header.width - Theme.margin - names.x - names.width - Theme.gutter)
+        onWanted: header.searched()
+        onEntered: header.entered()
+        Keys.onLeftPressed: tabs.itemAt(tabs.count - 1).forceActiveFocus()
     }
 }

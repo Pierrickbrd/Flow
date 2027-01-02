@@ -125,6 +125,8 @@ QJsonObject left(int position, int duration)
 
 const QString first = u"0000000000000001"_s;
 const QString second = u"0000000000000002"_s;
+// The search that finds both films.
+const QByteArray found = "/works?q=i";
 
 // Two films, light then dark, under names only plain text shows as they are.
 class Library : public FileServer
@@ -138,6 +140,9 @@ public:
                    R"({"videos":[{"id":"0000000000000001","name":"<b>Clair</b>","folder":"Films"},)"
                    R"({"id":"0000000000000002","name":"Sombre","folder":"Animés"}],)"
                    R"("skipped":["Perdu","Illisible"]})"},
+                  {found, R"({"works":[],"files":[)"
+                          R"({"video":"0000000000000001","title":"<b>Clair</b>","folder":"Films"},)"
+                          R"({"video":"0000000000000002","title":"Sombre","folder":"Animés"}]})"},
                   {"/home", home()}};
         for (const QByteArray &category : {"films"_ba, "series"_ba, "animes"_ba}) {
             others["/home?category=" + category] = home();
@@ -175,6 +180,12 @@ public:
     bool sending() const { return window->findChild<Catalogue *>()->sending(); }
 
     void press(Qt::Key key) const { QTest::keyClick(window, key); }
+
+    void type(const QByteArray &text) const
+    {
+        for (const char key : text)
+            QTest::keyClick(window, key);
+    }
 
     void click(const QString &text) const
     {
@@ -219,11 +230,17 @@ private:
     }
 };
 
-// The same, on the plain list of every video.
+// The same, where a search found both films, with the keyboard on the first.
 class Listed : public Screens
 {
 public:
-    Listed() { click(u"Toutes les vidéos"_s); }
+    Listed()
+    {
+        click(u"search"_s);
+        type("i");
+        QTRY_VERIFY(showing(u"Sombre"_s));
+        press(Qt::Key_Down);
+    }
 };
 
 const QString loading = u"Chargement…"_s;
@@ -681,7 +698,7 @@ private slots:
         // Outside, be it on a tab.
         screens.press(Qt::Key_Space);
         QTest::mouseClick(screens.window, Qt::LeftButton, {},
-                          screens.showing(u"Toutes les vidéos"_s)->mapToScene({5, 5}).toPoint());
+                          screens.showing(u"search"_s)->mapToScene({22, 22}).toPoint());
         QVERIFY(!screens.showing(u"menu"_s));
         QVERIFY(screens.showing(u"Tous les films"_s));
         // A window of another size would leave it away from its pill.
@@ -929,7 +946,7 @@ private slots:
             QTRY_VERIFY(server.requests.size() >= asked + 2);
             QTest::qWait(200);
         };
-        screens.click(u"Toutes les vidéos"_s);
+        screens.click(u"search"_s);
         server.others["/home"] = home({mist}, {tide, mist}, recent, works);
         again();
         screens.press(Qt::Key_Escape);
@@ -938,7 +955,7 @@ private slots:
         QCOMPARE(screens.view()->property("contentY").toDouble(), place);
 
         // And gives it to the next row when its own went away meanwhile.
-        screens.click(u"Toutes les vidéos"_s);
+        screens.click(u"search"_s);
         server.others["/home"] = home({mist}, {}, recent, works);
         again();
         screens.press(Qt::Key_Escape);
@@ -1486,31 +1503,217 @@ private slots:
         QTRY_VERIFY(screens.window->findChild<QQuickItem *>(u"resume"_s)->mapToScene({}).y() >= 80);
     }
 
-    void the_list_of_every_video_opens_over_the_page_and_closes()
+    void the_search_opens_over_the_page_and_closes()
     {
         Library server;
         server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
         const Screens screens;
         QTRY_VERIFY(screens.showing(u"Écume"_s));
         QVERIFY(!screens.showing(u"arrow_back"_s));
-        screens.click(u"Toutes les vidéos"_s);
-        QVERIFY(screens.showing(u"Sombre"_s));
+        QVERIFY(!screens.showing(u"field"_s));
+        screens.click(u"search"_s);
         QVERIFY(!screens.showing(u"Écume"_s));
+        QVERIFY(screens.showing(u"Cherche un titre"_s));
+        QQuickItem *field = screens.showing(u"field"_s);
+        QVERIFY(field->hasActiveFocus());
+        QCOMPARE(QAccessible::queryAccessibleInterface(field)->text(QAccessible::Name),
+                 u"Rechercher un titre ou un fichier"_s);
+        // In the place of the magnifier, beside the tabs in the smallest window.
+        QTRY_COMPARE(field->parentItem()->mapToScene({field->parentItem()->width(), 0}).x(), 904.0);
+        QTRY_VERIFY(field->parentItem()->width() > 300);
+        const QQuickItem *tab = screens.showing(u"Animés"_s);
+        QVERIFY(field->parentItem()->mapToScene({}).x() >= tab->mapToScene({tab->width(), 0}).x());
+        // Nothing to go down to: one still writes.
+        screens.press(Qt::Key_Down);
+        QVERIFY(field->hasActiveFocus());
+
         // Not by a key that is held, from the player.
         QKeyEvent held(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier, QString(), true);
         QCoreApplication::sendEvent(screens.window, &held);
-        QVERIFY(screens.showing(u"Sombre"_s));
+        QVERIFY(screens.showing(u"field"_s));
+        screens.type("i");
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Escape);
         QVERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(screens.window->findChild<QQuickItem *>(u"recent"_s)->hasActiveFocus());
         screens.press(Qt::Key_Escape);
         QVERIFY(screens.showing(u"Écume"_s));
-        screens.click(u"Toutes les vidéos"_s);
+        // Another one starts from nothing.
+        screens.click(u"search"_s);
+        QCOMPARE(field->property("text").toString(), QString());
+        QVERIFY(!screens.showing(u"Sombre"_s));
         screens.click(u"arrow_back"_s);
         QVERIFY(screens.showing(u"Écume"_s));
         // A tab leaves it too.
-        screens.click(u"Toutes les vidéos"_s);
+        screens.click(u"search"_s);
         screens.click(u"Accueil"_s);
         QVERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(!screens.showing(u"field"_s));
+    }
+
+    void a_search_shows_the_titles_then_the_files_and_is_walked_by_the_keyboard()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-9"_s, u"Écume"_s)});
+        QJsonArray works;
+        const QStringList categories{u"films"_s, u"series"_s, u"animes"_s};
+        for (int i = 0; i < categories.size(); ++i) {
+            QJsonObject work = added(u"movie-%1"_s.arg(i + 1), u"<b>Dune</b> %1"_s.arg(i + 1));
+            work[u"category"_s] = categories[i];
+            work[u"seen"_s] = i == 1;
+            works.append(work);
+        }
+        const QJsonArray files{QJsonObject{{u"video"_s, first}, {u"title"_s, u"<i>dune.extrait</i>"_s},
+                                           {u"folder"_s, u"Divers"_s}},
+                               QJsonObject{{u"video"_s, second}, {u"title"_s, u"dune.fin"_s},
+                                           {u"folder"_s, u"Divers"_s}}};
+        server.others["/works?q=dune"] =
+            QJsonDocument(QJsonObject{{u"works"_s, works}, {u"files"_s, files}}).toJson();
+        server.others["/works/movie-2"] = whole(featured(u"movie-2"_s, u"Dune 2"_s, {}));
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        const auto isOn = [&](const QString &name) {
+            const QQuickItem *item = screens.window->activeFocusItem();
+            return item->objectName() == name || item->property("title").toString() == name;
+        };
+        // By the keyboard alone, past the tabs.
+        screens.press(Qt::Key_Up);
+        for (int i = 0; i < 4; ++i)
+            screens.press(Qt::Key_Right);
+        QVERIFY(isOn(u"search"_s));
+        screens.press(Qt::Key_Left);
+        QVERIFY(!isOn(u"search"_s));
+        screens.press(Qt::Key_Right);
+        screens.press(Qt::Key_Return);
+        QVERIFY(isOn(u"field"_s));
+        const qsizetype asked = server.requests.size();
+        screens.type(" dune ");
+        QTRY_VERIFY(screens.showing(u"dune.fin"_s));
+        // Once, for the whole word.
+        QCOMPARE(server.requests.size(), asked + 1);
+        for (const QString &text :
+             {u"Dans ta bibliothèque"_s, u"<b>Dune</b> 1"_s, u"Film · 2021"_s, u"Série · 2021"_s,
+              u"Animé · 2021"_s, u"Vu"_s, u"Fichiers non reconnus"_s, u"<i>dune.extrait</i>"_s,
+              u"Divers"_s})
+            QVERIFY2(screens.showing(text), qPrintable(text));
+
+        screens.press(Qt::Key_Return);
+        QVERIFY(isOn(u"<b>Dune</b> 1"_s));
+        screens.press(Qt::Key_Right);
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s));
+        QVERIFY(!screens.showing(u"field"_s));
+        // Back to the same card, and from the page of a title the magnifier leads back too.
+        screens.press(Qt::Key_Escape);
+        QVERIFY(isOn(u"<b>Dune</b> 2"_s));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s));
+        screens.click(u"search"_s);
+        QVERIFY(isOn(u"field"_s));
+        QVERIFY(screens.showing(u"dune.fin"_s));
+
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Down);
+        QVERIFY(isOn(u"<i>dune.extrait</i>"_s));
+        screens.press(Qt::Key_Right);
+        QTest::qWait(300);
+        const auto *results = screens.showing(u"results"_s);
+        const double place = results->property("contentY").toDouble();
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
+        screens.press(Qt::Key_Escape);
+        QVERIFY(isOn(u"dune.fin"_s));
+        QTest::qWait(300);
+        QCOMPARE(results->property("contentY").toDouble(), place);
+        screens.press(Qt::Key_Up);
+        QVERIFY(isOn(u"<b>Dune</b> 2"_s));
+        screens.press(Qt::Key_Up);
+        QVERIFY(isOn(u"field"_s));
+        // One page to leave, whatever was opened from it.
+        screens.press(Qt::Key_Escape);
+        QVERIFY(isOn(u"Écume"_s));
+    }
+
+    void the_answer_to_words_written_before_is_not_shown()
+    {
+        Library server;
+        const auto one = [](const QByteArray &title) {
+            return QByteArray(R"({"works":[],"files":[{"video":"0000000000000001","title":"?","folder":""}]})")
+                .replace('?', title);
+        };
+        server.others["/works?q=ab"] = one("Nouveau");
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        screens.click(u"search"_s);
+        server.silent = true;
+        screens.type("a");
+        QVERIFY(screens.showing(loading));
+        QTRY_COMPARE(server.requests.last(), "GET /works?q=a HTTP/1.1"_ba);
+        const QPointer<QTcpSocket> late = server.held.last();
+        server.silent = false;
+        screens.type("b");
+        QTRY_VERIFY(screens.showing(u"Nouveau"_s));
+        if (late)
+            late->write(httpResponse(one("Ancien")));
+        QTest::qWait(200);
+        QVERIFY(screens.showing(u"Nouveau"_s));
+        QVERIFY(!screens.showing(u"Ancien"_s));
+
+        // Nor is that of a page that was left, or of words that were erased.
+        server.silent = true;
+        screens.type("c");
+        QTRY_COMPARE(server.requests.last(), "GET /works?q=abc HTTP/1.1"_ba);
+        screens.click(u"erase"_s);
+        QVERIFY(screens.showing(u"Cherche un titre"_s));
+        QVERIFY(screens.showing(u"field"_s)->hasActiveFocus());
+        screens.type("d");
+        QTRY_COMPARE(server.requests.last(), "GET /works?q=d HTTP/1.1"_ba);
+        screens.press(Qt::Key_Escape);
+        for (const QPointer<QTcpSocket> &socket : std::as_const(server.held)) {
+            if (socket)
+                socket->write(httpResponse(one("Ancien")));
+        }
+        QTest::qWait(200);
+        QVERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        QVERIFY(!screens.showing(u"Ancien"_s));
+    }
+
+    void a_search_that_finds_nothing_or_fails_says_so()
+    {
+        Library server;
+        server.others["/works?q=zz"] = R"({"works":[],"files":[]})";
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Aucun titre reconnu"_s));
+        screens.click(u"search"_s);
+        screens.type("zz");
+        QTRY_VERIFY(screens.showing(u"Aucun titre pour « zz »"_s));
+        QVERIFY(screens.showing(u"Vérifie l’orthographe"_s));
+        QVERIFY(screens.showing(u"search_off"_s));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
+
+        for (int i = 0; i < 2; ++i)
+            screens.press(Qt::Key_Backspace);
+        QVERIFY(screens.showing(u"Cherche un titre"_s));
+        server.refusal = httpResponse(R"({"error":"<i>base</i>"})", "503 Service Unavailable");
+        screens.type("i");
+        QTRY_VERIFY(screens.showing(u"<i>base</i>"_s));
+        QVERIFY(!screens.showing(u"search_off"_s));
+        QVERIFY(screens.showing(u"field"_s)->hasActiveFocus());
+        server.refusal.clear();
+        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Sombre"_s));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
+        QTRY_COMPARE(screens.window->activeFocusItem()->property("title").toString(),
+                     u"<b>Clair</b>"_s);
+
+        // What was found before is not passed off as what is asked now.
+        server.refusal = httpResponse({}, "500 Internal Server Error");
+        screens.press(Qt::Key_Up);
+        screens.type("j");
+        QTRY_VERIFY(screens.showing(u"Le serveur a répondu 500."_s));
+        QVERIFY(!screens.showing(u"Sombre"_s));
     }
 
     void a_page_that_cannot_be_read_says_why_and_is_asked_again()
@@ -1554,20 +1757,6 @@ private slots:
         QVERIFY(!screens.showing(u"Réessayer"_s));
     }
 
-    void every_video_is_in_a_list()
-    {
-        const Library server;
-        const Listed screens;
-        QTRY_VERIFY(screens.showing(u"<b>Clair</b>"_s));
-        QCOMPARE(screens.showing(u"<b>Clair</b>"_s)->property("textFormat").toInt(),
-                 int(Qt::PlainText));
-        QVERIFY(screens.showing(u"Films"_s));
-        QVERIFY(screens.showing(u"Sombre"_s));
-        QVERIFY(screens.showing(u"Dossiers illisibles ou vides (2) : Perdu, Illisible"_s));
-        QVERIFY(!screens.showing(back));
-        QVERIFY(!screens.showing(loading));
-    }
-
     void choosing_a_video_shows_the_player()
     {
         const Library server;
@@ -1580,14 +1769,13 @@ private slots:
         QVERIFY(screens.showing(back));
         QVERIFY(!screens.showing(u"Films"_s));
 
-        // The keyboard does as much, from the line it was left on.
+        // The keyboard does as much, from the card it was left on.
         screens.click(back);
         QVERIFY(screens.showing(u"Films"_s));
-        screens.press(Qt::Key_Up);
         screens.press(Qt::Key_Return);
         QCOMPARE(screens.player->files(), QStringList{u"<b>Clair</b>"_s});
         screens.press(Qt::Key_Escape);
-        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Right);
         screens.press(Qt::Key_Enter);
         QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
     }
@@ -1682,31 +1870,6 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled() && !screens.player->paused(), patience);
         QVERIFY(screens.player->error().isEmpty());
         QVERIFY(screens.player->position() > 1);
-    }
-
-    void enter_on_a_line_scrolled_away_brings_it_back_and_plays_nothing()
-    {
-        Library server;
-        QJsonArray videos;
-        for (int i = 10; i < 40; ++i) {
-            videos.append(QJsonObject{{u"id"_s, u"00000000000000%1"_s.arg(i)},
-                                      {u"name"_s, u"Film %1"_s.arg(i)},
-                                      {u"folder"_s, u"Films"_s}});
-        }
-        server.others["/videos"] = QJsonDocument(QJsonObject{{u"videos"_s, videos}}).toJson();
-        const Listed screens;
-        QTRY_VERIFY(screens.showing(u"Film 10"_s));
-        screens.window->grabWindow();
-        QQuickItem *list = screens.window->findChild<QQuickItem *>(u"videos"_s);
-        QVERIFY(list);
-        const double top = list->property("contentY").toDouble();
-        QMetaObject::invokeMethod(list, "positionViewAtEnd");
-        QVERIFY(list->property("contentY").toDouble() > top);
-        screens.press(Qt::Key_Return);
-        QCOMPARE(screens.player->files(), QStringList());
-        QCOMPARE(list->property("contentY").toDouble(), top);
-        screens.press(Qt::Key_Return);
-        QCOMPARE(screens.player->files(), QStringList{u"Film 10"_s});
     }
 
     void without_opengl_it_is_said_and_one_can_leave()
@@ -1817,7 +1980,8 @@ private slots:
     void a_long_name_leaves_room_for_the_progress_bar()
     {
         Library server;
-        server.others["/videos"].replace("<b>Clair</b>", QByteArray(1000, 'a'));
+        for (const QByteArray &list : {"/videos"_ba, found})
+            server.others[list].replace("<b>Clair</b>", QByteArray(1000, 'a'));
         const Listed screens;
         QTRY_VERIFY(screens.showing(u"aaa"_s));
         QVERIFY(screens.showing(u"aaa"_s)->width() < screens.window->width());
@@ -1838,39 +2002,18 @@ private slots:
         QVERIFY(screens.showing(u"Sombre"_s));
     }
 
-    void an_error_of_the_server_is_shown_and_can_be_tried_again()
-    {
-        Library server;
-        server.refusal = httpResponse(R"({"error":"<i>disk</i>"})", "503 Service Unavailable");
-        const Listed screens;
-        QTRY_VERIFY(screens.showing(u"ne peut pas lire ses vidéos : <i>disk</i>"_s));
-        QVERIFY(!screens.showing(loading));
-        screens.press(Qt::Key_Return);
-        QVERIFY(screens.showing(loading));
-        QTRY_VERIFY(screens.showing(u"<i>disk</i>"_s));
-        server.refusal.clear();
-        screens.click(u"Réessayer"_s);
-        QTRY_VERIFY(screens.showing(u"Sombre"_s));
-        QVERIFY(!screens.showing(u"Réessayer"_s));
-    }
-
     void an_address_that_is_refused_is_not_tried_again()
     {
         qputenv("FLOW_SERVER", "ftp://127.0.0.1");
-        const Listed screens;
+        const Screens screens;
         QVERIFY(screens.showing(u"FLOW_SERVER"_s));
         QVERIFY(!screens.showing(u"Réessayer"_s));
-    }
-
-    void an_empty_library_says_so()
-    {
-        Library server;
-        server.others["/videos"] = R"({"videos":[],"skipped":[]})";
-        const Listed screens;
-        QTRY_VERIFY(screens.showing(u"Aucune vidéo"_s));
-        QVERIFY(!screens.showing(u"illisibles"_s));
-        screens.press(Qt::Key_Return);
-        QVERIFY(!screens.showing(back));
+        // Nor by a search.
+        screens.click(u"search"_s);
+        QVERIFY(!screens.showing(u"FLOW_SERVER"_s));
+        screens.type("i");
+        QTRY_VERIFY(screens.showing(u"FLOW_SERVER"_s));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
     }
 
     void with_files_given_the_player_is_shown()
@@ -1903,47 +2046,33 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(screens.grey() > 180, patience);
         screens.press(Qt::Key_Escape);
         QVERIFY(screens.grey() < 40);
-        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Right);
         screens.press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(screens.grey() > 70 && screens.grey() < 130, patience);
     }
 
-    void what_was_recognised_is_listed_read_out_and_given_to_the_player()
+    void a_video_is_played_under_the_name_of_the_list()
     {
         Library server;
         server.others["/videos"].replace(
             R"("name":"Sombre")",
             R"("name":"s01e02","kind":"episode","series":"Sombre","season":1,"episode":2)");
         const Listed screens;
-        QTRY_VERIFY(screens.showing(u"Sombre · S1 E2"_s));
-        QQuickItem *row = screens.showing(u"Sombre · S1 E2"_s)->parentItem()->parentItem();
-        QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Name),
-                 u"Sombre · S1 E2"_s);
-        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Right);
         screens.press(Qt::Key_Return);
         QCOMPARE(screens.player->files(), QStringList{u"Sombre · S1 E2"_s});
     }
 
-    void a_started_video_says_what_is_left()
+    void a_started_file_says_what_is_left()
     {
         Library server;
         server.others["/videos"] = leftAt(120, 1700);
         const Listed screens;
         QTRY_VERIFY(screens.showing(u"27 min"_s));
-        QQuickItem *row = screens.showing(u"27 min"_s)->parentItem();
-        QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Description),
-                 u"27 minutes restantes"_s);
-    }
-
-    void one_minute_left_is_said_as_one()
-    {
-        Library server;
-        server.others["/videos"] = leftAt(40, 60);
-        const Listed screens;
-        QTRY_VERIFY(screens.showing(u"1 min"_s));
-        QQuickItem *row = screens.showing(u"1 min"_s)->parentItem();
-        QCOMPARE(QAccessible::queryAccessibleInterface(row)->text(QAccessible::Description),
-                 u"1 minute restante"_s);
+        QQuickItem *card = screens.window->activeFocusItem();
+        QCOMPARE(QAccessible::queryAccessibleInterface(card)->text(QAccessible::Description),
+                 u"Films, 27 min"_s);
+        QVERIFY(card->property("progress").toDouble() > 0);
     }
 
     void choosing_it_starts_where_it_was()
@@ -2097,7 +2226,7 @@ private slots:
         Listed screens;
         QVERIFY(screens.active);
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
-        server.others["/videos"].replace("Sombre", "Ailleurs");
+        server.others[found].replace("Sombre", "Ailleurs");
         QWindow other;
         other.show();
         other.requestActivate();
@@ -2111,9 +2240,11 @@ private slots:
         Library server;
         const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
-        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Right);
         screens.press(Qt::Key_Return);
         server.others["/videos"] = leftAt(40, 60);
+        server.others[found] =
+            R"({"works":[],"files":[{"video":"0000000000000001","title":"Clair","folder":"Films"}]})";
         screens.press(Qt::Key_Escape);
         QTRY_VERIFY(!screens.showing(u"Sombre"_s));
         screens.press(Qt::Key_Return);
@@ -2192,10 +2323,10 @@ private slots:
         Library server;
         const Listed screens;
         QTRY_VERIFY(screens.showing(u"Sombre"_s));
-        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Right);
         screens.press(Qt::Key_Return);
-        server.others["/videos"].replace(R"({"videos":[)",
-                                         R"({"videos":[{"id":"0000000000000003","name":"Neuf"},)");
+        server.others[found].replace(
+            R"("files":[)", R"("files":[{"video":"0000000000000003","title":"Neuf","folder":""},)");
         screens.press(Qt::Key_Escape);
         QTRY_VERIFY(screens.showing(u"Neuf"_s));
         screens.press(Qt::Key_Return);

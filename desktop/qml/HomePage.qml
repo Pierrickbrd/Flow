@@ -168,7 +168,7 @@ FocusScope {
                 if (home.category === "animes")
                     return qsTr("Aucun animé dans la bibliothèque");
                 if (home.catalogue.videos.length > 0)
-                    return qsTr("Aucun titre reconnu pour l’instant : les fichiers sont dans « Toutes les vidéos »");
+                    return qsTr("Aucun titre reconnu pour l’instant : les fichiers se trouvent par la recherche");
                 return qsTr("Aucune vidéo dans la bibliothèque");
             }
         }

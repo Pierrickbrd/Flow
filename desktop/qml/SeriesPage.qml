@@ -196,7 +196,6 @@ WorkPage {
             // A picture, its title, its date and two lines.
             lineHeight: Math.round(cardWidth * 9 / 16) + Theme.pictureGap + 20 + Theme.lineGap + 18 + Theme.lineGap + 36
             key: "number"
-            onOutAbove: page.view.step(-1)
             delegate: WideCard {
                 id: card
 
