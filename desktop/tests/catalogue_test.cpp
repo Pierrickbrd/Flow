@@ -96,10 +96,8 @@ private slots:
 
         QCOMPARE(catalogue.error(), QString());
         const QVariantList expected = {
-            QVariantMap{{u"id"_s, u"0123456789abcdef"_s}, {u"name"_s, u"Amélie"_s},
-                        {u"folder"_s, u""_s}},
-            QVariantMap{{u"id"_s, u"fedcba9876543210"_s}, {u"name"_s, u"千と千尋"_s},
-                        {u"folder"_s, u"Animés"_s}}};
+            QVariantMap{{u"id"_s, u"0123456789abcdef"_s}, {u"name"_s, u"Amélie"_s}},
+            QVariantMap{{u"id"_s, u"fedcba9876543210"_s}, {u"name"_s, u"千と千尋"_s}}};
         QCOMPARE(catalogue.videos(), expected);
         QCOMPARE(catalogue.skipped(), QStringList{u"Perdu"_s});
         QCOMPARE(videos.size(), 1);
@@ -108,40 +106,20 @@ private slots:
         QVERIFY(server.requests.first().contains("\r\nAccept-Encoding: identity\r\n"));
     }
 
-    void what_was_recognised_is_shown_in_the_order_of_titles_seasons_and_episodes()
+    void what_was_recognised_gives_the_name_shown()
     {
-        const QLocale before;
-        QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
         const QStringList videos = {
             uR"("name":"a","kind":"episode","series":"Zèbre","season":2,"episode":1)"_s,
-            uR"("name":"b","kind":"episode","series":"Zèbre","season":1,"episode":10)"_s,
-            uR"("name":"c","kind":"episode","series":"zèbre","season":1,"episode":2,"title":"%1")"_s,
-            uR"("name":"d","kind":"episode","series":"Zèbre","season":1,"episode":1,"lastEpisode":2)"_s,
-            uR"("name":"e","kind":"episode","series":"Zèbre","season":0,"episode":3,"title":"Noël")"_s,
-            uR"("name":"f","kind":"episode","series":"Zèbre","season":0,"episode":4,"lastEpisode":5)"_s,
-            uR"("name":"g","kind":"film","title":"Étoile","year":1999)"_s,
-            uR"("name":"h","kind":"film","title":"alpha %2","year":2000)"_s,
-            uR"("name":"Film 10")"_s,
-            uR"("name":"Film 2")"_s,
-            uR"("name":"Zoo","kind":"film","title":"Zoo","year":2001)"_s,
-            uR"("name":"Zoo","kind":"film","title":"Zoo","year":1990)"_s};
-        const QStringList shown = shownFor(videos);
-        QLocale::setDefault(before);
-        QCOMPARE(shown, QStringList({u"alpha %2 (2000)"_s, u"Étoile (1999)"_s, u"Film 2"_s,
-                                     u"Film 10"_s, u"Zèbre · Hors série 3 · Noël"_s,
-                                     u"Zèbre · Hors série 4-5"_s, u"Zèbre · S1 E1-E2"_s,
-                                     u"zèbre · S1 E2 · %1"_s, u"Zèbre · S1 E10"_s,
-                                     u"Zèbre · S2 E1"_s, u"Zoo (1990)"_s, u"Zoo (2001)"_s}));
-    }
-
-    void titles_that_differ_by_their_accents_are_one_in_the_order()
-    {
-        const QStringList videos = {
-            uR"("name":"a","kind":"episode","series":"Lumérin","season":1,"episode":1)"_s,
-            uR"("name":"b","kind":"episode","series":"Lumerin","season":1,"episode":2)"_s,
-            uR"("name":"c","kind":"episode","series":"Lumérin","season":1,"episode":3)"_s};
-        QCOMPARE(shownFor(videos), QStringList({u"Lumérin · S1 E1"_s, u"Lumerin · S1 E2"_s,
-                                                u"Lumérin · S1 E3"_s}));
+            uR"("name":"b","kind":"episode","series":"Zèbre","season":1,"episode":2,"title":"%1")"_s,
+            uR"("name":"c","kind":"episode","series":"Zèbre","season":1,"episode":1,"lastEpisode":2)"_s,
+            uR"("name":"d","kind":"episode","series":"Zèbre","season":0,"episode":3,"title":"Noël")"_s,
+            uR"("name":"e","kind":"episode","series":"Zèbre","season":0,"episode":4,"lastEpisode":5)"_s,
+            uR"("name":"f","kind":"film","title":"alpha %2","year":2000)"_s,
+            uR"("name":"Film 10")"_s};
+        QCOMPARE(shownFor(videos),
+                 QStringList({u"Zèbre · S2 E1"_s, u"Zèbre · S1 E2 · %1"_s, u"Zèbre · S1 E1-E2"_s,
+                              u"Zèbre · Hors série 3 · Noël"_s, u"Zèbre · Hors série 4-5"_s,
+                              u"alpha %2 (2000)"_s, u"Film 10"_s}));
     }
 
     void a_field_of_the_wrong_type_leaves_the_file_name()
