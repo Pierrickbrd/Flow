@@ -23,7 +23,8 @@ public:
                         std::chrono::milliseconds timeout = Server::longest);
 
     // As contract/openapi.yaml has it; empty until it comes. The same page asked again, be it
-    // with other filters, keeps what it shows until the new answer, and through a failure.
+    // with other filters, keeps what it shows until the new answer, and through a failure, but
+    // for a work that is no longer there.
     QVariantMap answer() const { return m_answer; }
     QString error() const { return m_error; }
     bool loading() const { return m_reply != nullptr; }

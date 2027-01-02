@@ -12,7 +12,8 @@ WorkPage {
     overviewLines: 99
     facts: there ? Words.list([work.year, Words.length(work.runtime * 60), Words.rating(work), Words.certification(work), work.genres.join(", ")]) : ""
     rows: [cast]
-    rowsAt: Math.max(poster.y + poster.height, credits.y + (credits.visible ? credits.height : 0)) + Theme.section
+    // Not `visible`, which is false under the player too.
+    rowsAt: Math.max(poster.y + poster.height, credits.y + (credits.text === "" ? 0 : credits.height)) + Theme.section
 
     Picture {
         id: poster

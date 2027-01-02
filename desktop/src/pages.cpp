@@ -177,9 +177,10 @@ void ServerPage::read()
         *m_reply, answer,
         path == u"/search"_s ? tr("La recherche est impossible pour l’instant : %1")
                              : tr("Le serveur ne peut pas lire sa bibliothèque : %1"));
+    // No longer there: nothing of it is to be played.
     if (statusOf(*m_reply) == 404 && Server::isWork(path.section(u'/', -1)))
-        failed = unknown();
-    else if (failed.isEmpty() && !isAnswerOf(path, answer))
+        return show({}, unknown());
+    if (failed.isEmpty() && !isAnswerOf(path, answer))
         failed = unreadable();
     show(failed.isEmpty() ? answer.toVariantMap() : m_answer, failed);
 }

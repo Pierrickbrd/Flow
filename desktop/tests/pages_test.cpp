@@ -202,6 +202,25 @@ private slots:
         QCOMPARE(answers.size(), 2);
     }
 
+    void a_work_that_is_gone_is_no_longer_shown()
+    {
+        FileServer server({});
+        server.others = {{"/works/movie-7", film}};
+        qputenv("FLOW_SERVER", server.url({}).toEncoded());
+        ServerPage page;
+        page.work(u"movie-7"_s);
+        QTRY_VERIFY(!page.answer().isEmpty());
+        server.refusal = httpResponse({}, "503 Service Unavailable");
+        page.reload();
+        QTRY_VERIFY(!page.loading());
+        QVERIFY(!page.answer().isEmpty());
+        server.refusal = httpResponse({}, "404 Not Found");
+        page.reload();
+        QTRY_VERIFY(!page.loading());
+        QVERIFY(page.answer().isEmpty());
+        QCOMPARE(page.error(), u"Ce titre n’est pas dans la bibliothèque."_s);
+    }
+
     void what_is_no_identifier_is_not_asked()
     {
         FakeServer server(httpResponse(film));

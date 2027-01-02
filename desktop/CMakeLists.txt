@@ -39,7 +39,7 @@ set(qml_files qml/Main.qml qml/AllVideos.qml qml/CategoryPage.qml qml/FilmPage.q
     qml/parts/Backdrop.qml qml/parts/Card.qml qml/parts/CardGrid.qml qml/parts/CastRail.qml qml/parts/Choice.qml qml/parts/FocusRing.qml qml/parts/Heading.qml
     qml/parts/Icon.qml qml/parts/IconButton.qml
     qml/parts/Logo.qml qml/parts/Mention.qml qml/parts/PageView.qml qml/parts/Picture.qml qml/parts/PillButton.qml qml/parts/Poster.qml
-    qml/parts/Pressable.qml qml/parts/ProgressLine.qml qml/parts/Rail.qml qml/parts/WideCard.qml)
+    qml/parts/Pressable.qml qml/parts/ProgressLine.qml qml/parts/Rail.qml qml/parts/Tab.qml qml/parts/WideCard.qml)
 set_source_files_properties(qml/Theme.qml qml/Words.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set(fonts fonts/BarlowCondensed-Bold.ttf fonts/Inter.ttf fonts/MaterialIconsRound-Regular.otf)
 set(mark ../assets/logos/flow-mark-dark.svg)

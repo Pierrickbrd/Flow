@@ -13,6 +13,8 @@ FocusScope {
     property var works: []
     // The one shown, by name: the list may change under it. The first until one is chosen.
     property string chosen
+    // The one the keyboard was last placed for.
+    property string settledOn
     readonly property int index: Math.max(0, works.findIndex(work => work.id === hero.chosen))
     readonly property var work: works[index] ?? null
     readonly property bool playable: work !== null && work.resume !== null
@@ -30,8 +32,14 @@ FocusScope {
         hero.settle(onDots);
     }
 
-    // The keyboard goes to the first button, or to the dot of the work shown when asked.
+    // The keyboard goes to the first button, or to the dot of the work shown when asked. On the
+    // details of a work that is still shown, it stays there.
     function settle(onDots) {
+        const id = hero.work?.id ?? "";
+        const same = id === hero.settledOn;
+        hero.settledOn = id;
+        if (same && details.focus)
+            return;
         const to = onDots ? points.itemAt(hero.index) : hero.playable ? play : details;
         if (to)
             to.focus = true;

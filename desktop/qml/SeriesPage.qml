@@ -19,9 +19,9 @@ WorkPage {
         return season.number === 0 ? qsTr("Épisodes spéciaux") : qsTr("Saison %1").arg(season.number);
     }
 
-    // "22 épisodes", or the other word.
+    // "22 épisodes", or the other word: in French, none is singular too.
     function count(number, one, many) {
-        return (number === 1 ? one : many).arg(number);
+        return (number < 2 ? one : many).arg(number);
     }
 
     function onDisk(season) {
@@ -44,38 +44,14 @@ WorkPage {
             page.change(page.resume?.season ?? (page.seasons.find(season => page.onDisk(season)) ?? page.seasons.find(season => season.number > 0) ?? page.seasons[0])?.number ?? -1);
     }
 
-    component Tab: Pressable {
-        id: tab
-
-        property bool current: false
-
-        width: word.width
+    component Title: Tab {
         height: 37
+        wordHeight: 26
+        lineAt: 34
         activeFocusOnTab: current || activeFocus
-        Accessible.role: Accessible.PageTab
-        Accessible.selected: tab.current
-
-        Heading {
-            id: word
-            text: tab.label
-            color: tab.current || tab.hovered ? Theme.ink : Theme.inkSoft
-            Accessible.ignored: true
-        }
-
-        Rectangle {
-            y: 34
-            width: parent.width
-            height: 3
-            radius: 1.5
-            visible: tab.current
-            color: Theme.accent
-        }
-
-        FocusRing {
-            control: tab
-            anchors.leftMargin: -10
-            anchors.rightMargin: -10
-        }
+        font.family: Theme.titleFont
+        font.pixelSize: Theme.headingSize
+        font.weight: Font.Bold
     }
 
     component Fact: Column {
@@ -136,7 +112,7 @@ WorkPage {
                     page.view.arrive(tabs);
             }
 
-            Tab {
+            Title {
                 id: first
                 objectName: "episodes"
                 focus: true
@@ -149,7 +125,7 @@ WorkPage {
                 Keys.onRightPressed: second.press()
             }
 
-            Tab {
+            Title {
                 id: second
                 objectName: "about"
                 x: first.width + 45

@@ -1274,6 +1274,160 @@ private slots:
         QVERIFY(isOn(u"resume"_s));
     }
 
+    void read_again_the_featured_works_leave_the_keyboard_on_the_details()
+    {
+        Library server;
+        const QJsonObject resume{{u"video"_s, first}, {u"season"_s, {}}, {u"episode"_s, {}},
+                                 {u"position"_s, 40}};
+        const QJsonObject film = featured(u"movie-1"_s, u"Écume"_s, resume);
+        server.others["/home"] = home({}, {}, {}, {film});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        const auto isOn = [&](const QString &text) {
+            return screens.window->activeFocusItem()->property("text").toString() == text;
+        };
+        QTRY_VERIFY(isOn(u"Reprendre"_s));
+        screens.press(Qt::Key_Right);
+        QVERIFY(isOn(u"Détails"_s));
+        server.others["/home"] =
+            home({}, {}, {}, {film, featured(u"movie-2"_s, u"Grève"_s, resume)});
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_VERIFY(screens.showing(u"dot1"_s));
+        QTest::qWait(200);
+        QVERIFY(isOn(u"Détails"_s));
+        // Another work starts on its first button.
+        screens.press(Qt::Key_Right);
+        QVERIFY(screens.showing(u"Grève"_s));
+        QVERIFY(isOn(u"Reprendre"_s));
+    }
+
+    void a_row_that_appears_above_leaves_the_one_with_the_keyboard_in_sight()
+    {
+        Library server;
+        const QJsonObject mist = started(first, u"Brume"_s, 40, 60, 20);
+        const QJsonArray recent{added(u"movie-3"_s, u"Écume"_s)};
+        server.others["/home"] = home({mist}, {}, recent);
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Brume"_s));
+        const auto *row = screens.window->findChild<QQuickItem *>(u"recent"_s);
+        const auto inSight = [&] {
+            return row->mapToScene({}).y() >= 80 && row->mapToScene({0, row->height()}).y() <= 720;
+        };
+        screens.press(Qt::Key_Down);
+        QVERIFY(row->hasActiveFocus());
+        QTRY_VERIFY(inSight());
+        QTest::qWait(300);
+        server.others["/home"] = home({mist}, {started(second, u"Marée"_s, 0, 60, 4)}, recent);
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_VERIFY(screens.window->findChild<QQuickItem *>(u"next"_s)->isVisible());
+        QTest::qWait(400);
+        QVERIFY(row->hasActiveFocus());
+        QVERIFY(inSight());
+
+        // But one the wheel has left behind does not call the page back.
+        screens.view()->setProperty("contentY", 0);
+        server.others["/home"] = home({mist}, {}, recent);
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_VERIFY(!screens.window->findChild<QQuickItem *>(u"next"_s)->isVisible());
+        QTest::qWait(400);
+        QCOMPARE(screens.view()->property("contentY").toDouble(), 0.0);
+    }
+
+    void a_film_without_a_cast_is_read_to_its_end_by_the_keyboard()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        const QJsonObject film = featured(u"movie-3"_s, u"Écume"_s,
+                                          QJsonObject{{u"video"_s, second}, {u"season"_s, {}},
+                                                      {u"episode"_s, {}}, {u"position"_s, 0}});
+        server.others["/works/movie-3"] =
+            whole(film, {{u"cast"_s, QJsonArray()}, {u"overview"_s, u"La marée monte. "_s.repeated(70)}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.window->resize(960, 540);
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"credits"_s));
+        QTRY_VERIFY(screens.showing(u"resume"_s)->hasActiveFocus());
+        const QQuickItem *credits = screens.showing(u"credits"_s);
+        const QQuickItem *view = screens.showing(u"work"_s);
+        QVERIFY(credits->mapToScene({}).y() > 540);
+        for (int i = 0; i < 6; ++i)
+            screens.press(Qt::Key_Down);
+        QTRY_VERIFY(credits->mapToScene({0, credits->height()}).y() < 540);
+        QVERIFY(screens.showing(u"resume"_s)->hasActiveFocus());
+        // Back up, and only then to the header.
+        QTest::qWait(300);
+        screens.press(Qt::Key_Up);
+        QVERIFY(screens.showing(u"resume"_s)->hasActiveFocus());
+        for (int i = 0; i < 6; ++i)
+            screens.press(Qt::Key_Up);
+        QTRY_COMPARE(view->property("contentY").toDouble(), 0.0);
+        QVERIFY(!screens.showing(u"resume"_s)->hasActiveFocus());
+    }
+
+    void under_the_player_the_rows_of_a_film_stay_where_they_are()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        const QJsonObject film = featured(u"movie-3"_s, u"Écume"_s,
+                                          QJsonObject{{u"video"_s, second}, {u"season"_s, {}},
+                                                      {u"episode"_s, {}}, {u"position"_s, 0}});
+        server.others["/works/movie-3"] =
+            whole(film, {{u"overview"_s, u"La marée monte. "_s.repeated(70)}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"cast"_s));
+        screens.window->grabWindow();
+        const QQuickItem *cast = screens.showing(u"cast"_s);
+        const double place = cast->mapToScene({}).y();
+        QTRY_VERIFY(screens.showing(u"resume"_s)->hasActiveFocus());
+        screens.press(Qt::Key_Return);
+        QVERIFY(!cast->isVisible());
+        QCOMPARE(cast->mapToScene({}).y(), place);
+    }
+
+    void a_work_that_is_no_longer_in_the_library_leaves_nothing_to_play()
+    {
+        for (const QString &id : {u"movie-3"_s, u"tv-3"_s}) {
+            Library server;
+            server.others["/home"] = home({}, {}, {added(id, u"Écume"_s)});
+            const QJsonObject work = featured(id, u"Écume"_s,
+                                              QJsonObject{{u"video"_s, second}, {u"season"_s, 1},
+                                                          {u"episode"_s, 1}, {u"position"_s, 0}});
+            const QJsonArray seasons{season(1, {}, {episode(1, u"La crue"_s, second)})};
+            server.others["/works/" + id.toUtf8()] = whole(work, {{u"seasons"_s, seasons}});
+            const Screens screens;
+            QTRY_VERIFY(screens.showing(u"Écume"_s));
+            screens.click(u"2021"_s);
+            QTRY_VERIFY(screens.showing(u"resume"_s));
+            server.refusal = httpResponse({}, "404 Not Found");
+            QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+            QTRY_VERIFY(screens.showing(u"Ce titre n’est pas dans la bibliothèque."_s));
+            QVERIFY(!screens.showing(u"resume"_s));
+            QTest::qWait(200);
+            // Back in it, its page is too, and the keyboard.
+            server.refusal.clear();
+            screens.press(Qt::Key_Return);
+            QTRY_VERIFY(screens.showing(u"resume"_s));
+            QTRY_VERIFY(screens.showing(u"resume"_s)->hasActiveFocus());
+        }
+    }
+
+    void a_season_without_episodes_counts_none_in_the_singular()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"tv-3"_s, u"Écume"_s)});
+        server.others["/works/tv-3"] = whole(featured(u"tv-3"_s, u"Écume"_s, {}),
+                                             {{u"seasons"_s, QJsonArray{season(1, {}, {})}}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"count"_s));
+        QCOMPARE(screens.showing(u"count"_s)->property("text").toString(),
+                 u"0 épisode · aucun téléchargé"_s);
+    }
+
     void the_hero_goes_from_work_to_work_and_plays()
     {
         Library server;

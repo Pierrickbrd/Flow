@@ -29,43 +29,12 @@ FocusScope {
 
     height: 80
 
-    component Tab: Pressable {
-        id: tab
-
-        property bool current: false
-
-        width: word.width
+    component Name: Tab {
         height: Theme.buttonSize
-        Accessible.role: Accessible.PageTab
-        Accessible.selected: tab.current
-
-        Text {
-            id: word
-            anchors.verticalCenter: parent.verticalCenter
-            height: 20
-            verticalAlignment: Text.AlignVCenter
-            text: tab.label
-            textFormat: Text.PlainText
-            color: tab.current || tab.hovered ? Theme.ink : Theme.inkSoft
-            font.family: Theme.textFont
-            font.pixelSize: Theme.textSize
-            font.weight: Font.DemiBold
-        }
-
-        Rectangle {
-            y: 40
-            width: parent.width
-            height: 3
-            radius: 1.5
-            visible: tab.current
-            color: Theme.accent
-        }
-
-        FocusRing {
-            control: tab
-            anchors.leftMargin: -10
-            anchors.rightMargin: -10
-        }
+        lineAt: 40
+        font.family: Theme.textFont
+        font.pixelSize: Theme.textSize
+        font.weight: Font.DemiBold
     }
 
     Rectangle {
@@ -120,7 +89,7 @@ FocusScope {
         Repeater {
             id: tabs
             model: header.names
-            delegate: Tab {
+            delegate: Name {
                 required property var modelData
                 required property int index
 
@@ -134,7 +103,7 @@ FocusScope {
     }
 
     // Goes away with AllVideos.
-    Tab {
+    Name {
         anchors.right: parent.right
         anchors.rightMargin: Theme.margin
         y: 18
