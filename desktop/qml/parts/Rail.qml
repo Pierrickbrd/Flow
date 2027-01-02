@@ -38,20 +38,10 @@ FocusScope {
         list.slideTo(Math.min(list.bound + whole * step, list.end));
     }
 
-    Text {
+    Heading {
         x: Theme.margin
         width: parent.width - 2 * Theme.margin
-        height: 26
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
         text: rail.title
-        textFormat: Text.PlainText
-        color: Theme.ink
-        font.family: Theme.titleFont
-        font.pixelSize: Theme.headingSize
-        font.weight: Font.Bold
-        Accessible.role: Accessible.Heading
-        Accessible.name: rail.title
     }
 
     ListView {

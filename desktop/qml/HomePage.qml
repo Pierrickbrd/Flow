@@ -2,14 +2,21 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 
-// The home page, or that of a category, as the server composes it.
+// The home page, or that of a category, as the server composes it. What is declared inside comes
+// under its rows.
 FocusScope {
     id: home
 
     signal play(string video, string title, double position)
+    // The page of a title, by its identifier.
+    signal open(string workId)
+    // The page is being read, the first time or again.
+    signal asked()
 
     required property Catalogue catalogue
     property string category
+    default property alias more: rows.data
+    property alias view: view
     // Nothing of the page stands under the header yet.
     readonly property bool atTop: hero.visible && view.contentY < 200
 
@@ -20,6 +27,7 @@ FocusScope {
 
     function refresh() {
         page.home(home.category);
+        home.asked();
     }
 
     // The row the keyboard was on last: it may come back to it, from the player or another
@@ -28,7 +36,7 @@ FocusScope {
 
     // The rows, in their order, and whether the keyboard has something to do there.
     function stops() {
-        return [hero, ...rows.children].map(row => ({ row: row, open: row === hero ? hero.canStop : row.visible }));
+        return [hero].concat(Array.from(rows.children)).map(row => ({ row: row, open: row === hero ? hero.canStop : row.visible }));
     }
 
     // To the row above or below; false when there is none.
@@ -55,18 +63,25 @@ FocusScope {
         to.row.focus = true;
     }
 
-    // The keyboard is on this row.
-    function arrive(row) {
+    // The keyboard is on this row, and on this part of it.
+    function arrive(row, part = row) {
         if (row === home.last)
             return;
         home.last = row;
-        home.reveal(row);
+        home.reveal(part);
     }
 
-    // Brings a row between the header and the bottom of the window.
-    function reveal(row) {
-        const top = row === hero ? 0 : rows.y + row.y - 104;
-        const bottom = row === hero ? 0 : rows.y + row.y + row.height + Theme.gutter - view.height;
+    // Moves the page at once.
+    function shift(by) {
+        glide.stop();
+        view.contentY += by;
+    }
+
+    // Brings a part of the page between the header and the bottom of the window.
+    function reveal(part) {
+        const y = part.mapToItem(view.contentItem, 0, 0).y;
+        const top = part === hero ? 0 : y - 104;
+        const bottom = part === hero ? 0 : y + part.height + Theme.gutter - view.height;
         const place = Math.min(Math.max(view.contentY, bottom), top);
         glide.stop();
         glide.to = Math.max(0, Math.min(place, view.contentHeight - view.height));
@@ -177,14 +192,11 @@ FocusScope {
                     if (recent.activeFocus)
                         home.arrive(recent);
                 }
-                delegate: Poster {
+                delegate: WorkPoster {
                     required property var modelData
 
-                    title: modelData.title
-                    subtitle: String(modelData.year ?? "")
-                    image: Server.image(modelData.poster ?? "")
-                    // Until the title has a page to open.
-                    pressable: false
+                    work: modelData
+                    onClicked: home.open(modelData.id)
                 }
             }
         }

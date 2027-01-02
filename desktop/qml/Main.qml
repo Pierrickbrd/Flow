@@ -165,7 +165,7 @@ Window {
             anchors.fill: parent
             focus: true
 
-            HomePage {
+            CategoryPage {
                 id: home
                 anchors.fill: parent
                 focus: true
