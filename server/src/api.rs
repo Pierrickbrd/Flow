@@ -70,8 +70,8 @@ static STORE: Semaphore = Semaphore::const_new(1);
 /// The readings of the whole library, one at a time too, apart: a position to keep and a video
 /// to open do not wait for one.
 static LIBRARY: Semaphore = Semaphore::const_new(1);
-/// Positions are kept in tasks of their own, which the limit on connections does not count:
-/// so many at once, the others are refused and told again later.
+/// Positions are kept in tasks of their own, which the limit on connections does not count: so
+/// many at once, the others are refused and told again later.
 static KEEPS: Semaphore = Semaphore::const_new(8);
 /// A progress or a correction is a few words: more is something else, and so is one slow to
 /// arrive.
@@ -274,16 +274,13 @@ async fn keep(
 }
 
 /// Runs `work` in a task of its own: a client that closes stops waiting after a second, and
-/// the request dropped with its connection would otherwise take the position with it.
+/// the request dropped with its connection would otherwise take what it tells with it.
 async fn apart(
     places: &'static Semaphore,
     work: impl Future<Output = Response> + Send + 'static,
 ) -> Response {
     let Ok(place) = places.try_acquire() else {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "too many positions at once",
-        );
+        return failure(StatusCode::SERVICE_UNAVAILABLE, "too many writes at once");
     };
     let done = tokio::spawn(async move {
         let _place = place;
@@ -354,8 +351,8 @@ async fn stored<T: Send + 'static>(
     blocking(places, &PROGRESS, WAIT, app.log, work).await
 }
 
-/// The file of a `what`, whole or the part asked for. Its length is that of the file opened here, not of
-/// the one listed. A disk may die in between: it has `wait` to open it.
+/// The file of a `what`, whole or the part asked for. Its length is that of the file opened
+/// here, not of the one listed. A disk may die in between: it has `wait` to open it.
 async fn send(
     log: fn(&str),
     wait: Duration,
@@ -594,11 +591,11 @@ mod tests {
         assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    /// A server of one video, in a folder of this name, and the identifier of that video.
-    fn one_video(name: &str) -> (PathBuf, App, String) {
+    /// A server of one video, this file in a folder of this name, and its identifier.
+    fn one_video(name: &str, file: &str) -> (PathBuf, App, String) {
         let folder = std::env::temp_dir().join(format!("flow-test-{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("media")).unwrap();
-        fs::write(folder.join("media/a.mkv"), "film").unwrap();
+        fs::write(folder.join("media").join(file), "film").unwrap();
         let library = Arc::new(Library::new(Some(folder.join("media"))));
         let id = library.videos().unwrap().videos.remove(0).id;
         let app = App {
@@ -612,6 +609,9 @@ mod tests {
         (folder, app, id)
     }
 
+    /// The places of the corrections are those of all the tests: one at a time takes them.
+    static CORRECTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     fn a_progress() -> Request {
         Request::builder()
             .header(header::CONTENT_TYPE, "application/json")
@@ -622,7 +622,7 @@ mod tests {
     // Here and not in tests/: only from inside can the walk be held back.
     #[tokio::test]
     async fn a_caller_gone_during_the_walk_still_has_its_progress_kept() {
-        let (folder, app, id) = one_video("left");
+        let (folder, app, id) = one_video("left", "a.mkv");
         let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
 
         let asked = SystemTime::now()
@@ -655,10 +655,99 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    // Here and not in tests/: only from inside can the walk be held back.
+    #[tokio::test]
+    async fn a_caller_gone_during_the_walk_still_has_its_correction_kept() {
+        let _correcting = CORRECTING.lock().await;
+        let (folder, app, id) = one_video("corrected", "Low Tide (2001).mkv");
+        let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
+        let told = Request::builder()
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"work":"movie-3"}"#))
+            .unwrap();
+
+        let correcting = correct::work(State(app.clone()), extract::Path(id), told);
+        let gone = tokio::time::timeout(Duration::from_millis(100), correcting).await;
+        assert!(gone.is_err(), "the walk was not held back");
+        drop(places);
+
+        let kept = tokio::time::timeout(LONG / 6, async {
+            while app.store.corrected().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        kept.await.expect("the correction is kept");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    // Here and not in tests/: only from inside can the walk be held back.
+    #[tokio::test]
+    async fn corrections_that_wait_their_turn_do_not_refuse_a_position() {
+        let _correcting = CORRECTING.lock().await;
+        let (folder, app, id) = one_video("waiting", "Low Tide (2001).mkv");
+        let mut listing = app.library.videos().unwrap();
+        // The store does not know the video yet: the first has to read the folder.
+        let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
+        let corrections: Vec<_> = (0..8)
+            .map(|_| {
+                let told = Request::builder()
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"work":"movie-3"}"#))
+                    .unwrap();
+                let id = extract::Path(id.clone());
+                tokio::spawn(correct::work(State(app.clone()), id, told))
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        app.store.remember(&mut listing).unwrap();
+
+        let kept = keep(State(app.clone()), extract::Path(id), a_progress()).await;
+
+        assert_eq!(kept.status(), StatusCode::NO_CONTENT);
+        drop(places);
+        for correction in corrections {
+            assert_eq!(correction.await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    // Here and not in tests/: only from inside can the walk be held back.
+    #[tokio::test]
+    async fn the_correction_made_last_is_the_one_kept() {
+        let _correcting = CORRECTING.lock().await;
+        let (folder, app, id) = one_video("in-turn", "Low Tide (2001).mkv");
+        let mut listing = app.library.videos().unwrap();
+        let name = name_as(&listing.videos[0].path, &listing.videos[0].what).unwrap();
+        let correct = |work: &str| {
+            let told = Request::builder()
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"work": work}).to_string()))
+                .unwrap();
+            let id = extract::Path(id.clone());
+            tokio::spawn(correct::work(State(app.clone()), id, told))
+        };
+
+        // The store does not know the video yet: the first has to read the folder.
+        let places = WALKS.acquire_many(WALKS_AT_ONCE as u32).await.unwrap();
+        let first = correct("movie-1");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        app.store.remember(&mut listing).unwrap();
+        let last = correct("movie-2");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(places);
+
+        for correction in [first, last] {
+            assert_eq!(correction.await.unwrap().status(), StatusCode::NO_CONTENT);
+        }
+        let kept = app.store.matched(&name).unwrap().unwrap();
+        assert_eq!(kept.work.as_deref(), Some("movie-2"));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
     // Here and not in tests/: only from inside can a reading be held back.
     #[tokio::test]
     async fn neither_a_position_nor_a_file_waits_for_a_reading_of_the_library() {
-        let (folder, app, id) = one_video("library");
+        let (folder, app, id) = one_video("library", "a.mkv");
         let mut listing = app.library.videos().unwrap();
         app.store.remember(&mut listing).unwrap();
         let routes = router(app.clone());

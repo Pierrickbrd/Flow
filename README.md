@@ -3,7 +3,7 @@
 A video server and its application for films, series and anime kept on your own disks.
 
 Flow is at its very beginning: the server lists the videos of one folder, sends them and gathers what is
-known of each film and series, and the application shows that list and plays the one chosen, or the files it is
+known of each film and series, and the application shows them by title and plays the one chosen, or the files it is
 given. Nothing is released yet.
 
 The application's packages are made for Ubuntu 24.04 and 26.04.
@@ -11,8 +11,9 @@ The application's packages are made for Ubuntu 24.04 and 26.04.
 The application asks the server on this computer, `http://127.0.0.1:8482`; `FLOW_SERVER` names
 another address.
 
-Its list names each video by what its file and folders say: "Series · S1 E2 · Title" for an episode, "Title (year)"
-for a film, and the file name when they say neither. It is sorted by series or film title, then season and episode.
+It opens on what to resume and what was added last, then has the films, the series and the anime each on their page.
+A file that was recognised as nothing is found by the search, by its name or that of its folder. The folders that could
+not be read, or that are now empty, are named at the bottom of the home page.
 
 The server is told its folder at installation, `./install.sh server --media /path/to/videos`;
 an update keeps it. Its account, `flow`, must be able to read the folder.
@@ -25,10 +26,10 @@ that folder by hand forgets them.
 ## Information about the films and series
 
 With a token of [TMDB](https://www.themoviedb.org), the server looks up each film and series it recognised and keeps
-its titles, French overviews, cast and images, sorted into films, series and anime. The application does not show
-them yet: they are given by the API, which also corrects a wrong match (`GET /search`, then
-`PUT /videos/{id}/work`). Nothing of TMDB is kept more than 180 days without being fetched again, which is done from
-150 days on. Without a token or without the internet, videos are listed and played as before.
+its titles, French overviews, cast and images, sorted into films, series and anime. The application shows them, and
+puts a wrong match right, as the API does (`GET /search`, then `PUT /videos/{id}/work`). Nothing of TMDB is kept
+more than 180 days without being fetched again, which is done from 150 days on. Without a token or without the
+internet, videos are listed and played as before, those that were never looked up being found by the search.
 
 ### What leaves your computer
 

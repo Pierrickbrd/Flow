@@ -30,32 +30,6 @@ QByteArray listing(const QByteArray &name)
                   + R"(","folder":"Films","size":1}],"skipped":[]})");
 }
 
-// Answers every request with `reply`, or keeps it for the test to answer when that is empty.
-class FakeServer : public QTcpServer
-{
-public:
-    explicit FakeServer(const QByteArray &reply = {}) : reply(reply)
-    {
-        listen(QHostAddress::LocalHost);
-        connect(this, &QTcpServer::newConnection, this, [this] {
-            QTcpSocket *socket = nextPendingConnection();
-            connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
-                const QByteArray request = socket->readAll();
-                requests.append(request);
-                sockets.append(socket);
-                if (!this->reply.isEmpty())
-                    socket->write(this->reply);
-            });
-        });
-    }
-
-    QByteArray address() const { return "http://127.0.0.1:" + QByteArray::number(serverPort()); }
-
-    QByteArray reply;
-    QList<QByteArray> requests;
-    QList<QPointer<QTcpSocket>> sockets;
-};
-
 // Without the age, which a slow machine adds to what waited a second.
 QByteArray unaged(QByteArray body)
 {
@@ -123,9 +97,9 @@ private slots:
         QCOMPARE(catalogue.error(), QString());
         const QVariantList expected = {
             QVariantMap{{u"id"_s, u"0123456789abcdef"_s}, {u"name"_s, u"Amélie"_s},
-                        {u"folder"_s, u""_s}},
+                        {u"file"_s, u"Amélie"_s}},
             QVariantMap{{u"id"_s, u"fedcba9876543210"_s}, {u"name"_s, u"千と千尋"_s},
-                        {u"folder"_s, u"Animés"_s}}};
+                        {u"file"_s, u"千と千尋"_s}}};
         QCOMPARE(catalogue.videos(), expected);
         QCOMPARE(catalogue.skipped(), QStringList{u"Perdu"_s});
         QCOMPARE(videos.size(), 1);
@@ -134,40 +108,20 @@ private slots:
         QVERIFY(server.requests.first().contains("\r\nAccept-Encoding: identity\r\n"));
     }
 
-    void what_was_recognised_is_shown_in_the_order_of_titles_seasons_and_episodes()
+    void what_was_recognised_gives_the_name_shown()
     {
-        const QLocale before;
-        QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
         const QStringList videos = {
             uR"("name":"a","kind":"episode","series":"Zèbre","season":2,"episode":1)"_s,
-            uR"("name":"b","kind":"episode","series":"Zèbre","season":1,"episode":10)"_s,
-            uR"("name":"c","kind":"episode","series":"zèbre","season":1,"episode":2,"title":"%1")"_s,
-            uR"("name":"d","kind":"episode","series":"Zèbre","season":1,"episode":1,"lastEpisode":2)"_s,
-            uR"("name":"e","kind":"episode","series":"Zèbre","season":0,"episode":3,"title":"Noël")"_s,
-            uR"("name":"f","kind":"episode","series":"Zèbre","season":0,"episode":4,"lastEpisode":5)"_s,
-            uR"("name":"g","kind":"film","title":"Étoile","year":1999)"_s,
-            uR"("name":"h","kind":"film","title":"alpha %2","year":2000)"_s,
-            uR"("name":"Film 10")"_s,
-            uR"("name":"Film 2")"_s,
-            uR"("name":"Zoo","kind":"film","title":"Zoo","year":2001)"_s,
-            uR"("name":"Zoo","kind":"film","title":"Zoo","year":1990)"_s};
-        const QStringList shown = shownFor(videos);
-        QLocale::setDefault(before);
-        QCOMPARE(shown, QStringList({u"alpha %2 (2000)"_s, u"Étoile (1999)"_s, u"Film 2"_s,
-                                     u"Film 10"_s, u"Zèbre · Hors série 3 · Noël"_s,
-                                     u"Zèbre · Hors série 4-5"_s, u"Zèbre · S1 E1-E2"_s,
-                                     u"zèbre · S1 E2 · %1"_s, u"Zèbre · S1 E10"_s,
-                                     u"Zèbre · S2 E1"_s, u"Zoo (1990)"_s, u"Zoo (2001)"_s}));
-    }
-
-    void titles_that_differ_by_their_accents_are_one_in_the_order()
-    {
-        const QStringList videos = {
-            uR"("name":"a","kind":"episode","series":"Lumérin","season":1,"episode":1)"_s,
-            uR"("name":"b","kind":"episode","series":"Lumerin","season":1,"episode":2)"_s,
-            uR"("name":"c","kind":"episode","series":"Lumérin","season":1,"episode":3)"_s};
-        QCOMPARE(shownFor(videos), QStringList({u"Lumérin · S1 E1"_s, u"Lumerin · S1 E2"_s,
-                                                u"Lumérin · S1 E3"_s}));
+            uR"("name":"b","kind":"episode","series":"Zèbre","season":1,"episode":2,"title":"%1")"_s,
+            uR"("name":"c","kind":"episode","series":"Zèbre","season":1,"episode":1,"lastEpisode":2)"_s,
+            uR"("name":"d","kind":"episode","series":"Zèbre","season":0,"episode":3,"title":"Noël")"_s,
+            uR"("name":"e","kind":"episode","series":"Zèbre","season":0,"episode":4,"lastEpisode":5)"_s,
+            uR"("name":"f","kind":"film","title":"alpha %2","year":2000)"_s,
+            uR"("name":"Film 10")"_s};
+        QCOMPARE(shownFor(videos),
+                 QStringList({u"Zèbre · S2 E1"_s, u"Zèbre · S1 E2 · %1"_s, u"Zèbre · S1 E1-E2"_s,
+                              u"Zèbre · Hors série 3 · Noël"_s, u"Zèbre · Hors série 4-5"_s,
+                              u"alpha %2 (2000)"_s, u"Film 10"_s}));
     }
 
     void a_field_of_the_wrong_type_leaves_the_file_name()
@@ -215,7 +169,18 @@ private slots:
         Catalogue catalogue;
         catalogue.reload();
         QTRY_VERIFY(!catalogue.loading());
-        QVERIFY2(catalogue.error().startsWith(u"Le serveur est injoignable"_s),
+        QCOMPARE(catalogue.error(), Server::unreachable());
+        QVERIFY(catalogue.error().startsWith(u"Le serveur ne répond pas"_s));
+    }
+
+    void a_server_without_a_certificate_is_not_passed_off_as_one_that_is_off()
+    {
+        FakeServer server("not a certificate");
+        qputenv("FLOW_SERVER", "https://127.0.0.1:" + QByteArray::number(server.serverPort()));
+        Catalogue catalogue;
+        catalogue.reload();
+        QTRY_VERIFY(!catalogue.loading());
+        QVERIFY2(catalogue.error().startsWith(u"Le serveur est injoignable : "_s),
                  qPrintable(catalogue.error()));
     }
 
@@ -240,7 +205,7 @@ private slots:
         Catalogue catalogue(nullptr, 100ms);
         catalogue.reload();
         QTRY_VERIFY(!catalogue.loading());
-        QCOMPARE(catalogue.error(), u"Le serveur n’a pas répondu à temps."_s);
+        QCOMPARE(catalogue.error(), Server::unreachable());
     }
 
     void a_server_that_trickles_is_given_up()
@@ -294,8 +259,9 @@ private slots:
         QVERIFY(!catalogue.error().isEmpty());
         server.reply = listing("a");
         catalogue.reload();
-        QCOMPARE(catalogue.error(), QString());
+        QVERIFY(!catalogue.error().isEmpty());
         QTRY_COMPARE(catalogue.videos().size(), 1);
+        QCOMPARE(catalogue.error(), QString());
     }
 
     void the_last_reload_asked_wins()
@@ -596,6 +562,9 @@ private slots:
         catalogue.keep(first, 40, 100);
         catalogue.keep(u"0000000000000002"_s, 50, 100);
         catalogue.refresh();
+        // Of what was kept it can speak before any list; of the others, only after one.
+        QVERIFY(catalogue.knows(first));
+        QVERIFY(!catalogue.knows(u"0000000000000003"_s));
         // Its folder is empty, or its disk away: that may last.
         const QByteArray away = httpResponse({}, "503 Service Unavailable");
         QTRY_COMPARE(server.held.size(), 1);
@@ -611,6 +580,7 @@ private slots:
             R"("progress":{"position":30,"duration":100}}]})"));
         QTRY_COMPARE(catalogue.videos().size(), 1);
         QCOMPARE(catalogue.progress()[first].toMap()[u"position"_s], 40.0);
+        QVERIFY(catalogue.knows(u"0000000000000003"_s));
         QVERIFY(!catalogue.sending());
 
         // Kept for the next order, and again after it.
@@ -804,6 +774,7 @@ private slots:
             "503 Service Unavailable"));
         QVERIFY2(said.startsWith(u"La base de progression"_s), qPrintable(said));
         QVERIFY(said.contains(u"flow.db"_s));
+        QVERIFY(said.endsWith(u"redémarre-le."_s));
     }
 
     void the_progress_follows_what_is_told()

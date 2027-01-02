@@ -1,4 +1,5 @@
 import QtQuick
+import Flow
 
 // What a screen has to say in the place of what it shows; nothing when there is nothing to say.
 Text {
@@ -8,6 +9,7 @@ Text {
     maximumLineCount: 6
     elide: Text.ElideRight
     visible: text !== ""
-    color: "#e5ebea"
+    color: Theme.ink
+    font.family: Theme.textFont
     font.pixelSize: 16
 }

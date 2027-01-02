@@ -7,3 +7,4 @@ qt6-svg-plugins | libqt6svg6 (<< 6.5)
 qml6-module-qtquick
 qml6-module-qtquick-window
 qml6-module-qtqml-workerscript
+qml6-module-qt5compat-graphicaleffects

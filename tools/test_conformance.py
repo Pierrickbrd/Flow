@@ -39,7 +39,7 @@ class Conformance(unittest.TestCase):
                    "/videos": {"videos": videos, "skipped": []},
                    "/works": {"works": list(works)},
                    "/works?q=o": {"works": [], "files": []},
-                   "/home": {"featured": [], "resume": [], "recent": []},
+                   "/home": {"featured": [], "resume": [], "next": [], "recent": []},
                    "/works/filters": {"genres": ["Drame"], "years": [2001]},
                    **dict(more)}
 
@@ -68,13 +68,13 @@ class Conformance(unittest.TestCase):
         summary = {**common, "added": 1000, "seen": False}
         whole = {**common, "overview": "", "cast": [], "backdrop": None,
                  "logo": None, "imdbId": None, "seasons": [], "rating": 7.8, "endYear": None,
-                 "creators": ["Ana"], "certification": None, "resume": None}
+                 "creators": ["Ana"], "certification": None, "resume": None, "openSeason": None}
         state = {"video": "0123456789abcdef", "progress": {"position": 60, "duration": 600}, "seen": False}
         episode = {"number": 1, "title": "", "overview": "", "still": None, "runtime": None,
                    "airDate": None, **state}
         resume = {"video": state["video"], "season": 1, "episode": 1, "position": 60}
-        series = {**whole, "id": "tv-9", "resume": resume,
-                  "seasons": [{"number": 1, "title": "", "episodes": [episode]}]}
+        series = {**whole, "id": "tv-9", "resume": resume, "openSeason": 1,
+                  "seasons": [{"number": 1, "title": "", "onDisk": True, "seenEpisodes": 0, "episodes": [episode]}]}
         listed = [summary, {**summary, "id": "movie-8"}, {**summary, "id": "tv-9", "episodes": 2, "seenEpisodes": 1}]
         more = {"/works/movie-7": {**whole, **state}, "/works/tv-9": series}
         self.assertIn("8 route(s)", self.driven([], {}, listed, more))
@@ -91,28 +91,34 @@ class Conformance(unittest.TestCase):
             self.driven([], {}, [summary], {"/works/movie-7": summary})
 
     def test_a_search_must_say_which_files_it_finds(self):
-        file = {"video": "0123456789abcdef", "title": "holiday", "folder": ""}
+        file = {"video": "0123456789abcdef", "title": "holiday", "folder": "", "recognised": None}
         found = {"works": [], "files": [file]}
         self.assertIn("✓ GET /works?q=o", self.driven([], {}, more={"/works?q=o": found}))
         with self.assertRaisesRegex(SystemExit, "without a work"):
             self.driven([], {}, more={"/works?q=o": {"works": []}})
+        known = {**file, "recognised": {"type": "movie", "title": "Low Tide"}}
+        self.driven([], {}, more={"/works?q=o": {"works": [], "files": [known]}})
         del file["folder"]
-        for wrong in (file, {**file, "folder": "", "video": 1}):
+        for wrong in (file, {**known, "video": 1}, {**known, "recognised": {"type": "book", "title": ""}}):
             with self.assertRaises(conformance.jsonschema.ValidationError):
                 self.driven([], {}, more={"/works?q=o": {"works": [], "files": [wrong]}})
 
     def test_the_rows_of_the_home_page_are_checked(self):
         resume = {"video": "0123456789abcdef", "season": None, "episode": None, "position": 60}
         alone = {**resume, "workId": None, "category": None, "title": "holiday", "folder": "trips",
-                 "episodeTitle": None, "image": None, "duration": 600}
+                 "episodeTitle": None, "image": None, "duration": 600, "year": None}
         episode = {**alone, "workId": "tv-9", "category": "series", "folder": None, "season": 1,
                    "episode": 2, "episodeTitle": "The well", "image": "a.jpg"}
         featured = {"id": "movie-7", "category": "films", "title": "Low Tide", "year": None,
-                    "overview": "", "backdrop": "a.jpg", "logo": None, "resume": resume}
-        home = {"featured": [featured], "resume": [episode, alone], "recent": []}
+                    "rating": None, "genres": [], "certification": None, "seasons": None,
+                    "endYear": None, "overview": "", "backdrop": "a.jpg", "logo": None, "resume": resume}
+        following = {**episode, "position": 0, "duration": 0}
+        home = {"featured": [featured], "resume": [episode, alone], "next": [following],
+                "recent": []}
         self.assertIn("6 route(s)", self.driven([], {}, more={"/home": home}))
         for wrong in ({"resume": [{**alone, "workId": "holiday"}]}, {"resume": [resume]},
                       {"resume": [{**alone, "folder": 1}]},
+                      {"next": [resume]}, {"next": [following] * 21},
                       {"featured": [{**featured, "backdrop": None}]}, {"featured": [featured] * 6}):
             with self.assertRaises(conformance.jsonschema.ValidationError):
                 self.driven([], {}, more={"/home": {**home, **wrong}})

@@ -15,7 +15,8 @@ trap 'rm -rf "$log" "$home"' EXIT
 
 # Offscreen, so it runs the same on a machine with no display and in a container. A home of
 # its own: the real one would have read the settings of whoever ran this.
-HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" \
+# And a server of its own that answers nothing: the usual address is where the real one listens.
+HOME="$home" FLOW_SERVER="${FLOW_SERVER:-http://127.0.0.1:1}" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" \
     XDG_CACHE_HOME="$home/cache" \
     QT_QPA_PLATFORM=offscreen timeout 6 "$binary" > "$log" 2>&1
 outcome=$?

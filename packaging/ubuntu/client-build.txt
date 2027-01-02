@@ -35,6 +35,11 @@ libxkbcommon-dev
 libzimg-dev
 wayland-protocols
 zlib1g-dev
+# Reads the logo, for the client's tests. After 24.04 the plugin has a
+# package of its own, which 24.04 lacks: an apt pattern, unlike a name, may match nothing.
+libqt6svg6
+~n^qt6-svg-plugins$
 qml6-module-qtquick
 qml6-module-qtquick-window
 qml6-module-qtqml-workerscript
+qml6-module-qt5compat-graphicaleffects

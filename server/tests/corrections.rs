@@ -361,6 +361,48 @@ async fn the_poster_of_a_search_is_relayed_and_not_kept() {
 }
 
 #[tokio::test]
+async fn the_poster_of_a_work_of_the_library_is_not_relayed_before_it_is_kept() {
+    let _searching = SEARCHING.lock().await;
+    let setup = Setup::new(&[FILM]).knowing();
+    for (id, poster) in [(7, "/tide.jpg"), (3, "/chosen.jpg")] {
+        let film = json!({"title": "Low Tide", "release_date": "2001-01-01",
+            "poster_path": poster, "backdrop_path": "/wide.jpg"});
+        setup.fake.says(&format!("movie/{id}"), film);
+    }
+    setup.passed().await;
+    let posters = ["tide.jpg", "chosen.jpg", "wide.jpg"];
+    for name in posters {
+        setup.fake.raw(&format!("/w185/{name}"), "200 OK", JPEG);
+    }
+    setup.offered(&posters.map(String::from)).await;
+    let _ = setup.wakes.try_recv();
+
+    // The smaller image would stay on a screen in the place of the one to come.
+    assert_eq!(
+        setup.image("tide.jpg").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(setup.wakes.try_recv(), Ok(()));
+    assert_eq!(setup.image("chosen.jpg").await.status(), StatusCode::OK);
+    // What a work shows elsewhere than as its poster does not count.
+    assert_eq!(setup.image("wide.jpg").await.status(), StatusCode::OK);
+
+    // No longer that of a work with videos, it is relayed as any other.
+    setup.correct(FILM, json!("movie-3")).await;
+    setup.passed().await;
+    assert_eq!(setup.image("tide.jpg").await.status(), StatusCode::OK);
+    assert_eq!(
+        setup.image("chosen.jpg").await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let database = rusqlite::Connection::open(setup.data.0.join("flow.db")).unwrap();
+    database.execute_batch("DROP TABLE works").unwrap();
+    let unknown = setup.image("tide.jpg").await.status();
+    assert_eq!(unknown, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
 async fn an_image_no_search_gave_is_never_asked_for() {
     let _searching = SEARCHING.lock().await;
     let setup = Setup::new(&[]);

@@ -130,8 +130,8 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           description: >
-            As for the file of a video, the progress cannot be kept, or too many positions are
-            being kept at once
+            As for the file of a video, the progress cannot be kept, or too much is being
+            written at once
           content:
             application/json:
               schema:
@@ -277,7 +277,9 @@ paths:
         "500":
           $ref: "#/components/responses/Failed"
         "503":
-          description: As for the file of a video, or the database cannot be written
+          description: >
+            As for the file of a video, the database cannot be written, or too much is being
+            written at once
           content:
             application/json:
               schema:
@@ -329,7 +331,7 @@ paths:
     get:
       summary: The home page, or that of a category
       description: >
-        What `/works` lists, in three rows, each empty when there is nothing for it. The disk is
+        What `/works` lists, in four rows, each empty when there is nothing for it. The disk is
         not read.
       operationId: home
       parameters:
@@ -471,6 +473,8 @@ paths:
         185. One that is not there yet, or no longer, is fetched after this answers 404.
         The posters of the last searches, the 200 last given, are relayed from TMDB when they
         are not there: whole, 185 pixels wide, with `Cache-Control: no-store`, and not kept.
+        Never the poster of a work that a name in the library leads to, its videos there or not:
+        that one is answered 404 until it is there.
       operationId: image
       parameters:
         - name: name
@@ -682,7 +686,7 @@ components:
       pattern: "^(movie|tv)-[0-9]+$"
     Home:
       type: object
-      required: [featured, resume, recent]
+      required: [featured, resume, next, recent]
       additionalProperties: false
       properties:
         featured:
@@ -703,6 +707,16 @@ components:
           maxItems: 20
           items:
             $ref: "#/components/schemas/Started"
+        next:
+          description: >
+            "À suivre": the episode that follows the one seen to its end last, of each series,
+            even with an episode left part way before then, the last watched first. Never a film, a series never
+            watched or one with nothing left to see after it; no work is also in `resume`.
+            `position` is 0
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Started"
         recent:
           description: The works added last, the newest first, then by title
           type: array
@@ -711,7 +725,8 @@ components:
             $ref: "#/components/schemas/WorkSummary"
     Featured:
       type: object
-      required: [id, category, title, year, overview, backdrop, logo, resume]
+      required: [id, category, title, year, rating, genres, certification, seasons, endYear,
+                 overview, backdrop, logo, resume]
       additionalProperties: false
       properties:
         id:
@@ -722,6 +737,24 @@ components:
         title:
           type: string
         year:
+          type: [integer, "null"]
+        rating:
+          description: Out of ten
+          type: [number, "null"]
+        genres:
+          type: array
+          items:
+            type: string
+        certification:
+          description: As France rates it
+          type: [string, "null"]
+        seasons:
+          description: >
+            How many seasons have something on the disk, the specials apart. Null for a film
+          type: [integer, "null"]
+          minimum: 0
+        endYear:
+          description: Of a series that is over
           type: [integer, "null"]
         overview:
           description: In French, empty when there is none
@@ -738,7 +771,7 @@ components:
             - type: "null"
     Started:
       type: object
-      required: [video, workId, category, title, folder, season, episode, episodeTitle, image,
+      required: [video, workId, category, title, year, folder, season, episode, episodeTitle, image,
                  position, duration]
       additionalProperties: false
       properties:
@@ -756,6 +789,9 @@ components:
         title:
           description: Of the film or of the series, else the file name without its extension
           type: string
+        year:
+          description: Of the work; null without one
+          type: [integer, "null"]
         folder:
           description: Null for a video of a work
           oneOf:
@@ -779,8 +815,9 @@ components:
           type: number
           minimum: 0
         duration:
+          description: In `next`, that TMDB gives the episode, 0 when unknown
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
     Works:
       type: object
       required: [works]
@@ -798,7 +835,7 @@ components:
           type: array
           items:
             type: object
-            required: [video, title, folder]
+            required: [video, title, folder, recognised]
             additionalProperties: false
             properties:
               video:
@@ -809,6 +846,21 @@ components:
                 type: string
               folder:
                 $ref: "#/components/schemas/Folder"
+              recognised:
+                description: >
+                  What its name says it is, as `/search` takes it. Null when that cannot be
+                  told: `/videos/{id}/work` then answers 409
+                oneOf:
+                  - type: object
+                    required: [type, title]
+                    additionalProperties: false
+                    properties:
+                      type:
+                        type: string
+                        enum: [movie, tv]
+                      title:
+                        type: string
+                  - type: "null"
     Filters:
       type: object
       required: [genres, years]
@@ -882,7 +934,7 @@ components:
       type: object
       required: [id, category, title, originalTitle, originalLanguage, year, overview, genres,
                  cast, poster, backdrop, logo, imdbId, seasons, rating, runtime, endYear,
-                 creators, certification, resume]
+                 creators, certification, resume, openSeason]
       additionalProperties: false
       properties:
         id:
@@ -975,6 +1027,13 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Resume"
             - type: "null"
+        openSeason:
+          description: >
+            The number of the season to show first: that of `resume`, else the first with an
+            episode on the disk, else the first that is not the specials. Null for a film, or
+            without any season
+          type: [integer, "null"]
+          minimum: 0
     Resume:
       type: object
       required: [video, season, episode, position]
@@ -1019,7 +1078,7 @@ components:
       type: boolean
     Season:
       type: object
-      required: [number, title, episodes]
+      required: [number, title, onDisk, seenEpisodes, episodes]
       additionalProperties: false
       properties:
         number:
@@ -1028,6 +1087,13 @@ components:
           minimum: 0
         title:
           type: string
+        onDisk:
+          description: Whether at least one of its episodes is
+          type: boolean
+        seenEpisodes:
+          description: How many of its episodes are `seen`
+          type: integer
+          minimum: 0
         episodes:
           description: >
             By number: those TMDB lists and those on the disk. One it does not list has only its

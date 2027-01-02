@@ -206,6 +206,53 @@ fn each_season_has_the_state_of_its_own_episodes_whatever_their_order() {
 }
 
 #[test]
+fn a_season_counts_what_is_seen_and_says_whether_it_is_on_the_disk() {
+    let files = [
+        left("Salt Road S00E01.mkv", SEEN, 1),
+        left("Salt Road S01E01-E02.mkv", SEEN, 2),
+        left("Salt Road S01E03.mkv", 600.0, 3),
+    ];
+
+    let page = page(
+        "tv-9",
+        series(&[(0, 2), (1, 4), (2, 1)]),
+        &files,
+        &HashMap::new(),
+    );
+
+    let seasons = page["seasons"].as_array().unwrap();
+    let said = |s: &Value| json!([s["number"], s["seenEpisodes"], s["onDisk"]]);
+    let said: Vec<Value> = seasons.iter().map(said).collect();
+    assert_eq!(
+        said,
+        [
+            json!([0, 1, true]),
+            json!([1, 2, true]),
+            json!([2, 0, false])
+        ]
+    );
+}
+
+#[test]
+fn a_series_opens_on_a_season_with_something_to_play() {
+    let opened = |seasons: &[(u32, u32)], files: &[File]| {
+        page("tv-9", series(seasons), files, &HashMap::new())["openSeason"].clone()
+    };
+    let all = [(0, 1), (1, 1), (2, 1)];
+    let (special, second) = (file("Salt Road S00E01.mkv"), file("Salt Road S02E01.mkv"));
+
+    // That of the episode to go on with, whatever else is there.
+    assert_eq!(opened(&all, &[special.clone(), second]), 2);
+    // With nothing to go on with, one that has something; else the first that is not the specials.
+    assert_eq!(opened(&all, &[special]), 0);
+    assert_eq!(opened(&all, &[]), 1);
+    assert_eq!(opened(&[(0, 1)], &[]), 0);
+    assert_eq!(opened(&[], &[]), Value::Null);
+    let film = page("movie-7", Document::default(), &[], &HashMap::new());
+    assert_eq!(film["openSeason"], Value::Null);
+}
+
+#[test]
 fn the_seasons_are_written_once() {
     for (work, document) in [
         ("tv-9", series(&[(1, 2)])),
@@ -707,13 +754,17 @@ fn found(asked: &Asked) -> Value {
 #[test]
 fn a_video_without_a_work_is_found_by_its_name_or_one_of_its_folders() {
     let (first, second) = (
-        json!({"video": "été 1.mkv", "title": "été 1", "folder": ""}),
-        json!({"video": "Trips/Été 2.mkv", "title": "Été 2", "folder": "Trips"}),
+        json!({"video": "été 1.mkv", "title": "été 1", "folder": "",
+               "recognised": null}),
+        json!({"video": "Trips/Été 2.mkv", "title": "Été 2", "folder": "Trips",
+               "recognised": null}),
     );
     let well = json!({"video": "Salt Road/Season 1/02 - The well.mkv", "title": "02 - The well",
-                      "folder": "Salt Road/Season 1"});
+                      "folder": "Salt Road/Season 1",
+                      "recognised": {"type": "tv", "title": "Salt Road"}});
     let tide = json!({"video": "Low Tide (2001)/grp-lt.mkv", "title": "grp-lt",
-                      "folder": "Low Tide (2001)"});
+                      "folder": "Low Tide (2001)",
+                      "recognised": {"type": "movie", "title": "Low Tide"}});
     assert_eq!(found(&sought("ete")), json!([first, second]));
     assert_eq!(found(&sought("SALT")), json!([well]));
     assert_eq!(found(&sought("season 1")), json!([well]));
@@ -809,7 +860,7 @@ fn what_was_started_is_taken_up_from_the_last_played_one_card_for_each_work() {
     assert_eq!(
         home["resume"][1],
         json!({"video": "trips/holiday.2003.mkv", "workId": null, "category": null,
-               "title": "holiday.2003", "folder": "trips", "season": null, "episode": null, "episodeTitle": null,
+               "title": "holiday.2003", "year": null, "folder": "trips", "season": null, "episode": null, "episodeTitle": null,
                "image": null, "position": 60.0, "duration": HOUR})
     );
 }
@@ -852,7 +903,7 @@ fn a_card_to_take_up_has_the_image_of_its_episode_or_else_of_its_work() {
     assert_eq!(
         taken_up("tv-9", listed, Some("still.jpg"), Some("back.jpg")),
         json!({"video": listed, "workId": "tv-9", "category": "series", "title": "Salt Road",
-               "folder": null, "season": 2, "episode": 2, "episodeTitle": "The well", "image": "still.jpg",
+               "year": null, "folder": null, "season": 2, "episode": 2, "episodeTitle": "The well", "image": "still.jpg",
                "position": 600.0, "duration": HOUR})
     );
     for (id, path, backdrop, title, image) in [
@@ -953,8 +1004,133 @@ fn a_featured_work_says_what_to_play_as_its_page_does() {
     assert_eq!(
         home["featured"],
         json!([{"id": "tv-9", "category": "series", "title": "Salt Road", "year": 2002,
+                "rating": null, "genres": [], "certification": null, "seasons": 1,
+                "endYear": null,
                 "overview": "A road.", "backdrop": "back.jpg", "logo": "logo.png",
                 "resume": {"video": "Salt Road S01E02.mkv", "season": 1, "episode": 2,
                            "position": 0.0}}])
     );
+}
+
+#[test]
+fn a_featured_series_says_how_it_is_rated_and_how_many_seasons_are_there() {
+    let files = ["S00E01", "S01E01", "S01E02", "S03E01"];
+    let files = files.map(|its| file(&format!("Salt Road {its}.mkv")));
+    let mut work = work("tv-9", "Salt Road", files.into());
+    let document = Arc::make_mut(&mut work.document);
+    // TMDB lists a season of which nothing is there.
+    document.seasons = series(&[(1, 2), (2, 2)]).seasons;
+    document.backdrop = Some("back.jpg".into());
+    document.rating = Some(7.5);
+    document.genres = vec!["Drame".into()];
+    document.certification = Some("12".into());
+    document.end_year = Some(2005);
+
+    let featured = at_home(vec![work], &[])["featured"][0].clone();
+
+    assert_eq!(
+        ["rating", "genres", "certification", "seasons", "endYear"].map(|its| &featured[its]),
+        [
+            &json!(7.5),
+            &json!(["Drame"]),
+            &json!("12"),
+            &json!(2),
+            &json!(2005)
+        ]
+    );
+}
+
+#[test]
+fn a_featured_film_has_no_seasons() {
+    let home = at_home(films(1, 0), &[]);
+
+    assert_eq!(home["featured"][0]["seasons"], Value::Null);
+}
+
+#[test]
+fn what_follows_the_episode_watched_last_is_proposed_the_last_watched_first() {
+    let followed = |id: &str, title: &str, at: i64| {
+        let first = left(&format!("{title} S01E01.mkv"), SEEN, at);
+        work(id, title, vec![first, file(&format!("{title} S01E02.mkv"))])
+    };
+    let mut told = followed("tv-1", "Older", 2);
+    let document = Arc::make_mut(&mut told.document);
+    document.year = Some(2002);
+    document.backdrop = Some("back.jpg".into());
+    document.seasons = series(&[(1, 2)]).seasons;
+    document.seasons[0].episodes[1].runtime = Some(45);
+    document.seasons[0].episodes[1].title = "The well".into();
+
+    let home = at_home(vec![told, followed("tv-2", "Newer", 5)], &[]);
+
+    assert_eq!(each(&home["next"], "title"), ["Newer", "Older"]);
+    assert_eq!(home["next"][0]["duration"], json!(0.0));
+    assert_eq!(
+        home["next"][1],
+        json!({"video": "Older S01E02.mkv", "workId": "tv-1", "category": "series",
+               "title": "Older", "year": 2002, "folder": null, "season": 1, "episode": 2,
+               "episodeTitle": "The well", "image": "back.jpg", "position": 0.0,
+               "duration": 2700.0})
+    );
+    assert_eq!(home["resume"], json!([]));
+}
+
+#[test]
+fn nothing_is_proposed_of_what_does_not_follow_something_watched() {
+    let series = |title: &str, files: &[(&str, Option<f64>)]| {
+        let files = files.iter().map(|&(place, position)| {
+            let path = format!("{title} {place}.mkv");
+            position.map_or_else(|| file(&path), |position| left(&path, position, 1))
+        });
+        work(title, title, files.collect())
+    };
+    let works = vec![
+        work("movie-1", "Seen", vec![left("a (2001).mkv", SEEN, 9)]),
+        work("movie-2", "Film", vec![file("b (2001).mkv")]),
+        series("Never", &[("S01E01", None)]),
+        series("All", &[("S01E01", Some(SEEN))]),
+        series("Special", &[("S00E01", Some(SEEN)), ("S01E01", None)]),
+        // Nothing follows it: the button goes back to the first.
+        series("Before", &[("S01E01", None), ("S01E02", Some(SEEN))]),
+        series(
+            "Started",
+            &[("S01E01", Some(SEEN)), ("S01E02", Some(600.0))],
+        ),
+    ];
+
+    let home = at_home(works, &[]);
+
+    assert_eq!(home["next"], json!([]));
+    assert_eq!(each(&home["resume"], "title"), ["Started"]);
+}
+
+#[test]
+fn an_episode_left_before_the_last_watched_does_not_hold_back_what_follows() {
+    let files = vec![
+        left("Salt Road S01E05.mkv", 600.0, 1),
+        left("Salt Road S01E02.mkv", SEEN, 2),
+        file("Salt Road S01E03.mkv"),
+    ];
+
+    let home = at_home(vec![work("tv-9", "Salt Road", files)], &[]);
+
+    assert_eq!(home["resume"], json!([]));
+    assert_eq!(each(&home["next"], "video"), ["Salt Road S01E03.mkv"]);
+}
+
+#[test]
+fn what_follows_holds_twenty_at_most() {
+    let works = (1..=25).map(|number| {
+        let title = number.to_string();
+        let files = vec![
+            left(&format!("{title} S01E01.mkv"), SEEN, number),
+            file(&format!("{title} S01E02.mkv")),
+        ];
+        work(&format!("tv-{number}"), &title, files)
+    });
+
+    let home = at_home(works.collect(), &[]);
+
+    let last: Vec<Value> = (6..=25).rev().map(|its| json!(its.to_string())).collect();
+    assert_eq!(each(&home["next"], "title"), last);
 }

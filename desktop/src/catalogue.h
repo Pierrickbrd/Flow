@@ -1,8 +1,11 @@
 #pragma once
 
+#include "server.h"
+
 #include <QHash>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -29,17 +32,16 @@ class Catalogue : public QObject
     Q_PROPERTY(bool sending READ sending NOTIFY sendingChanged)
 
 public:
-    // The server has 30 s to list the folder of a disk that is waking up, then 30 s for its
-    // database: a little more than both here.
     explicit Catalogue(QObject *parent = nullptr,
-                       std::chrono::milliseconds timeout = std::chrono::seconds(65));
+                       std::chrono::milliseconds timeout = Server::longest);
 
     // FLOW_SERVER, or this machine's; empty when FLOW_SERVER is refused.
     QUrl server() const { return m_server; }
-    // Each video with its id, its name as shown and its folder, in the order shown.
+    // Each video with its id, its name as the player shows it, and that of its file.
     QVariantList videos() const { return m_videos; }
     // The folders the server could not read, or that held videos and are now empty.
     QStringList skipped() const { return m_skipped; }
+    // Why the list could not be read, until it is.
     QString error() const { return m_error; }
     bool loading() const { return m_reply != nullptr; }
     // By identifier, the position and the duration of the videos that can be taken up again.
@@ -49,6 +51,8 @@ public:
 
     // Where the end credits of a video start, in seconds; 0 when the server says nothing.
     Q_INVOKABLE double seenFrom(const QString &id) const { return m_seenFrom.value(id); }
+    // Whether `progress` speaks for this video: the list was read once, or it was kept here.
+    Q_INVOKABLE bool knows(const QString &id) const { return m_listed || m_kept.contains(id); }
     Q_INVOKABLE void reload();
     // The list again once every position has left, without a word: a failure keeps what is there.
     // While a position cannot be sent, the list is not asked for, unless the server answered 503:
@@ -82,13 +86,12 @@ private:
     void next();
     void sent(const QString &id, const Told &told);
     void read();
-    void drop();
     void finish(const QVariantList &videos, const QStringList &skipped, const QString &error);
 
     QNetworkAccessManager m_network;
     // For each request, its whole answer included.
     std::chrono::milliseconds m_timeout;
-    QUrl m_server;
+    QUrl m_server = Server::address();
     QNetworkReply *m_reply = nullptr;
     QNetworkReply *m_put = nullptr;
     // By identifier, what to send next.
@@ -104,6 +107,8 @@ private:
     // The position that failed last has had its second chance.
     bool m_resent = false;
     QVariantMap m_progress;
+    bool m_listed = false;
+    QSet<QString> m_kept;
     QHash<QString, double> m_seenFrom;
     QVariantList m_videos;
     QStringList m_skipped;

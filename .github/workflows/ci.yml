@@ -263,9 +263,9 @@ jobs:
           python3 tools/conformance.py http://127.0.0.1:8482 | tee conformance.txt
           grep -F 'GET /works/movie-7' conformance.txt
           grep -F 'GET /works/tv-9' conformance.txt
-          # An empty row would have been checked for nothing.
+          # An empty row would have been checked for nothing; that of `next` has its own tests.
           curl -fsS http://127.0.0.1:8482/home | python3 -c \
-            'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"featured": 1, "resume": 3, "recent": 2}'
+            'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"featured": 1, "resume": 3, "next": 0, "recent": 2}'
           # conformance.py seeks an o: the show has one, and so has the video without a work.
           curl -fsS 'http://127.0.0.1:8482/works?q=o' | python3 -c \
             'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"works": 1, "files": 1}'
@@ -293,6 +293,18 @@ jobs:
         with:
           cache: ${{ !inputs.release }}
       - run: tools/build_debs.sh dist client
+      # Its target succeeds whatever it finds: what it says is read instead. On the newer release
+      # only: the qmllint of Qt 6.4 does not know the methods of a list held in a `var`, nor
+      # Qt.callLater. The types it reads come with QtQml's own package, which nothing above asks for.
+      - name: qmllint says nothing
+        if: matrix.release == '26.04'
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends qml6-module-qtqml
+          cmake -S desktop -B desktop/lint -G Ninja -DFLOW_MPV_PREFIX="$FLOW_MPV_PREFIX"
+          cmake --build desktop/lint
+          cmake --build desktop/lint --target all_qmllint 2>&1 | tee qmllint.txt
+          ! grep -E "Warning:|Error:" qmllint.txt
       - name: it installs on a bare Ubuntu, loads its own libmpv and opens
         run: |
           docker run --rm -e LANG=C.UTF-8 -v "$PWD/dist:/dist:ro" -v "$PWD/desktop/tests:/tests:ro" \
@@ -329,14 +341,6 @@ jobs:
             -DFLOW_MPV_PREFIX="$FLOW_MPV_PREFIX"
           cmake --build desktop/coverage
           xvfb-run -a ctest --test-dir desktop/coverage --output-on-failure
-      # Its target succeeds whatever it finds: what it says is read instead. The types it reads
-      # come with QtQml's own package, which nothing above asks for.
-      - name: qmllint says nothing
-        shell: bash
-        run: |
-          sudo apt-get install -y --no-install-recommends qml6-module-qtqml
-          cmake --build desktop/coverage --target all_qmllint 2>&1 | tee qmllint.txt
-          ! grep -E "Warning:|Error:" qmllint.txt
       - name: coverage, C++, written down
         working-directory: desktop/coverage
         run: |

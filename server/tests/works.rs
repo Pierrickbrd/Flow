@@ -323,7 +323,8 @@ async fn a_work_is_given_whole() {
         json!({"id": "tv-9", "category": "animes", "title": "Salt Road", "originalTitle": "塩の道",
                "originalLanguage": "ja", "year": 2002, "overview": "", "genres": [], "cast": [],
                "poster": "salt.jpg", "backdrop": null, "logo": null, "imdbId": null,
-               "seasons": [{"number": 1, "title": "", "episodes": [
+               "openSeason": 1,
+               "seasons": [{"number": 1, "title": "", "onDisk": true, "seenEpisodes": 0, "episodes": [
                    {"number": 1, "title": "", "overview": "", "still": null, "runtime": null,
                     "airDate": null, "video": video, "progress": null, "seen": false}]}],
                "rating": null, "runtime": null, "endYear": null, "creators": [],
@@ -525,7 +526,7 @@ fn titles(row: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn the_home_page_has_its_three_rows_of_everything_or_of_a_category() {
+async fn the_home_page_has_its_rows_of_everything_or_of_a_category() {
     let setup = two_works().await;
     setup.kept(
         "movie-7",
@@ -554,6 +555,7 @@ async fn the_home_page_has_its_three_rows_of_everything_or_of_a_category() {
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
         assert_eq!(titles(&body["featured"]), featured, "{uri}");
         assert_eq!(titles(&body["resume"]), resume, "{uri}");
+        assert_eq!(body["next"], json!([]), "{uri}");
         let mut added = titles(&body["recent"]);
         added.sort();
         assert_eq!(added, recent, "{uri}");
@@ -583,7 +585,7 @@ async fn a_video_whose_work_cannot_be_read_back_is_taken_up_by_its_name() {
 async fn a_search_finds_the_works_and_the_videos_without_one() {
     let setup = two_works().await;
     let holiday = setup.video("holiday").await["id"].clone();
-    let file = json!({"video": holiday, "title": "holiday", "folder": ""});
+    let file = json!({"video": holiday, "title": "holiday", "folder": "", "recognised": null});
 
     for (query, works, files) in [
         // "Low Tide" and "holiday" both hold it.
@@ -618,6 +620,7 @@ async fn a_video_whose_work_cannot_be_read_back_is_found_by_its_name() {
 
     assert_eq!(
         body,
-        json!({"works": [], "files": [{"video": film, "title": "Low Tide (2001)", "folder": ""}]})
+        json!({"works": [], "files": [{"video": film, "title": "Low Tide (2001)", "folder": "",
+            "recognised": {"type": "movie", "title": "Low Tide"}}]})
     );
 }

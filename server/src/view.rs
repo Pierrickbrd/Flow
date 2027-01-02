@@ -179,9 +179,7 @@ pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
         .filter(|card| card.state.progress.is_some())
         // A file of several episodes is taken up under the first.
         .max_by_key(|card| (card.state.updated_at, Reverse(card.place)));
-    let last_seen = regular()
-        .filter(|card| card.state.seen)
-        .max_by_key(|card| (card.state.updated_at, card.place));
+    let last_seen = last_seen(cards);
     let seen_at = last_seen.and_then(|card| card.state.updated_at);
     let next = || {
         let after = last_seen?.place;
@@ -196,6 +194,22 @@ pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
         .or(started)
         .or_else(next)
         .or_else(|| regular().min_by_key(|card| card.place))
+}
+
+/// The episode seen to its end last: what follows is reckoned from it. Never a special.
+fn last_seen(cards: &[Card]) -> Option<&Card> {
+    (cards.iter())
+        .filter(|card| card.state.video.is_some() && !card.is_special() && card.state.seen)
+        .max_by_key(|card| (card.state.updated_at, card.place))
+}
+
+/// The card to go on with when it is the episode that follows one watched, with when that one
+/// was: an episode left part way before then does not stand in its way. Never of a film.
+pub fn to_follow(cards: &[Card]) -> Option<(&Card, Option<i64>)> {
+    let card = to_take_up(cards)?;
+    let last = last_seen(cards)?;
+    let new = !card.state.seen && card.state.progress.is_none();
+    (new && card.place > last.place).then_some((card, last.state.updated_at))
 }
 
 /// What the button of a title page plays.
@@ -235,13 +249,30 @@ pub struct Page {
     #[serde(flatten)]
     film: Option<State>,
     resume: Option<Resume>,
+    /// The season to show first, by number: None for a film, or without any season.
+    #[serde(rename = "openSeason")]
+    open_season: Option<u32>,
 }
 
 #[derive(Debug, Default, Serialize)]
 struct Season {
     number: u32,
     title: String,
+    /// Whether one of its episodes, at least, is.
+    #[serde(rename = "onDisk")]
+    on_disk: bool,
+    #[serde(rename = "seenEpisodes")]
+    seen_episodes: usize,
     episodes: Vec<Episode>,
+}
+
+/// That of the episode to go on with; else the first with something to play; else the first
+/// that is not the specials.
+fn open_season(seasons: &BTreeMap<u32, Season>, resume: Option<&Resume>) -> Option<u32> {
+    (resume.and_then(|resume| resume.season))
+        .or_else(|| (seasons.values().find(|season| season.on_disk)).map(|season| season.number))
+        .or_else(|| seasons.keys().copied().find(|&number| number > 0))
+        .or_else(|| seasons.keys().next().copied())
 }
 
 #[derive(Debug, Serialize)]
@@ -284,8 +315,10 @@ pub fn page(
             number,
             ..document::Episode::default()
         });
-        let episodes = &mut seasons.entry(season).or_default().episodes;
-        episodes.push(Episode { episode, state });
+        let season = seasons.entry(season).or_default();
+        season.on_disk |= state.video.is_some();
+        season.seen_episodes += usize::from(state.seen);
+        season.episodes.push(Episode { episode, state });
     }
     for (number, season) in &mut seasons {
         season.number = *number;
@@ -294,6 +327,7 @@ pub fn page(
         id,
         category: category.as_str(),
         document,
+        open_season: open_season(&seasons, resume.as_ref()),
         seasons: seasons.into_values().collect(),
         film,
         resume,

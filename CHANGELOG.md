@@ -42,8 +42,16 @@ the server, the application and the API share one version.
   video has thirty seconds to be found and thirty more to be opened.
 - `install.sh` refuses a port below 1024 and an address the server cannot read, before it builds or installs anything.
 - An application that opens, and its Debian packages for Ubuntu 24.04 and 26.04. It carries its own mpv, newer than the distribution's.
-- `flow-desktop` shows the server's videos, a plain list for now, and plays the one chosen. Arrows and Enter choose,
-  Escape comes back. It says when the server cannot be reached, and which folders it could not read.
+- `flow-desktop` opens on a home page: featured works, what to resume, what comes next and what was added last, for
+  the whole library or for the films, the series or the anime alone. A click on a card of the first two rows plays at
+  once. The films, the series and the anime each have all their titles under these rows, by genre, year or not seen
+  yet, and sorted by title, date added or year. A poster, or "Détails", opens the page of the film or of the series:
+  what it is about, who made it and plays in it, what to go on with, and each season's episodes, those that are not on
+  the disk in grey. The magnifier finds titles in the library, and plays the files that were recognised as nothing, by
+  their name or that of their folder. A wrong title is put right from its page, or from the file found: TMDB is searched
+  and the one chosen is kept, for all the files of the same series name when it is one. Arrows and Enter choose, Escape
+  comes back. It says when the library is empty or the server cannot be reached, tries again when asked, and names on
+  the home page the folders that cannot be read. "À propos", in the header, has the mention of TMDB and the version.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full
   screen, N and P change file, A and S change audio and subtitle track, L lists the files, I says what mpv is doing.
 - The screen does not turn off while a video plays, on a desktop that answers `org.freedesktop.ScreenSaver`.
@@ -51,7 +59,6 @@ the server, the application and the API share one version.
 
 ### Known limits
 
-- The application does not show the information about films and series yet; only the API does.
 - Titles and overviews are fetched in French, whatever the language of the system.
 - A video whose name is not recognised cannot be matched by hand: rename the file.
 - No route takes a corrected video back to automatic matching, and adding `[tmdbid-N]` to its name changes nothing
