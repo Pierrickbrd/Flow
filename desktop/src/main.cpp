@@ -1,3 +1,5 @@
+#include "images.h"
+
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -25,7 +27,9 @@ int main(int argc, char **argv)
     QStringList paths = QGuiApplication::arguments().mid(1);
     paths.removeIf([](const QString &argument) { return argument.startsWith(u"--"_s); });
 
+    ImageAccessFactory images;
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&images);
     engine.setInitialProperties({{u"paths"_s, paths}});
     engine.load(QUrl(u"qrc:/qt/qml/Flow/Main.qml"_s));
     if (engine.rootObjects().isEmpty())

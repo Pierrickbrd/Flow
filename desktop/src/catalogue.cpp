@@ -7,8 +7,6 @@
 #include <QJsonObject>
 #include <QNetworkProxy>
 #include <QNetworkReply>
-#include <QRegularExpression>
-#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -20,63 +18,11 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-constexpr qint64 maxAnswer = 8 * 1024 * 1024;
 // A position is answered with nothing, or a sentence.
 constexpr qint64 maxTaken = 4 * 1024;
 
 // FIRST_KEPT of server/src/store.rs: the server's own rule.
 constexpr double firstKept = 30;
-
-// Empty unless the whole address is a scheme, a host and at most a port.
-QUrl serverFrom(const QString &address)
-{
-    QUrl url(address, QUrl::StrictMode);
-    if (const bool accepted = (url.scheme() == u"http"_s || url.scheme() == u"https"_s)
-        && !url.host().isEmpty() && url.userInfo().isEmpty()
-        && (url.path().isEmpty() || url.path() == u"/"_s) && !url.hasQuery() && !url.hasFragment();
-        !accepted)
-        return {};
-    url.setPath(QString());
-    return url;
-}
-
-// The server's own words go into mpv: nothing but its identifiers may reach an address.
-bool isIdentifier(const QString &id)
-{
-    static const QRegularExpression shape(QRegularExpression::anchoredPattern(u"[0-9a-f]{16}"_s));
-    return shape.match(id).hasMatch();
-}
-
-QNetworkRequest requestFor(QUrl url, const QString &path)
-{
-    url.setPath(path);
-    QNetworkRequest request(url);
-    // A redirect would let whatever answers here send the application elsewhere.
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::ManualRedirectPolicy);
-    // As sent: the limit counts the bytes held, which a compressed answer would not.
-    request.setRawHeader("Accept-Encoding", "identity");
-    return request;
-}
-
-// Gives a request up past `most` bytes, or past its time: for the whole answer, as a transfer
-// timeout starts again at every byte. Says which in the reply, before it finishes.
-void bound(QNetworkReply *reply, qint64 most, std::chrono::milliseconds time)
-{
-    // Without it Qt takes in all that is sent while this thread is busy. Above the limit, so
-    // that passing it is seen.
-    reply->setReadBufferSize(2 * most);
-    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply, most] {
-        if (reply->bytesAvailable() > most) {
-            reply->setProperty("tooBig", true);
-            reply->abort();
-        }
-    });
-    QTimer::singleShot(time, reply, [reply] {
-        reply->setProperty("late", true);
-        reply->abort();
-    });
-}
 
 // Milliseconds since the machine started: counts the time it slept, and no change of its clock.
 qint64 sinceBoot()
@@ -164,49 +110,13 @@ void sort(QList<std::pair<Line, QVariantMap>> &lines)
     });
 }
 
-// Why the list did not come, in words for the screen; empty when it did, and then `answer` is
-// what it said.
-QString failureOf(QNetworkReply &reply, QJsonObject &answer)
-{
-    if (const bool tooBig = reply.property("tooBig").toBool();
-        tooBig || reply.property("late").toBool())
-        return tooBig ? Catalogue::tr("La réponse du serveur est trop grosse.")
-                      : Catalogue::tr("Le serveur n’a pas répondu à temps.");
-    const int status = reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (status == 403)
-        return Catalogue::tr("Le serveur a refusé la demande : il répond à localhost ou à une "
-                             "adresse IP, pas à un autre nom.");
-    const QNetworkReply::NetworkError failure = reply.error();
-    const QString cause = reply.errorString();
-    answer = QJsonDocument::fromJson(reply.readAll()).object();
-    if (status != 0 && status != 200) {
-        // Cut: it goes on the screen.
-        QString said = answer.value(u"error"_s).toString().left(300);
-        if (!said.isEmpty() && said.back().isHighSurrogate())
-            said.chop(1);
-        if (said.isEmpty())
-            return Catalogue::tr("Le serveur a répondu %1.").arg(status);
-        // The server's sentence names the file: the media folder is not what is wrong.
-        if (said.contains(u"flow.db"_s))
-            return Catalogue::tr("La base de progression du serveur est illisible : mettez de "
-                                 "côté flow.db, dans son dossier de données, et redémarrez-le.");
-        return status == 503 ? Catalogue::tr("Le serveur ne peut pas lire ses vidéos : %1").arg(said)
-                             : said;
-    }
-    if (failure != QNetworkReply::NoError)
-        return Catalogue::tr("Le serveur est injoignable : %1").arg(cause);
-    return {};
-}
-
 } // namespace
 
 Catalogue::Catalogue(QObject *parent, std::chrono::milliseconds timeout)
-    : QObject(parent), m_timeout(timeout)
+    : QObject(parent), m_timeout(timeout), m_server(Server::address())
 {
-    const QString address = qEnvironmentVariable("FLOW_SERVER");
-    m_server = serverFrom(address.isEmpty() ? u"http://127.0.0.1:8482"_s : address);
     if (m_server.isEmpty())
-        m_error = tr("FLOW_SERVER doit être http:// ou https://, un hôte et au plus un port.");
+        m_error = Server::badAddress();
     // The server is on this network: a proxy would only see what is asked of it.
     m_network.setProxy(QNetworkProxy::NoProxy);
 }
@@ -234,7 +144,7 @@ void Catalogue::refresh()
 
 void Catalogue::keep(const QString &id, double position, double duration)
 {
-    if (m_server.isEmpty() || !isIdentifier(id) || !std::isfinite(position)
+    if (m_server.isEmpty() || !Server::isIdentifier(id) || !std::isfinite(position)
         || !std::isfinite(duration))
         return;
     // mpv can pass the end by a little, which the server refuses.
@@ -249,7 +159,7 @@ void Catalogue::keep(const QString &id, double position, double duration)
         emit progressChanged();
     // A list being read again may not know this position yet: asked anew once it has left.
     if (m_reply && m_quiet) {
-        drop();
+        Server::drop(m_reply, this);
         m_stale = true;
         emit loadingChanged();
     }
@@ -292,11 +202,11 @@ void Catalogue::next()
     if (const qint64 age = (sinceBoot() - told.read) / 1000;
         told.read <= m_failed && age > 0)
         body.insert(u"age"_s, age);
-    QNetworkRequest request = requestFor(m_server, u"/videos/%1/progress"_s.arg(id));
+    QNetworkRequest request = Server::request(m_server, u"/videos/%1/progress"_s.arg(id));
     request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
     m_put = m_network.put(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     // A server that never ends its answer must not hold the positions that follow.
-    bound(m_put, maxTaken, m_timeout);
+    Server::bound(m_put, maxTaken, m_timeout);
     // shortcut: what waits is held in memory, and lost if the application closes while the
     // server is away; keep it on disk if that has to be borne.
     connect(m_put, &QNetworkReply::finished, this, [this, id, told] { sent(id, told); });
@@ -337,17 +247,17 @@ void Catalogue::sent(const QString &id, const Told &told)
 
 void Catalogue::ask()
 {
-    drop();
-    QNetworkRequest request = requestFor(m_server, u"/videos"_s);
+    Server::drop(m_reply, this);
+    QNetworkRequest request = Server::request(m_server, u"/videos"_s);
     m_reply = m_network.get(request);
-    bound(m_reply, maxAnswer, m_timeout);
+    Server::bound(m_reply, Server::maxAnswer, m_timeout);
     connect(m_reply, &QNetworkReply::finished, this, &Catalogue::read);
     emit loadingChanged();
 }
 
 QUrl Catalogue::fileUrl(const QString &id) const
 {
-    if (m_server.isEmpty() || !isIdentifier(id))
+    if (m_server.isEmpty() || !Server::isIdentifier(id))
         return {};
     QUrl url = m_server;
     url.setPath(u"/videos/%1/file"_s.arg(id));
@@ -357,8 +267,9 @@ QUrl Catalogue::fileUrl(const QString &id) const
 void Catalogue::read()
 {
     QJsonObject answer;
-    const QString failed = failureOf(*m_reply, answer);
-    drop();
+    const QString failed = Server::failureOf(
+        *m_reply, answer, tr("Le serveur ne peut pas lire ses vidéos : %1"));
+    Server::drop(m_reply, this);
     if (!failed.isEmpty())
         return finish({}, {}, failed);
     const QJsonValue listed = answer.value(u"videos"_s);
@@ -374,7 +285,7 @@ void Catalogue::read()
         const QJsonObject video = entry.toObject();
         const QString id = video.value(u"id"_s).toString();
         const QJsonValue name = video.value(u"name"_s);
-        if (!isIdentifier(id) || !name.isString())
+        if (!Server::isIdentifier(id) || !name.isString())
             continue;
         Line line = lineOf(video, name.toString());
         line.title = unaccented(line.title);
@@ -409,17 +320,6 @@ void Catalogue::read()
         emit progressChanged();
     }
     finish(videos, skipped, QString());
-}
-
-// Gives up the request under way, if any: nothing more is heard of it.
-void Catalogue::drop()
-{
-    if (!m_reply)
-        return;
-    m_reply->disconnect(this);
-    m_reply->abort();
-    m_reply->deleteLater();
-    m_reply = nullptr;
 }
 
 void Catalogue::finish(const QVariantList &videos, const QStringList &skipped, const QString &error)

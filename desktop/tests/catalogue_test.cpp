@@ -30,32 +30,6 @@ QByteArray listing(const QByteArray &name)
                   + R"(","folder":"Films","size":1}],"skipped":[]})");
 }
 
-// Answers every request with `reply`, or keeps it for the test to answer when that is empty.
-class FakeServer : public QTcpServer
-{
-public:
-    explicit FakeServer(const QByteArray &reply = {}) : reply(reply)
-    {
-        listen(QHostAddress::LocalHost);
-        connect(this, &QTcpServer::newConnection, this, [this] {
-            QTcpSocket *socket = nextPendingConnection();
-            connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
-                const QByteArray request = socket->readAll();
-                requests.append(request);
-                sockets.append(socket);
-                if (!this->reply.isEmpty())
-                    socket->write(this->reply);
-            });
-        });
-    }
-
-    QByteArray address() const { return "http://127.0.0.1:" + QByteArray::number(serverPort()); }
-
-    QByteArray reply;
-    QList<QByteArray> requests;
-    QList<QPointer<QTcpSocket>> sockets;
-};
-
 // Without the age, which a slow machine adds to what waited a second.
 QByteArray unaged(QByteArray body)
 {

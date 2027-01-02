@@ -1,5 +1,7 @@
 #pragma once
 
+#include "server.h"
+
 #include <QHash>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -29,10 +31,8 @@ class Catalogue : public QObject
     Q_PROPERTY(bool sending READ sending NOTIFY sendingChanged)
 
 public:
-    // The server has 30 s to list the folder of a disk that is waking up, then 30 s for its
-    // database: a little more than both here.
     explicit Catalogue(QObject *parent = nullptr,
-                       std::chrono::milliseconds timeout = std::chrono::seconds(65));
+                       std::chrono::milliseconds timeout = Server::longest);
 
     // FLOW_SERVER, or this machine's; empty when FLOW_SERVER is refused.
     QUrl server() const { return m_server; }
@@ -82,7 +82,6 @@ private:
     void next();
     void sent(const QString &id, const Told &told);
     void read();
-    void drop();
     void finish(const QVariantList &videos, const QStringList &skipped, const QString &error);
 
     QNetworkAccessManager m_network;
