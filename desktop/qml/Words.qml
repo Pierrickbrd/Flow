@@ -19,4 +19,34 @@ QtObject {
     function number(season, episode) {
         return season === null || episode === null ? "" : qsTr("S%1 · É%2").arg(season).arg(episode);
     }
+
+    // What the button that plays says, from `resume` of a work; nothing when there is none.
+    function resume(resume) {
+        if (!resume)
+            return "";
+        return [resume.position > 0 ? qsTr("Reprendre") : qsTr("Lecture"), number(resume.season, resume.episode)].filter(word => word !== "").join(" ");
+    }
+
+    // The facts of a work, those that are known.
+    function list(facts) {
+        return facts.filter(fact => fact).join("   ·   ");
+    }
+
+    function years(work) {
+        return work.endYear && work.endYear !== work.year ? work.year + " – " + work.endYear : String(work.year ?? "");
+    }
+
+    function rating(work) {
+        return work.rating === null ? "" : "★ " + work.rating.toFixed(1).replace(".", ",");
+    }
+
+    function certification(work) {
+        return /^\d+$/.test(work.certification ?? "") ? work.certification + "+" : work.certification ?? "";
+    }
+
+    // "28 sept. 2006", from "2006-09-28"; nothing for anything else.
+    function date(day) {
+        const read = Date.fromLocaleString(Qt.locale("C"), day ?? "", "yyyy-MM-dd");
+        return isNaN(read.getTime()) ? "" : read.toLocaleDateString(Qt.locale("fr_FR"), "d MMM yyyy");
+    }
 }

@@ -87,6 +87,42 @@ QJsonObject featured(const QString &id, const QString &title, const QJsonValue &
             {u"logo"_s, {}}, {u"resume"_s, resume}};
 }
 
+// A work whole, as its page asks for it.
+QByteArray whole(QJsonObject work, const QJsonObject &more = {})
+{
+    const QJsonArray cast{QJsonObject{{u"name"_s, u"Ada Brisant"_s}, {u"character"_s, u"La gardienne"_s},
+                                      {u"profile"_s, {}}},
+                          QJsonObject{{u"name"_s, u"Élie Marnier"_s}, {u"character"_s, u"Le passeur"_s},
+                                      {u"profile"_s, {}}}};
+    work.insert(u"cast"_s, cast);
+    work.insert(u"creators"_s, QJsonArray{u"Lise Ormeau"_s});
+    work.insert(u"poster"_s, {});
+    work.insert(u"runtime"_s, {});
+    work.insert(u"seasons"_s, QJsonArray());
+    for (auto it = more.begin(); it != more.end(); ++it)
+        work.insert(it.key(), it.value());
+    return QJsonDocument(work).toJson();
+}
+
+// On the disk when it has a video.
+QJsonObject episode(int number, const QString &title, const QJsonValue &video,
+                    const QJsonValue &progress = {}, bool seen = false)
+{
+    return {{u"number"_s, number}, {u"title"_s, title}, {u"overview"_s, u"Le phare s’éteint."_s},
+            {u"still"_s, {}}, {u"runtime"_s, 42}, {u"airDate"_s, u"2006-09-28"_s},
+            {u"video"_s, video}, {u"progress"_s, progress}, {u"seen"_s, seen}};
+}
+
+QJsonObject season(int number, const QString &title, const QJsonArray &episodes)
+{
+    return {{u"number"_s, number}, {u"title"_s, title}, {u"episodes"_s, episodes}};
+}
+
+QJsonObject left(int position, int duration)
+{
+    return {{u"position"_s, position}, {u"duration"_s, duration}};
+}
+
 const QString first = u"0000000000000001"_s;
 const QString second = u"0000000000000002"_s;
 
@@ -409,7 +445,10 @@ private slots:
         const Screens screens;
         QTRY_VERIFY(screens.showing(u"Brume"_s));
         auto *view = screens.window->findChild<QQuickItem *>(u"view"_s);
-        QTRY_VERIFY(screens.window->findChild<QQuickItem *>(u"resume"_s)->hasFocus());
+        QTRY_VERIFY(screens.window->activeFocusItem()->property("text").toString()
+                    == u"Détails"_s);
+        screens.press(Qt::Key_Down);
+        QVERIFY(screens.window->findChild<QQuickItem *>(u"resume"_s)->hasFocus());
         QTest::qWait(300);
         // As the wheel does, without its glide.
         view->setProperty("contentY", 500);
@@ -439,7 +478,7 @@ private slots:
         QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
     }
 
-    void a_featured_work_with_nothing_to_play_leaves_the_keyboard_on_the_dots()
+    void a_featured_work_with_nothing_to_play_leaves_the_keyboard_on_its_details()
     {
         Library server;
         const QJsonObject resume{{u"video"_s, first}, {u"season"_s, {}}, {u"episode"_s, {}},
@@ -451,13 +490,29 @@ private slots:
         QTRY_VERIFY(screens.showing(u"Écume"_s));
         QTRY_VERIFY(screens.window->activeFocusItem()->property("text").toString()
                     == u"Reprendre"_s);
+        const auto isOn = [&](const QString &text) {
+            return screens.window->activeFocusItem()->property("text").toString() == text;
+        };
+        // By the button beside, then to the next work.
+        screens.press(Qt::Key_Right);
+        QVERIFY(isOn(u"Détails"_s));
+        screens.press(Qt::Key_Left);
+        QVERIFY(isOn(u"Reprendre"_s));
+        screens.press(Qt::Key_Right);
         screens.press(Qt::Key_Right);
         QVERIFY(screens.showing(u"Grève"_s));
-        QCOMPARE(screens.window->activeFocusItem()->objectName(), u"dot1"_s);
-        screens.press(Qt::Key_Return);
-        QCOMPARE(screens.player->files(), QStringList());
+        QVERIFY(isOn(u"Détails"_s));
         screens.press(Qt::Key_Left);
         QVERIFY(screens.showing(u"Écume"_s));
+        QVERIFY(isOn(u"Reprendre"_s));
+        screens.press(Qt::Key_Right);
+        screens.press(Qt::Key_Right);
+        server.others["/works/movie-2"] = whole(featured(u"movie-2"_s, u"Grève"_s, {}));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s));
+        // Nothing to play: the keyboard is on what there is.
+        QVERIFY(!screens.showing(u"resume"_s));
+        QTRY_VERIFY(screens.showing(u"cast"_s)->hasFocus());
     }
 
     void before_the_list_is_read_a_card_played_again_starts_where_its_page_says()
@@ -716,6 +771,7 @@ private slots:
         screens.press(Qt::Key_Down);
         screens.press(Qt::Key_Return);
         QCOMPARE(opened.takeFirst(), QVariantList{u"movie-9"_s});
+        screens.press(Qt::Key_Escape);
         screens.press(Qt::Key_Down);
         screens.press(Qt::Key_Down);
         QTRY_VERIFY(isOn(u"Film 1"_s));
@@ -726,6 +782,7 @@ private slots:
         QTRY_VERIFY(isOn(u"Film 14"_s));
         screens.press(Qt::Key_Return);
         QCOMPARE(opened.takeFirst(), QVariantList{u"movie-14"_s});
+        screens.press(Qt::Key_Escape);
 
         // A video played from above and left: the keyboard and the page are where they were.
         QTest::qWait(300);
@@ -819,6 +876,248 @@ private slots:
                     && screens.showing(screens.window->activeFocusItem()->objectName()));
     }
 
+    void a_film_has_its_page()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        const QJsonObject film = featured(u"movie-3"_s, u"<b>Écume</b>"_s,
+                                          QJsonObject{{u"video"_s, second}, {u"season"_s, {}},
+                                                      {u"episode"_s, {}}, {u"position"_s, 40}});
+        server.others["/works/movie-3"] = whole(film, {{u"runtime"_s, 166}, {u"video"_s, second},
+                                                       {u"progress"_s, left(40, 9000)}, {u"seen"_s, false}, {u"endYear"_s, {}}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"2021"_s);
+        QVERIFY(screens.showing(loading));
+        QTRY_VERIFY(screens.showing(u"<b>Écume</b>"_s));
+        QVERIFY(!screens.showing(loading));
+        for (const QString &text :
+             {u"2005   ·   2 h 46   ·   ★ 8,3   ·   12+   ·   Drame, Mystère"_s, u"Reprendre"_s,
+              u"2 h 30"_s, u"Une ville sous la brume."_s, u"Réalisation   Lise Ormeau"_s,
+              u"Distribution"_s, u"Ada Brisant"_s, u"La gardienne"_s})
+            QVERIFY2(screens.showing(text), qPrintable(text));
+        QVERIFY(screens.showing(u"progress"_s));
+        // The words end before the cast begins.
+        screens.window->grabWindow();
+        QVERIFY(screens.showing(u"credits"_s)->mapToScene({0, 18}).y()
+                < screens.showing(u"cast"_s)->mapToScene({}).y());
+
+        // By the keyboard, to the cast and back.
+        QTRY_VERIFY(screens.showing(u"resume"_s)->hasActiveFocus());
+        screens.press(Qt::Key_Down);
+        QVERIFY(screens.showing(u"cast"_s)->hasActiveFocus());
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s)->mapToScene({0, 20}).y() <= 720);
+        screens.press(Qt::Key_Right);
+        QCOMPARE(screens.window->activeFocusItem()->property("label").toString(), u"Élie Marnier"_s);
+        screens.press(Qt::Key_Up);
+        QTRY_COMPARE(screens.showing(u"work"_s)->property("contentY").toDouble(), 0.0);
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
+        QVERIFY(screens.player->position() >= 34);
+
+        // Seen meanwhile: the page says so, and is left by Escape.
+        QJsonObject seen = film;
+        seen[u"resume"_s] = QJsonObject{{u"video"_s, second}, {u"season"_s, {}},
+                                        {u"episode"_s, {}}, {u"position"_s, 0}};
+        server.others["/works/movie-3"] = whole(seen, {{u"runtime"_s, 166}, {u"progress"_s, {}}});
+        screens.press(Qt::Key_Escape);
+        QTRY_VERIFY(screens.showing(u"Lecture"_s));
+        QVERIFY(!screens.showing(u"progress"_s));
+        QVERIFY(screens.showing(u"resume"_s)->hasActiveFocus());
+        screens.press(Qt::Key_Escape);
+        QVERIFY(screens.showing(u"Ajouts récents"_s));
+        QVERIFY(screens.window->findChild<QQuickItem *>(u"recent"_s)->hasFocus());
+    }
+
+    void a_film_with_a_long_overview_and_no_date_keeps_its_rows_apart()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        server.others["/works/movie-3"] =
+            whole(featured(u"movie-3"_s, u"Un titre qui n’en finit pas de s’allonger "_s.repeated(5), {}),
+                  {{u"year"_s, {}}, {u"endYear"_s, {}}, {u"rating"_s, {}}, {u"certification"_s, {}},
+                   {u"genres"_s, QJsonArray()}, {u"overview"_s, u"La marée monte. "_s.repeated(70)}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s));
+        screens.window->grabWindow();
+        QCOMPARE(screens.showing(u"facts"_s)->property("text").toString(), QString());
+        const QQuickItem *overview = screens.showing(u"La marée monte."_s);
+        QVERIFY(overview->height() > 200);
+        const QQuickItem *credits = screens.showing(u"credits"_s);
+        QVERIFY(overview->mapToScene({0, overview->height()}).y() < credits->mapToScene({}).y());
+        QVERIFY(credits->mapToScene({0, credits->height()}).y()
+                < screens.showing(u"Distribution"_s)->mapToScene({}).y());
+    }
+
+    void a_page_of_a_work_that_cannot_be_read_says_why_and_is_asked_again()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"movie-3"_s, u"Écume"_s)});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        server.others["/works/movie-3"] = "non";
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"La réponse du serveur est illisible."_s));
+        server.others["/works/movie-3"] = whole(featured(u"movie-3"_s, u"Écume"_s, {}));
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY(screens.showing(u"Ada Brisant"_s));
+        QVERIFY(!screens.showing(u"Réessayer"_s));
+        // A tab leaves it.
+        screens.click(u"Films"_s);
+        QVERIFY(!screens.showing(u"Ada Brisant"_s));
+    }
+
+    void a_series_opens_on_the_season_to_go_on_with()
+    {
+        Library server;
+        const QJsonObject series =
+            featured(u"tv-1"_s, u"Les Passeurs"_s,
+                     QJsonObject{{u"video"_s, first}, {u"season"_s, 2}, {u"episode"_s, 2},
+                                 {u"position"_s, 31}});
+        server.others["/home"] = home({}, {}, {}, {series});
+        const QJsonArray seasons{
+            season(0, u"Hors-série"_s, {episode(1, u"Le carnet"_s, {})}),
+            season(1, {}, {episode(1, u"L’embarcadère"_s, {})}),
+            season(2, {}, {episode(1, u"<i>La brume</i>"_s, second, {}, true),
+                           episode(2, u"La crue"_s, first, left(31, 1651)),
+                           episode(3, {}, second), episode(4, u"Le gué"_s, {})})};
+        server.others["/works/tv-1"] = whole(series, {{u"seasons"_s, seasons}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Les Passeurs"_s));
+        screens.click(u"Détails"_s);
+        QTRY_VERIFY(screens.showing(u"1. <i>La brume</i>"_s));
+        for (const QString &text :
+             {u"2005 – 2020   ·   ★ 8,3   ·   12+   ·   Créée par Lise Ormeau"_s,
+              u"Reprendre S2 · É2"_s, u"Saison 2"_s, u"4 épisodes · 1 vu"_s, u"28 sept. 2006"_s,
+              u"Le phare s’éteint."_s, u"Vu"_s, u"2. La crue"_s, u"27 min"_s, u"Épisode 3"_s,
+              u"42 min"_s, u"4. Le gué"_s, u"Pas téléchargé"_s})
+            QVERIFY2(screens.showing(text), qPrintable(text));
+        // Of a series, the episode has the line.
+        const auto card = [&](const QString &title) {
+            QQuickItem *item = screens.showing(title);
+            while (!item->property("absent").isValid())
+                item = item->parentItem();
+            return item;
+        };
+        screens.window->grabWindow();
+        QCOMPARE(card(u"1. "_s)->property("progress").toDouble(), 0.0);
+        QVERIFY(card(u"2. La crue"_s)->property("progress").toDouble() > 0);
+        QVERIFY(card(u"1. "_s)->property("seen").toBool());
+        // Three to a line.
+        QCOMPARE(card(u"Épisode 3"_s)->y(), card(u"1. "_s)->y());
+        QVERIFY(card(u"4. Le gué"_s)->y() > card(u"1. "_s)->y());
+
+        // What is not on the disk does nothing, by the pointer or the keyboard.
+        QQuickItem *page = screens.showing(u"work"_s);
+        page->setProperty("contentY", 600);
+        screens.click(u"4. Le gué"_s);
+        QCOMPARE(screens.player->files(), QStringList());
+
+        // Another season, without leaving the place of the menu.
+        page->setProperty("contentY", 300);
+        const double menu = screens.showing(u"season"_s)->mapToScene({}).y();
+        screens.click(u"season"_s);
+        for (const QString &text : {u"Hors-série"_s, u"Saison 1"_s, u"pas téléchargée"_s, u"4 épisodes"_s})
+            QVERIFY2(screens.showing(text), qPrintable(text));
+        screens.click(u"Hors-série"_s);
+        QVERIFY(screens.showing(u"1. Le carnet"_s));
+        QVERIFY(screens.showing(u"1 épisode · aucun téléchargé"_s));
+        QCOMPARE(screens.showing(u"season"_s)->mapToScene({}).y(), menu);
+
+        // The other tab.
+        screens.click(u"À propos"_s);
+        QVERIFY(!screens.showing(u"1. Le carnet"_s));
+        QVERIFY(!screens.showing(u"season"_s));
+        for (const QString &text : {u"Résumé"_s, u"Création"_s, u"Années"_s, u"Genres"_s, u"Ada Brisant"_s})
+            QVERIFY2(screens.showing(text), qPrintable(text));
+        const qsizetype asked = server.requests.size();
+        QMetaObject::invokeMethod(screens.window->findChild<Catalogue *>(), "refresh");
+        QTRY_VERIFY(server.requests.size() >= asked + 3);
+        QTest::qWait(200);
+        QVERIFY(screens.showing(u"Résumé"_s));
+        screens.press(Qt::Key_Left);
+        QVERIFY(screens.showing(u"1. Le carnet"_s));
+        screens.click(u"arrow_back"_s);
+        QVERIFY(screens.showing(u"Détails"_s));
+    }
+
+    void the_keyboard_goes_through_a_series_and_comes_back_to_the_episode_played()
+    {
+        Library server;
+        QJsonArray episodes;
+        for (int i = 1; i <= 200; ++i)
+            episodes.append(episode(i, u"Marée"_s, i == 8 ? QJsonValue(second) : QJsonValue()));
+        const QJsonObject series =
+            featured(u"tv-1"_s, u"Les Passeurs"_s,
+                     QJsonObject{{u"video"_s, second}, {u"season"_s, 1}, {u"episode"_s, 8},
+                                 {u"position"_s, 0}});
+        server.others["/home"] = home({}, {}, {added(u"tv-1"_s, u"Écume"_s)});
+        const QJsonObject next = season(2, {}, {episode(1, u"L’estran"_s, first)});
+        server.others["/works/tv-1"] =
+            whole(series, {{u"seasons"_s, QJsonArray{season(1, {}, episodes), next}}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"1. Marée"_s));
+        const auto isOn = [&](const QString &name) {
+            const QQuickItem *item = screens.window->activeFocusItem();
+            return item->objectName() == name || item->property("title").toString() == name;
+        };
+        QTRY_VERIFY(isOn(u"resume"_s));
+        // A whole season, of which only what is in sight is built.
+        const QQuickItem *grid = screens.showing(u"episodesGrid"_s);
+        QCOMPARE(grid->property("count").toInt(), 200);
+        QVERIFY(grid->property("contentItem").value<QQuickItem *>()->childItems().size() < 40);
+        for (const QString &name : {u"episodes"_s, u"season"_s, u"1. Marée"_s, u"4. Marée"_s, u"7. Marée"_s}) {
+            screens.press(Qt::Key_Down);
+            QVERIFY2(isOn(name), qPrintable(name));
+        }
+        // On what is not on the disk, nothing.
+        screens.press(Qt::Key_Return);
+        QCOMPARE(screens.player->files(), QStringList());
+        screens.press(Qt::Key_Right);
+        QTest::qWait(300);
+        const QQuickItem *view = screens.showing(u"work"_s);
+        const double place = view->property("contentY").toDouble();
+        QVERIFY(place > 300);
+        screens.press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screens.player->settled(), patience);
+        QCOMPARE(screens.player->files(), QStringList{u"Sombre"_s});
+
+        // Seen to its end, the next one is of another season: the page does not go there.
+        episodes[7] = episode(8, u"Marée"_s, second, {}, true);
+        QJsonObject after = series;
+        after[u"resume"_s] = QJsonObject{{u"video"_s, first}, {u"season"_s, 2}, {u"episode"_s, 1},
+                                         {u"position"_s, 0}};
+        server.others["/works/tv-1"] =
+            whole(after, {{u"seasons"_s, QJsonArray{season(1, {}, episodes), next}}});
+        screens.press(Qt::Key_Escape);
+        QTRY_VERIFY(screens.showing(u"Vu"_s));
+        QVERIFY(isOn(u"8. Marée"_s));
+        QTest::qWait(300);
+        QCOMPARE(view->property("contentY").toDouble(), place);
+
+        for (const QString &name : {u"5. Marée"_s, u"2. Marée"_s, u"season"_s, u"episodes"_s}) {
+            screens.press(Qt::Key_Up);
+            QVERIFY2(isOn(name), qPrintable(name));
+        }
+        screens.press(Qt::Key_Right);
+        QVERIFY(isOn(u"about"_s));
+        screens.press(Qt::Key_Down);
+        QVERIFY(screens.showing(u"cast"_s)->hasActiveFocus());
+        screens.press(Qt::Key_Up);
+        screens.press(Qt::Key_Up);
+        QVERIFY(isOn(u"resume"_s));
+        // Over the page, the header is reached and left.
+        screens.press(Qt::Key_Up);
+        QVERIFY(!isOn(u"resume"_s));
+        screens.press(Qt::Key_Down);
+        QVERIFY(isOn(u"resume"_s));
+    }
+
     void the_hero_goes_from_work_to_work_and_plays()
     {
         Library server;
@@ -839,7 +1138,7 @@ private slots:
         QVERIFY(!screens.showing(u"Lecture"_s));
         screens.click(u"dot0"_s);
         QVERIFY(screens.showing(u"Écume"_s));
-        screens.press(Qt::Key_Down);
+        screens.press(Qt::Key_Right);
         screens.press(Qt::Key_Right);
         QVERIFY(screens.showing(u"Dunes"_s));
         QVERIFY(screens.showing(u"Lecture"_s));
@@ -875,11 +1174,6 @@ private slots:
         for (int i = 0; i < 2; ++i)
             screens.press(Qt::Key_Up);
         QTRY_VERIFY(screens.window->findChild<QQuickItem *>(u"resume"_s)->mapToScene({}).y() >= 80);
-        // What was added has no page yet: nothing happens.
-        screens.press(Qt::Key_Down);
-        screens.press(Qt::Key_Down);
-        screens.press(Qt::Key_Return);
-        QCOMPARE(screens.player->files(), QStringList());
     }
 
     void the_list_of_every_video_opens_over_the_page_and_closes()

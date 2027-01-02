@@ -45,8 +45,9 @@ the server, the application and the API share one version.
 - `flow-desktop` opens on a home page: featured works, what to resume, what comes next and what was added last, for
   the whole library or for the films, the series or the anime alone. A click on a card of the first two rows plays at
   once. The films, the series and the anime each have all their titles under these rows, by genre, year or not seen
-  yet, and sorted by title, date added or year. "Toutes les vidéos" lists every video, and the folders the server
-  could not read. Arrows and Enter choose, Escape comes back. It says when the server cannot be reached, and tries
+  yet, and sorted by title, date added or year. A poster, or "Détails", opens the page of the film or of the series:
+  what it is about, who made it and plays in it, what to go on with, and each season's episodes, those that are not on
+  the disk in grey. "Toutes les vidéos" lists every video, and the folders the server could not read. Arrows and Enter choose, Escape comes back. It says when the server cannot be reached, and tries
   again when asked.
 - `flow-desktop <files or folders>` plays them through libmpv: space pauses, the arrows jump ten seconds, F goes full
   screen, N and P change file, A and S change audio and subtitle track, L lists the files, I says what mpv is doing.
@@ -55,7 +56,6 @@ the server, the application and the API share one version.
 
 ### Known limits
 
-- The application has no page for a film or a series yet: the titles are shown, and played from the list.
 - Titles and overviews are fetched in French, whatever the language of the system.
 - A video whose name is not recognised cannot be matched by hand: rename the file.
 - No route takes a corrected video back to automatic matching, and adding `[tmdbid-N]` to its name changes nothing

@@ -7,15 +7,17 @@ FocusScope {
 
     property var pages: []
     readonly property int depth: pages.length
+    // The one opened last, none for the first.
+    readonly property var current: pages[depth - 1] ?? null
 
     default property alias first: bottom.data
 
-    function push(component) {
-        stack.settle(stack.pages.concat(component.createObject(stack)));
+    function push(component, properties = {}) {
+        stack.settle(stack.pages.concat(component.createObject(stack, properties)));
     }
 
     function pop() {
-        const left = stack.pages[stack.depth - 1];
+        const left = stack.current;
         stack.settle(stack.pages.slice(0, -1));
         left.destroy();
     }

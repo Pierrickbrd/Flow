@@ -7,6 +7,7 @@ FocusScope {
     id: hero
 
     signal play(string video, string title, double position)
+    signal open(string workId)
 
     // `featured` of the contract.
     property var works: []
@@ -15,8 +16,6 @@ FocusScope {
     readonly property int index: Math.max(0, works.findIndex(work => work.id === hero.chosen))
     readonly property var work: works[index] ?? null
     readonly property bool playable: work !== null && work.resume !== null
-    // Whether the keyboard has something to do here.
-    readonly property bool canStop: playable || works.length > 1
 
     // Where the rows begin, over the bottom of the picture.
     readonly property real rows: height - 100
@@ -31,24 +30,11 @@ FocusScope {
         hero.settle(onDots);
     }
 
-    // The keyboard goes to the button, or to the dot of the work shown: when asked, or when
-    // there is no button.
+    // The keyboard goes to the first button, or to the dot of the work shown when asked.
     function settle(onDots) {
-        const to = onDots || !hero.playable ? points.itemAt(hero.index) : play;
+        const to = onDots ? points.itemAt(hero.index) : hero.playable ? play : details;
         if (to)
             to.focus = true;
-    }
-
-    function facts(work) {
-        const years = work.endYear && work.endYear !== work.year ? work.year + " – " + work.endYear : work.year;
-        const certification = work.certification ?? "";
-        return [
-            years,
-            work.rating === null ? "" : "★ " + work.rating.toFixed(1).replace(".", ","),
-            !work.seasons ? "" : (work.seasons === 1 ? qsTr("%1 saison") : qsTr("%1 saisons")).arg(work.seasons),
-            work.genres.join(", "),
-            /^\d+$/.test(certification) ? certification + "+" : certification
-        ].filter(fact => fact).join("   ·   ");
     }
 
     visible: works.length > 0
@@ -58,50 +44,11 @@ FocusScope {
     Keys.onLeftPressed: hero.turn(-1)
     Keys.onRightPressed: hero.turn(1)
 
-    Picture {
+    Backdrop {
         anchors.fill: parent
-        radius: 0
+        across: 900
+        rise: 300
         source: Server.image(hero.work?.backdrop ?? "")
-    }
-
-    component Veil: Rectangle {
-        id: veil
-
-        property bool across: false
-        property real first: 0
-        property real last: 0
-
-        gradient: Gradient {
-            orientation: veil.across ? Gradient.Horizontal : Gradient.Vertical
-            GradientStop {
-                position: 0
-                color: Qt.alpha(Theme.paper, veil.first)
-            }
-            GradientStop {
-                position: 1
-                color: Qt.alpha(Theme.paper, veil.last)
-            }
-        }
-    }
-
-    Veil {
-        width: parent.width * 900 / 1440
-        height: parent.height
-        across: true
-        first: 0.94
-    }
-
-    Veil {
-        anchors.bottom: parent.bottom
-        width: parent.width
-        height: 300
-        last: 1
-    }
-
-    Veil {
-        width: parent.width
-        height: 110
-        first: 0.8
     }
 
     Logo {
@@ -122,7 +69,13 @@ FocusScope {
         height: 18
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
-        text: hero.work ? hero.facts(hero.work) : ""
+        text: hero.work ? Words.list([
+            Words.years(hero.work),
+            Words.rating(hero.work),
+            !hero.work.seasons ? "" : (hero.work.seasons === 1 ? qsTr("%1 saison") : qsTr("%1 saisons")).arg(hero.work.seasons),
+            hero.work.genres.join(", "),
+            Words.certification(hero.work)
+        ]) : ""
         textFormat: Text.PlainText
         color: Theme.inkSoft
         font.family: Theme.textFont
@@ -156,14 +109,23 @@ FocusScope {
         visible: hero.playable
         primary: true
         icon: "play_arrow"
-        text: {
-            const resume = hero.work?.resume;
-            if (!resume)
-                return "";
-            return [resume.position > 0 ? qsTr("Reprendre") : qsTr("Lecture"),
-                Words.number(resume.season, resume.episode)].filter(word => word !== "").join(" ");
-        }
+        text: Words.resume(hero.work?.resume)
         onClicked: hero.play(hero.work.resume.video, hero.work.title, hero.work.resume.position)
+        Keys.onRightPressed: details.forceActiveFocus()
+    }
+
+    PillButton {
+        id: details
+        x: hero.playable ? play.x + play.width + Theme.buttonGap : Theme.margin
+        y: play.y
+        icon: "info_outline"
+        text: qsTr("Détails")
+        onClicked: hero.open(hero.work.id)
+        Keys.onLeftPressed: event => {
+            event.accepted = hero.playable;
+            if (hero.playable)
+                play.forceActiveFocus();
+        }
     }
 
     Row {

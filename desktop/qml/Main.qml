@@ -103,7 +103,7 @@ Window {
         // The server reads the disk for its list: the pages asked after it know the new files.
         onLoadingChanged: {
             if (!catalogue.loading)
-                home.refresh();
+                shell.refresh();
         }
     }
 
@@ -148,6 +148,14 @@ Window {
         anchors.fill: parent
         visible: !window.local && !window.chosen
         focus: visible
+
+        // Every page open: those under the last are to be right once back on them.
+        function refresh() {
+            home.refresh();
+            for (const page of pages.pages)
+                page.refresh?.();
+        }
+
         Keys.onUpPressed: header.enter()
         Keys.onEscapePressed: event => {
             // Held a little long, the key that leaves the video would leave the page too.
@@ -172,13 +180,14 @@ Window {
                 catalogue: catalogue
                 category: header.category
                 onPlay: (video, title, position) => window.play(video, title, position)
+                onOpen: id => pages.push(id.startsWith("movie-") ? film : series, { workId: id })
             }
         }
 
         Header {
             id: header
             width: parent.width
-            clear: pages.depth === 0 && home.atTop
+            clear: pages.current ? pages.current.atTop ?? false : home.atTop
             canGoBack: pages.depth > 0
             onBack: pages.pop()
             onEverything: pages.push(everything)
@@ -189,11 +198,30 @@ Window {
             }
             // Going back to the page brings its row in sight.
             onActiveFocusChanged: {
-                if (header.activeFocus)
-                    home.last = null;
+                const page = pages.current ?? home;
+                if (header.activeFocus && page.last)
+                    page.last = null;
             }
             Keys.onDownPressed: pages.forceActiveFocus()
             Keys.onUpPressed: {}
+        }
+    }
+
+    Component {
+        id: film
+
+        FilmPage {
+            anchors.fill: parent
+            onPlay: (video, title, position) => window.play(video, title, position)
+        }
+    }
+
+    Component {
+        id: series
+
+        SeriesPage {
+            anchors.fill: parent
+            onPlay: (video, title, position) => window.play(video, title, position)
         }
     }
 

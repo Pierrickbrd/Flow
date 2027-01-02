@@ -11,7 +11,8 @@ Pressable {
     signal chosen(string value)
 
     required property string text
-    // The lines of the menu, each with its `name` and its `value`, and the value that holds.
+    // The lines of the menu, each with its `name`, its `value` and maybe a `note` on the right,
+    // and the value that holds.
     property var lines: []
     property string value
     // Another line than the usual one holds.
@@ -153,6 +154,7 @@ Pressable {
                 width: ListView.view.width
                 height: 36
                 label: modelData.name
+                Accessible.description: note.text
                 activeFocusOnTab: false
                 Accessible.role: Accessible.MenuItem
                 Accessible.checkable: true
@@ -174,7 +176,7 @@ Pressable {
 
                 Text {
                     x: 12
-                    width: parent.width - 48
+                    width: parent.width - 48 - (note.text === "" ? 0 : note.width + 12)
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
@@ -184,6 +186,18 @@ Pressable {
                     font.family: Theme.textFont
                     font.pixelSize: 14
                     font.weight: line.holds ? Font.DemiBold : Font.Normal
+                }
+
+                Text {
+                    id: note
+                    x: parent.width - width - 36
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    text: line.modelData.note ?? ""
+                    textFormat: Text.PlainText
+                    color: line.holds ? Theme.accent : Theme.inkSoft
+                    font.family: Theme.textFont
+                    font.pixelSize: Theme.smallSize
                 }
 
                 Icon {

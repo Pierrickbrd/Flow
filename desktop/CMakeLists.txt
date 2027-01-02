@@ -33,12 +33,12 @@ if(FLOW_MPV_PREFIX)
     endif()
 endif()
 
-set(qml_files qml/Main.qml qml/AllVideos.qml qml/CategoryPage.qml qml/Header.qml qml/Hero.qml qml/HomePage.qml
-    qml/Message.qml qml/PageStack.qml qml/PlayerScreen.qml qml/TextButton.qml qml/Theme.qml
-    qml/Words.qml qml/WorkPoster.qml
-    qml/parts/Card.qml qml/parts/Choice.qml qml/parts/FocusRing.qml qml/parts/Heading.qml
+set(qml_files qml/Main.qml qml/AllVideos.qml qml/CategoryPage.qml qml/FilmPage.qml qml/Header.qml qml/Hero.qml qml/HomePage.qml
+    qml/Message.qml qml/PageStack.qml qml/PlayerScreen.qml qml/SeriesPage.qml qml/TextButton.qml qml/Theme.qml
+    qml/Words.qml qml/WorkPage.qml qml/WorkPoster.qml
+    qml/parts/Backdrop.qml qml/parts/Card.qml qml/parts/CardGrid.qml qml/parts/CastRail.qml qml/parts/Choice.qml qml/parts/FocusRing.qml qml/parts/Heading.qml
     qml/parts/Icon.qml qml/parts/IconButton.qml
-    qml/parts/Logo.qml qml/parts/Mention.qml qml/parts/Picture.qml qml/parts/PillButton.qml qml/parts/Poster.qml
+    qml/parts/Logo.qml qml/parts/Mention.qml qml/parts/PageView.qml qml/parts/Picture.qml qml/parts/PillButton.qml qml/parts/Poster.qml
     qml/parts/Pressable.qml qml/parts/ProgressLine.qml qml/parts/Rail.qml qml/parts/WideCard.qml)
 set_source_files_properties(qml/Theme.qml qml/Words.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set(fonts fonts/BarlowCondensed-Bold.ttf fonts/Inter.ttf fonts/MaterialIconsRound-Regular.otf)

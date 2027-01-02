@@ -20,12 +20,10 @@ HomePage {
         property string sort: "title"
         // Whether the cards are those asked for: until they are, a failure is said.
         property bool answered: false
-        // The works shown, in the order of the server.
-        property var cards: []
 
         readonly property bool failed: !answered && !works.loading && works.error !== ""
         // Not `visible`, which is false under the player too: the page would lose its height.
-        readonly property bool full: cards.length > 0 && !failed
+        readonly property bool full: grid.cards.length > 0 && !failed
         readonly property var orders: [
             { name: qsTr("A → Z"), value: "title" },
             { name: qsTr("Ajout récent"), value: "added" },
@@ -79,11 +77,11 @@ HomePage {
         visible: page.category !== ""
         width: parent?.width ?? 0
         // However few the cards, the filters do not move under the pointer when they change.
-        height: Math.max(body.y + body.height, page.height - 104 - Theme.margin)
+        height: Math.max(grid.y + grid.height, page.height - 104 - Theme.margin)
         // A row above came or went: what is looked at stays in sight.
         onYChanged: {
             if (page.view.contentY > 0 && all.stood < page.view.contentY + page.height / 2)
-                page.shift(all.y - all.stood);
+                page.view.shift(all.y - all.stood);
             all.stood = all.y;
         }
 
@@ -91,7 +89,11 @@ HomePage {
             id: works
             // Copies: what is taken as it is stays a view of the answer, and the card that had the
             // keyboard would be read in the next one.
-            onAnswerChanged: grid.show(Array.from(works.answer.works ?? [], work => Object.assign({}, work)))
+            onAnswerChanged: {
+                grid.show(Array.from(works.answer.works ?? [], work => Object.assign({}, work)), !all.answered);
+                if (grid.cards.length === 0 && grid.focus)
+                    head.focus = true;
+            }
             onLoadingChanged: {
                 if (!works.loading && works.error === "")
                     all.answered = true;
@@ -110,7 +112,7 @@ HomePage {
             focus: true
             onActiveFocusChanged: {
                 if (head.activeFocus)
-                    page.arrive(head);
+                    page.view.arrive(head);
             }
             Keys.onDownPressed: event => {
                 const to = all.failed ? again : all.full ? grid : null;
@@ -198,107 +200,33 @@ HomePage {
             }
         }
 
-        Item {
-            id: body
-
-            // In the page, and how far the page has run past it.
-            readonly property real start: (all.parent?.y ?? 0) + all.y + y
-            readonly property real past: Math.max(0, Math.min(page.view.contentY - start, height - grid.height))
-
+        CardGrid {
+            id: grid
+            name: "grid"
             x: Theme.margin
             y: 102
             width: parent.width - 2 * Theme.margin
-            height: all.full ? Math.ceil(grid.count / grid.columns) * grid.cellHeight - Theme.section : 0
+            height: all.full ? implicitHeight : 0
+            visible: all.full
+            view: page.view
+            start: (all.parent?.y ?? 0) + all.y + y
+            columns: Math.max(1, Math.floor((width + Theme.gutter) / (Theme.posterWidth + Theme.gutter)))
+            lineHeight: Math.round(cardWidth * Theme.posterHeight / Theme.posterWidth) + Theme.pictureGap + 20 + Theme.lineGap + 18
+            onOutAbove: head.forceActiveFocus()
 
-            // As tall as the window at most, and always in it: only the cards in sight are
-            // built, and it runs with the page, never by itself.
-            GridView {
-                id: grid
+            delegate: WorkPoster {
+                required property int index
 
-                readonly property int columns: Math.max(1, Math.floor((body.width + Theme.gutter) / (Theme.posterWidth + Theme.gutter)))
-                property bool renewing: false
-
-                // The card the keyboard was on keeps it while it is among the new ones.
-                function show(cards) {
-                    const index = grid.currentIndex;
-                    const was = all.cards[index]?.id;
-                    grid.renewing = true;
-                    all.cards = cards;
-                    grid.forceLayout();
-                    const at = all.answered ? cards.findIndex(card => card.id === was) : 0;
-                    grid.currentIndex = at >= 0 ? at : Math.max(0, Math.min(index, cards.length - 1));
-                    grid.renewing = false;
-                    if (cards.length === 0 && grid.focus)
-                        head.focus = true;
-                }
-
-                // The wheel left the current card behind: one in sight takes its place.
-                function follow() {
-                    const row = Math.floor(grid.currentIndex / grid.columns);
-                    const run = page.view.contentY - body.start;
-                    const first = Math.ceil((run + 80) / grid.cellHeight);
-                    const last = Math.floor((run + page.height + Theme.section) / grid.cellHeight) - 1;
-                    const to = Math.max(0, Math.min(Math.max(first, Math.min(row, last)), Math.ceil(grid.count / grid.columns) - 1));
-                    if (to === row || grid.count === 0)
-                        return;
-                    grid.renewing = true;
-                    grid.currentIndex = Math.min(grid.currentIndex + (to - row) * grid.columns, grid.count - 1);
-                    grid.renewing = false;
-                }
-
-                objectName: "grid"
-                y: body.past
-                // A pixel more: a division must not lose the last column.
-                width: columns * cellWidth + 1
-                height: Math.min(body.height, page.height)
-                visible: all.full
-                cellWidth: Math.floor((body.width + Theme.gutter) / columns)
-                cellHeight: Math.round((cellWidth - Theme.gutter) * Theme.posterHeight / Theme.posterWidth) + Theme.pictureGap + 20 + Theme.lineGap + 18 + Theme.section
-                interactive: false
-                keyNavigationEnabled: true
-                highlightFollowsCurrentItem: false
-                activeFocusOnTab: true
-                // A number: the cards that stay are not built again when the answer changes.
-                model: all.cards.length
-                // Whatever moved one of the two, they go together.
-                onYChanged: contentY = y
-                onContentYChanged: contentY = y
-                onActiveFocusChanged: {
-                    if (grid.activeFocus)
-                        page.arrive(grid, grid.currentItem);
-                }
-                onCurrentIndexChanged: {
-                    if (grid.activeFocus && !grid.renewing)
-                        page.reveal(grid.currentItem);
-                }
-                // Out of its first line.
-                Keys.onUpPressed: event => {
-                    event.accepted = grid.currentIndex < grid.columns;
-                    if (event.accepted)
-                        head.forceActiveFocus();
-                }
-
-                delegate: WorkPoster {
-                    required property int index
-
-                    width: GridView.view.cellWidth - Theme.gutter
-                    work: all.cards[index] ?? null
-                    onClicked: page.open(work.id)
-                }
-            }
-
-            Connections {
-                target: page.view
-                function onMovementEnded() {
-                    grid.follow();
-                }
+                width: grid.cardWidth
+                work: grid.cards[index] ?? null
+                onClicked: page.open(work.id)
             }
         }
 
         Column {
             x: Theme.margin
-            y: body.y + Theme.section
-            width: body.width
+            y: grid.y + Theme.section
+            width: grid.width
             spacing: Theme.buttonGap
             visible: !all.full
 
