@@ -389,6 +389,97 @@ private slots:
         QVERIFY(scene.item(u"poster6"_s)->hasActiveFocus());
     }
 
+    void after_the_arrow_the_keyboard_starts_from_what_is_seen()
+    {
+        const Scene scene(rail);
+        QVERIFY(scene.active);
+        scene.click(scene.item(u"arrow"_s));
+        QTRY_COMPARE(scene.item(u"list"_s)->property("currentIndex").toInt(), 3);
+        // The row stays where the arrow left it.
+        QTest::qWait(300);
+        QCOMPARE(scene.item(u"poster3"_s)->mapToScene({}).x(), 56);
+        scene.press(Qt::Key_Tab);
+        QVERIFY(scene.item(u"poster3"_s)->hasActiveFocus());
+        scene.press(Qt::Key_Right);
+        scene.press(Qt::Key_Return);
+        QCOMPARE(scene.item(u"rail"_s)->property("chosen").toInt(), 4);
+    }
+
+    void after_a_drag_too_and_either_way()
+    {
+        const Scene scene(rail);
+        QQuickItem *list = scene.item(u"list"_s);
+        const auto drag = [&scene](int from, int to) {
+            QTest::mousePress(scene.window.get(), Qt::LeftButton, {}, {from, 220});
+            for (int step = 1; step <= 10; ++step)
+                QTest::mouseMove(scene.window.get(), {from + (to - from) * step / 10, 220}, 20);
+            // Held still: it is let go of, not thrown.
+            QTest::qWait(200);
+            QTest::mouseRelease(scene.window.get(), Qt::LeftButton, {}, {to, 220});
+        };
+        const auto seenWhole = [&scene, list] {
+            const auto *current = list->property("currentItem").value<QQuickItem *>();
+            const double x = current->mapToScene({}).x();
+            return !list->property("moving").toBool() && x >= 56 && x + current->width() <= 744;
+        };
+        drag(700, 100);
+        QVERIFY(list->property("contentX").toDouble() > 300);
+        QTRY_VERIFY(seenWhole());
+        QVERIFY(list->property("currentIndex").toInt() >= 3);
+        const double there = list->property("contentX").toDouble();
+        QTest::qWait(300);
+        QCOMPARE(list->property("contentX").toDouble(), there);
+        drag(100, 700);
+        QTRY_VERIFY(seenWhole());
+        QVERIFY(list->property("currentIndex").toInt() <= 2);
+    }
+
+    void a_rail_given_other_items_keeps_its_place()
+    {
+        const Scene scene(uR"(
+            Rail {
+                objectName: "rail"
+                width: parent.width
+                title: "Reprendre"
+                pictureHeight: Theme.posterHeight
+                model: "abcdefghij".split("").map(id => ({ id: id }))
+                delegate: Poster {
+                    required property var modelData
+                    title: modelData.id
+                }
+            }
+        )"_s);
+        QVERIFY(scene.active);
+        QQuickItem *rail = scene.item(u"rail"_s);
+        QQuickItem *list = scene.item(u"list"_s);
+        const auto give = [rail](const QString &ids) {
+            QVariantList items;
+            for (const QChar id : ids)
+                items.append(QVariantMap{{u"id"_s, QString(id)}});
+            rail->setProperty("model", items);
+        };
+        scene.click(scene.item(u"arrow"_s));
+        QTRY_COMPARE(list->property("currentIndex").toInt(), 3);
+        scene.press(Qt::Key_Tab);
+        const double there = list->property("contentX").toDouble();
+
+        // One more at the end: nothing moves.
+        give(u"abcdefghijk"_s);
+        QCOMPARE(list->property("count").toInt(), 11);
+        QCOMPARE(list->property("contentX").toDouble(), there);
+        QVERIFY(list->property("currentItem").value<QQuickItem *>()->hasActiveFocus());
+
+        // The current one is now the first, and is followed there.
+        give(u"dabcefghij"_s);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        const auto *current = list->property("currentItem").value<QQuickItem *>();
+        QTRY_COMPARE(current->mapToScene({}).x(), 56);
+
+        // Gone: the one in its place.
+        give(u"abc"_s);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+    }
+
     void an_empty_rail_takes_no_room()
     {
         const Scene scene(QString(rail).replace(u"500"_s, u"0"_s));
