@@ -705,8 +705,8 @@ components:
             $ref: "#/components/schemas/Started"
         next:
           description: >
-            "À suivre": the episode that follows the one seen to its end last, of each series
-            with nothing left part way, the last watched first. Never a film, a series never
+            "À suivre": the episode that follows the one seen to its end last, of each series,
+            even with an episode left part way before then, the last watched first. Never a film, a series never
             watched or one with nothing left to see after it; no work is also in `resume`.
             `position` is 0
           type: array

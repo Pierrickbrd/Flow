@@ -203,8 +203,8 @@ fn last_seen(cards: &[Card]) -> Option<&Card> {
         .max_by_key(|card| (card.state.updated_at, card.place))
 }
 
-/// The card to go on with when it is the episode that follows one watched, none being left
-/// part way, with when that one was. Never of a film.
+/// The card to go on with when it is the episode that follows one watched, with when that one
+/// was: an episode left part way before then does not stand in its way. Never of a film.
 pub fn to_follow(cards: &[Card]) -> Option<(&Card, Option<i64>)> {
     let card = to_take_up(cards)?;
     let last = last_seen(cards)?;

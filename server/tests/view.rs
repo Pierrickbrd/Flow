@@ -1054,6 +1054,20 @@ fn nothing_is_proposed_of_what_does_not_follow_something_watched() {
 }
 
 #[test]
+fn an_episode_left_before_the_last_watched_does_not_hold_back_what_follows() {
+    let files = vec![
+        left("Salt Road S01E05.mkv", 600.0, 1),
+        left("Salt Road S01E02.mkv", SEEN, 2),
+        file("Salt Road S01E03.mkv"),
+    ];
+
+    let home = at_home(vec![work("tv-9", "Salt Road", files)], &[]);
+
+    assert_eq!(home["resume"], json!([]));
+    assert_eq!(each(&home["next"], "video"), ["Salt Road S01E03.mkv"]);
+}
+
+#[test]
 fn what_follows_holds_twenty_at_most() {
     let works = (1..=25).map(|number| {
         let title = number.to_string();
