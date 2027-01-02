@@ -928,6 +928,8 @@ private slots:
         // The grid of a category, left under the window.
         screens.click(u"Films"_s);
         QTRY_VERIFY(screens.showing(u"Film 1"_s));
+        // Both answers of the page, and the keyboard on its first row, before it is moved.
+        QTRY_COMPARE(screens.window->activeFocusItem()->property("title").toString(), u"Écume"_s);
         QSignalSpy opened(screens.page(), SIGNAL(open(QString)));
         for (int i = 0; i < 2; ++i)
             screens.press(Qt::Key_Down);
