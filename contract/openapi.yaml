@@ -325,13 +325,74 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /home:
+    get:
+      summary: The home page, or that of a category
+      description: >
+        What `/works` lists, in three rows, each empty when there is nothing for it. The disk is
+        not read.
+      operationId: home
+      parameters:
+        - $ref: "#/components/parameters/Category"
+      responses:
+        "200":
+          description: The rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Home"
+        "400":
+          $ref: "#/components/responses/BadQuery"
+        "403":
+          $ref: "#/components/responses/Refused"
+        "500":
+          $ref: "#/components/responses/Failed"
+        "503":
+          $ref: "#/components/responses/NoDatabase"
   /works:
     get:
       summary: The works the videos were recognised as
       description: >
-        Those of the videos there were at the last `/videos`, sorted by title. None until TMDB,
-        asked after a list, has answered, and none without a token. The disk is not read.
+        Those of the videos there were at the last `/videos`, sorted by title unless asked
+        otherwise. None until TMDB, asked after a list, has answered, and none without a token.
+        The disk is not read. Only the works that suit every parameter given are listed, which
+        may be none.
       operationId: works
+      parameters:
+        - name: q
+          description: >
+            Part of the title or of the original title, 1 to 200 characters once trimmed. Only
+            letters and digits count, without accents or case: without any, nothing is found.
+            For `files`, part of the file name or of the name of a folder it is under
+          in: query
+          schema:
+            type: string
+        - $ref: "#/components/parameters/Category"
+        - name: genre
+          description: One of `/works/filters`, as it is written there
+          in: query
+          schema:
+            type: string
+        - name: year
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: unseen
+          description: True for those that are not `seen`
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: sort
+          description: >
+            `added` and `year` give the newest first, then by title; a work without a year comes
+            last
+          in: query
+          schema:
+            type: string
+            enum: [title, added, year]
+            default: title
       responses:
         "200":
           description: The works
@@ -339,6 +400,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Works"
+        "400":
+          $ref: "#/components/responses/BadQuery"
+        "403":
+          $ref: "#/components/responses/Refused"
+        "500":
+          $ref: "#/components/responses/Failed"
+        "503":
+          $ref: "#/components/responses/NoDatabase"
+  /works/filters:
+    get:
+      summary: The genres and the years of the works `/works` lists
+      operationId: workFilters
+      parameters:
+        - $ref: "#/components/parameters/Category"
+      responses:
+        "200":
+          description: Those of the category, or of all
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Filters"
+        "400":
+          $ref: "#/components/responses/BadQuery"
         "403":
           $ref: "#/components/responses/Refused"
         "500":
@@ -347,7 +431,7 @@ paths:
           $ref: "#/components/responses/NoDatabase"
   /works/{id}:
     get:
-      summary: A work whole, with its seasons and episodes, on the disk or not
+      summary: A work whole, with its seasons and the episodes TMDB lists or the disk has
       operationId: work
       parameters:
         - name: id
@@ -385,6 +469,8 @@ paths:
       description: >
         Posters and logos are 500 pixels wide, backdrops 1280, episode stills 300, portraits
         185. One that is not there yet, or no longer, is fetched after this answers 404.
+        The posters of the last searches, the 200 last given, are relayed from TMDB when they
+        are not there: whole, 185 pixels wide, with `Cache-Control: no-store`, and not kept.
       operationId: image
       parameters:
         - name: name
@@ -413,7 +499,7 @@ paths:
         "403":
           $ref: "#/components/responses/Refused"
         "404":
-          description: No image of this name is kept
+          description: No image of this name is kept, and no recent search gave it
           content:
             application/json:
               schema:
@@ -422,14 +508,29 @@ paths:
           description: If-Unmodified-Since does not hold
         "416":
           description: The range is not within the file, cannot be read, or is one of several
+        "500":
+          $ref: "#/components/responses/Failed"
         "503":
-          description: The image cannot be read
+          description: The image cannot be read, or TMDB does not give it now
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
 components:
+  parameters:
+    Category:
+      name: category
+      in: query
+      schema:
+        type: string
+        enum: [films, series, animes]
   responses:
+    BadQuery:
+      description: A parameter that is unknown, given twice, or has a value it cannot have
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Failed:
       description: The server failed while reading
       content:
@@ -486,8 +587,7 @@ components:
           description: The file name without its extension
           type: string
         folder:
-          description: Relative to the media folder, empty at its root
-          type: string
+          $ref: "#/components/schemas/Folder"
         size:
           description: In bytes
           type: integer
@@ -538,6 +638,9 @@ components:
             asked, after a list
           type: number
           exclusiveMinimum: 0
+    Folder:
+      description: Relative to the media folder, empty at its root
+      type: string
     Correction:
       type: object
       required: [work]
@@ -556,7 +659,7 @@ components:
           type: array
           items:
             type: object
-            required: [work, title, originalTitle, year]
+            required: [work, title, originalTitle, year, overview, poster]
             additionalProperties: false
             properties:
               work:
@@ -567,10 +670,117 @@ components:
                 type: string
               year:
                 type: [integer, "null"]
+              overview:
+                description: In French, empty when there is none
+                type: string
+                maxLength: 2000
+              poster:
+                $ref: "#/components/schemas/Image"
     WorkId:
       description: Of the film or of the series, as `/works/{id}` takes it
       type: string
       pattern: "^(movie|tv)-[0-9]+$"
+    Home:
+      type: object
+      required: [featured, resume, recent]
+      additionalProperties: false
+      properties:
+        featured:
+          description: >
+            Works to show large, each once: of those that have a backdrop, first those of
+            `resume`, then those of `recent`, in their order
+          type: array
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/Featured"
+        resume:
+          description: >
+            What is left part way, the last played first: one video for each work, none when what
+            was played last is seen to its end and an episode follows; and, unless a category
+            is asked, the videos that belong to no work or to one that
+            cannot be read back, each on its own
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Started"
+        recent:
+          description: The works added last, the newest first, then by title
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/WorkSummary"
+    Featured:
+      type: object
+      required: [id, category, title, year, overview, backdrop, logo, resume]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: "#/components/schemas/WorkId"
+        category:
+          type: string
+          enum: [films, series, animes]
+        title:
+          type: string
+        year:
+          type: [integer, "null"]
+        overview:
+          description: In French, empty when there is none
+          type: string
+        backdrop:
+          description: The name to ask `/images/{name}` for
+          type: string
+        logo:
+          $ref: "#/components/schemas/Image"
+        resume:
+          description: That of `/works/{id}`
+          oneOf:
+            - $ref: "#/components/schemas/Resume"
+            - type: "null"
+    Started:
+      type: object
+      required: [video, workId, category, title, folder, season, episode, episodeTitle, image,
+                 position, duration]
+      additionalProperties: false
+      properties:
+        video:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        workId:
+          description: Null, as `category`, for a video that is there on its own
+          oneOf:
+            - $ref: "#/components/schemas/WorkId"
+            - type: "null"
+        category:
+          type: [string, "null"]
+          enum: [films, series, animes, null]
+        title:
+          description: Of the film or of the series, else the file name without its extension
+          type: string
+        folder:
+          description: Null for a video of a work
+          oneOf:
+            - $ref: "#/components/schemas/Folder"
+            - type: "null"
+        season:
+          description: Null, as `episode`, for a film or without a work
+          type: [integer, "null"]
+          minimum: 0
+        episode:
+          type: [integer, "null"]
+          minimum: 0
+        episodeTitle:
+          description: Null also when TMDB gives none
+          type: [string, "null"]
+        image:
+          description: The still of the episode, else the backdrop of the work, else its poster
+          $ref: "#/components/schemas/Image"
+        position:
+          description: In seconds, as `duration`
+          type: number
+          minimum: 0
+        duration:
+          type: number
+          exclusiveMinimum: 0
     Works:
       type: object
       required: [works]
@@ -580,9 +790,50 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WorkSummary"
+        files:
+          description: >
+            With `q` only: the videos that belong to no work, or to one that cannot be read
+            back, whose file name, or the name of one of whose folders, holds it. Always by
+            file name. None with a category, a genre or a year, which they do not have
+          type: array
+          items:
+            type: object
+            required: [video, title, folder]
+            additionalProperties: false
+            properties:
+              video:
+                type: string
+                pattern: "^[0-9a-f]{16}$"
+              title:
+                description: The file name without its extension
+                type: string
+              folder:
+                $ref: "#/components/schemas/Folder"
+    Filters:
+      type: object
+      required: [genres, years]
+      additionalProperties: false
+      properties:
+        genres:
+          description: By name, each once
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+        years:
+          description: The newest first, each once
+          type: array
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
     WorkSummary:
       type: object
-      required: [id, category, title, originalTitle, originalLanguage, year, poster]
+      required: [id, category, title, originalTitle, originalLanguage, year, poster, genres,
+                 runtime, added, seen]
+      dependentRequired:
+        episodes: [seenEpisodes]
+        seenEpisodes: [episodes]
       additionalProperties: false
       properties:
         id:
@@ -602,10 +853,36 @@ components:
           type: [integer, "null"]
         poster:
           $ref: "#/components/schemas/Image"
+        genres:
+          description: In French
+          type: array
+          items:
+            type: string
+        runtime:
+          description: Of a film, in minutes
+          type: [integer, "null"]
+          minimum: 1
+        added:
+          description: The date of its newest file on the disk, in seconds since 1970
+          type: integer
+        seen:
+          description: >
+            Whether the film, or every episode that is on the disk, is seen. The specials do not
+            count, unless there is nothing else
+          type: boolean
+        episodes:
+          description: >
+            Of a series only, as `seenEpisodes`: how many are on the disk, counted as for `seen`
+          type: integer
+          minimum: 1
+        seenEpisodes:
+          type: integer
+          minimum: 0
     Work:
       type: object
       required: [id, category, title, originalTitle, originalLanguage, year, overview, genres,
-                 cast, poster, backdrop, logo, imdbId, seasons]
+                 cast, poster, backdrop, logo, imdbId, seasons, rating, runtime, endYear,
+                 creators, certification, resume]
       additionalProperties: false
       properties:
         id:
@@ -653,10 +930,93 @@ components:
         imdbId:
           type: [string, "null"]
         seasons:
-          description: None for a film
+          description: >
+            By number, none for a film. One TMDB does not list is there when the disk has an episode
+            of it, without a title
           type: array
           items:
             $ref: "#/components/schemas/Season"
+        rating:
+          description: Out of ten, as TMDB's votes average; null when there are none
+          type: [number, "null"]
+          minimum: 0
+          maximum: 10
+        runtime:
+          description: Of a film, in minutes
+          type: [integer, "null"]
+          minimum: 1
+        endYear:
+          description: When a series that ended or was canceled last aired
+          type: [integer, "null"]
+        creators:
+          description: Who created a series, who directed a film
+          type: array
+          maxItems: 20
+          items:
+            type: string
+        certification:
+          description: As France rates it
+          type: [string, "null"]
+        video:
+          description: Of a film, absent for a series, as `progress` and `seen`
+          $ref: "#/components/schemas/VideoOrNone"
+        otherVideos:
+          $ref: "#/components/schemas/OtherVideos"
+        progress:
+          $ref: "#/components/schemas/ProgressOrNone"
+        seen:
+          $ref: "#/components/schemas/Seen"
+        resume:
+          description: >
+            What to go on with, by what was played last: left part way, it is taken up; seen to
+            its end, the episode on the disk after it follows. With neither, the first. Specials
+            are only ever taken up again: null when nothing else is on the disk and none of them
+            is left part way
+          oneOf:
+            - $ref: "#/components/schemas/Resume"
+            - type: "null"
+    Resume:
+      type: object
+      required: [video, season, episode, position]
+      additionalProperties: false
+      properties:
+        video:
+          type: string
+          pattern: "^[0-9a-f]{16}$"
+        season:
+          description: Null, as `episode`, for a film
+          type: [integer, "null"]
+          minimum: 0
+        episode:
+          type: [integer, "null"]
+          minimum: 0
+        position:
+          description: In seconds, 0 to play from the start
+          type: number
+          minimum: 0
+    VideoOrNone:
+      description: >
+        The video to play, null when it is not on the disk. Of several files, the last played,
+        else the first by path; a file of several episodes is that of each
+      type: [string, "null"]
+      pattern: "^[0-9a-f]{16}$"
+    OtherVideos:
+      description: >
+        The other files there are of this film or episode, by path: another version, a second
+        part, an extra beside it. Absent when there is none
+      type: array
+      minItems: 1
+      items:
+        type: string
+        pattern: "^[0-9a-f]{16}$"
+    ProgressOrNone:
+      description: Where the video was left, null when it was not started or is seen
+      oneOf:
+        - $ref: "#/components/schemas/Progress"
+        - type: "null"
+    Seen:
+      description: Whether the video was left past the start of its end credits, or nine tenths
+      type: boolean
     Season:
       type: object
       required: [number, title, episodes]
@@ -669,12 +1029,15 @@ components:
         title:
           type: string
         episodes:
+          description: >
+            By number: those TMDB lists and those on the disk. One it does not list has only its
+            number and its video
           type: array
           items:
             $ref: "#/components/schemas/Episode"
     Episode:
       type: object
-      required: [number, title, overview, still, runtime, airDate]
+      required: [number, title, overview, still, runtime, airDate, video, progress, seen]
       additionalProperties: false
       properties:
         number:
@@ -691,6 +1054,14 @@ components:
           type: [integer, "null"]
         airDate:
           type: [string, "null"]
+        video:
+          $ref: "#/components/schemas/VideoOrNone"
+        otherVideos:
+          $ref: "#/components/schemas/OtherVideos"
+        progress:
+          $ref: "#/components/schemas/ProgressOrNone"
+        seen:
+          $ref: "#/components/schemas/Seen"
     Image:
       description: The name to ask `/images/{name}` for, null when there is none
       type: [string, "null"]

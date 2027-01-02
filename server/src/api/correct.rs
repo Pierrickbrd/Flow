@@ -1,97 +1,18 @@
-//! A wrong match put right by hand: TMDB searched on the server's behalf, and the work it
-//! gives written where the background pass never writes over it.
+//! A wrong match put right by hand, written where the background pass never writes over it.
 
 use axum::{
-    Json,
-    extract::{self, Query, Request, State, rejection::QueryRejection},
+    extract::{self, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
-use serde_json::{Value, json};
-use tokio::sync::Semaphore;
+use serde_json::Value;
 
-use super::{App, BODY_WAIT, failure, find, no_such_video, object_in, stored};
+use super::{App, BODY_WAIT, STORE, failure, find, no_such_video, object_in, stored};
 use crate::{
-    document::candidates,
     library::is_identifier,
-    matching::{Kind, is_work_of, names_of, work_id},
+    matching::{is_work_of, names_of},
     store::{Store, StoreError},
-    tmdb::FRENCH,
 };
-
-/// A title is far shorter.
-const QUERY_CHARS: usize = 200;
-/// Each is a request to TMDB, on a thread of its own: past these, a search is refused rather
-/// than queued.
-static SEARCHES: Semaphore = Semaphore::const_new(2);
-
-#[derive(Deserialize)]
-pub(super) struct Sought {
-    #[serde(rename = "type")]
-    kind: String,
-    q: String,
-}
-
-/// The first page of what TMDB finds.
-pub(super) async fn search(
-    State(app): State<App>,
-    sought: Result<Query<Sought>, QueryRejection>,
-) -> Response {
-    let sought = sought.ok().and_then(|Query(sought)| {
-        let title = sought.q.trim().to_owned();
-        let fits = (1..=QUERY_CHARS).contains(&title.chars().count());
-        Kind::parse(&sought.kind).filter(|_| fits).zip(Some(title))
-    });
-    let Some((kind, title)) = sought else {
-        return failure(
-            StatusCode::BAD_REQUEST,
-            "a search is type=movie or type=tv, and q of 1 to 200 characters",
-        );
-    };
-    let Some(tmdb) = app.tmdb.clone() else {
-        return failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the server has no TMDB token: nothing can be searched",
-        );
-    };
-    let Ok(place) = SEARCHES.try_acquire() else {
-        return failure(StatusCode::SERVICE_UNAVAILABLE, "too many searches at once");
-    };
-    // The place goes with the request, which ends by itself: TMDB has 30 seconds.
-    let asked = tokio::task::spawn_blocking(move || {
-        let _place = place;
-        tmdb.search(kind, &title, None, FRENCH, 1)
-    });
-    let answer = asked
-        .await
-        .map_err(StoreError::from)
-        .and_then(|answer| answer.map_err(StoreError::from));
-    match answer {
-        Ok(answer) => Json(json!({"results": results(kind, &answer)})).into_response(),
-        Err(error) => {
-            (app.log)(&format!("the search failed: {error}"));
-            failure(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "TMDB cannot be searched now",
-            )
-        }
-    }
-}
-
-fn results(kind: Kind, answer: &Value) -> Vec<Value> {
-    candidates(answer)
-        .into_iter()
-        .map(|found| {
-            json!({
-                "work": work_id(kind, found.id),
-                "title": found.title,
-                "originalTitle": found.original_title,
-                "year": found.year,
-            })
-        })
-        .collect()
-}
 
 /// What came of a correction.
 enum Corrected {
@@ -128,7 +49,8 @@ pub(super) async fn work(
         Ok(None) => return no_such_video(),
         Err(answer) => return answer,
     }
-    match stored(&app, move |store| correct(store, &id, work.as_deref())).await {
+    let corrected = move |store: &Store| correct(store, &id, work.as_deref());
+    match stored(&STORE, &app, corrected).await {
         Ok(Corrected::Done) => {
             // The work is fetched now.
             app.wake();

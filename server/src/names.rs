@@ -2,7 +2,7 @@
 
 use std::{ops::RangeInclusive, path::Path};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recognized {
     Film {
         title: String,
@@ -59,6 +59,19 @@ struct Numbered<'a> {
     first: u32,
     last: u32,
     after: &'a str,
+}
+
+/// The name of a file without its extension, for display only: what is not UTF-8 is replaced.
+pub fn bare(path: &Path) -> String {
+    let name = path.file_stem().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// The folder of a file, empty at the root of the media folder, which `relative` is below. For
+/// display only, as `bare`.
+pub fn folder(relative: &Path) -> String {
+    let folder = relative.parent().unwrap_or(Path::new(""));
+    folder.to_string_lossy().into_owned()
 }
 
 /// `relative` is the path below the media folder, with the extension.

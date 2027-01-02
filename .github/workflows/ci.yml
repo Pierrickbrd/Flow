@@ -233,28 +233,42 @@ jobs:
             "$FLOW_MEDIA/untold.mkv"
           server/target/release/flow-server serve &
           for _ in $(seq 60); do curl -sf http://127.0.0.1:8482/health && break; sleep 1; done
-          # A position first: `progress` is only in the list once there is one.
-          id=$(curl -fsS http://127.0.0.1:8482/videos \
-            | python3 -c 'import json, sys; print(json.load(sys.stdin)["videos"][0]["id"])')
-          curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600,"age":0}' \
-            "http://127.0.0.1:8482/videos/$id/progress"
+          # Positions first: `progress` is only in the list once there is one, and /home shows a
+          # film, an episode and a video without a work each in its way.
+          ids=$(curl -fsS http://127.0.0.1:8482/videos \
+            | python3 -c 'import json, sys; print(*(v["id"] for v in json.load(sys.stdin)["videos"]))')
+          for id in $ids; do
+            curl -fsS -X PUT -H 'Content-Type: application/json' -d '{"position":60,"duration":600,"age":0}' \
+              "http://127.0.0.1:8482/videos/$id/progress"
+          done
           curl -fsS http://127.0.0.1:8482/videos | grep -F '"progress"'
-          # A work for the film, written as TMDB's answers would have left it, so that
-          # /works/{id} is checked without a token or the internet. Its markers are written
-          # as just asked, so that no service is asked about it.
+          # A work for the film and one for the show, written as TMDB's answers would have left
+          # them, so that /works/{id} is checked without a token or the internet. The marker of
+          # the film is written as just asked, so that no service is asked about it; none ever is
+          # about a double episode, all the show has.
           python3 - <<'PY'
           import os, sqlite3, time
           database = sqlite3.connect(os.path.join(os.environ["FLOW_DATA"], "flow.db"), timeout=10)
           now = int(time.time())
           with database:
               database.execute("INSERT INTO works VALUES ('movie-7', 'films', ?, ?)",
-                               ('{"title": "A film"}', now))
+                               ('{"title": "A film", "year": 2001, "genres": ["Drame"], "backdrop": "a.jpg"}', now))
+              database.execute("INSERT INTO works VALUES ('tv-9', 'series', ?, ?)",
+                               ('{"title": "A show", "seasons": [{"number": 1, "episodes": [{"number": 1}]}]}', now))
               database.execute("INSERT INTO matches VALUES ('movie', 'A film', 2001, 0, 'movie-7', 0, 0, 0)")
+              database.execute("INSERT INTO matches VALUES ('tv', 'A show', 0, 0, 'tv-9', 0, 0, 0)")
               database.execute("INSERT INTO markers VALUES ('movie-7', 0, 0, NULL, ?)", (now,))
           PY
           set -o pipefail
           python3 tools/conformance.py http://127.0.0.1:8482 | tee conformance.txt
           grep -F 'GET /works/movie-7' conformance.txt
+          grep -F 'GET /works/tv-9' conformance.txt
+          # An empty row would have been checked for nothing.
+          curl -fsS http://127.0.0.1:8482/home | python3 -c \
+            'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"featured": 1, "resume": 3, "recent": 2}'
+          # conformance.py seeks an o: the show has one, and so has the video without a work.
+          curl -fsS 'http://127.0.0.1:8482/works?q=o' | python3 -c \
+            'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"works": 1, "files": 1}'
 
   desktop:
     # What ships: the client built into its package on each Ubuntu supported, installed as a

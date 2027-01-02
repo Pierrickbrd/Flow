@@ -10,9 +10,20 @@ the server, the application and the API share one version.
 - A server that answers `/health`, its Debian package and its systemd service.
 - With a TMDB token, the server looks up the films and series it recognised and keeps their titles, French
   overviews, cast and images, sorted into films, series and anime; `GET /works`, `/works/{id}` and `/images/{name}`
-  give them. A released server is to carry a token, masked but extractable; a file `tmdb-token` in the data folder
+  give them. A work whole also has its rating, a film's running time, the year a series ended, its creators or
+  directors and the French certification, what of it is on the disk, the
+  episodes TMDB does not list included, the other files of a film or an episode, where each video was left, and what to
+  go on with.
+  `GET /works?q=` searches the titles and original titles, without regard to accents or case, and the file and folder
+  names of the videos that were not recognised, each given with its folder.
+  The list can be asked by category, genre, year or what is not seen yet, and sorted by title, date added or year; it
+  says how much of each work is seen, and `GET /works/filters` gives the genres and years there are.
+  `GET /home` gives the home page, or that of a category: what to take up again, what was added last, and a few works
+  to show large.
+  A released server is to carry a token, masked but extractable; a file `tmdb-token` in the data folder
   replaces it. Nothing is kept more than 180 days without being fetched again.
 - A wrong match can be put right through the API (`GET /search`, `PUT /videos/{id}/work`), and stays put right.
+  Each result has its overview and its poster, which `GET /images/{name}` relays from TMDB without keeping it.
 - Titles and years read from file names are sent to TMDB, TMDB and IMDb identifiers to TheIntroDB and IntroDB. The
   README says what goes where.
 - The server lists the videos of one folder and sends them, whole or in part. `install.sh server --media <folder>`

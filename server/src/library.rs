@@ -9,8 +9,8 @@ use std::{
 use serde::{Serialize, Serializer};
 
 use crate::{
+    markers::Progress,
     names::{self, Recognized},
-    store::Progress,
 };
 
 /// What the player opens: `desktop/src/player.cpp`.
@@ -40,8 +40,11 @@ pub struct Video {
     pub seen_from: Option<f64>,
     /// Relative to the root. Never sent, the application having no business with the disk:
     /// only what it says of the video is.
-    #[serde(flatten, serialize_with = "recognized")]
+    #[serde(skip)]
     pub path: PathBuf,
+    /// What `path` was recognised as, once for all that is asked of it.
+    #[serde(flatten, serialize_with = "recognized")]
+    pub what: Recognized,
     /// In whole seconds: a copy to another file system may not keep more.
     #[serde(skip)]
     pub modified: i64,
@@ -192,14 +195,15 @@ fn add(
         let metadata = entry.metadata()?;
         listing.videos.push(Video {
             id: identifier(relative),
-            name: text(Path::new(relative.file_stem().unwrap_or_default())),
-            folder: text(relative.parent().unwrap_or(Path::new(""))),
+            name: names::bare(relative),
+            folder: names::folder(relative),
             size: metadata.len(),
             progress: None,
             category: None,
             work: None,
             seen_from: None,
             path: relative.to_owned(),
+            what: names::recognize(relative),
             modified: metadata.mtime(),
         });
     }
@@ -224,24 +228,19 @@ fn is_video(path: &Path) -> bool {
     })
 }
 
-/// For display only: what is not UTF-8 is replaced, and the file is still opened by `path`.
-fn text(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
 fn texts<S: Serializer>(paths: &[PathBuf], out: S) -> Result<S::Ok, S::Error> {
     out.collect_seq(paths.iter().map(|path| path.to_string_lossy()))
 }
 
 /// The fields of `names::recognize`, none for a name it cannot read.
 #[derive(Default, Serialize)]
-struct Facts {
+struct Facts<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    series: Option<String>,
+    series: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    title: Option<String>,
+    title: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     year: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -252,12 +251,12 @@ struct Facts {
     last_episode: Option<u32>,
 }
 
-fn recognized<S: Serializer>(path: &Path, out: S) -> Result<S::Ok, S::Error> {
-    let facts = match names::recognize(path) {
+fn recognized<S: Serializer>(what: &Recognized, out: S) -> Result<S::Ok, S::Error> {
+    let facts = match what {
         Recognized::Film { title, year } => Facts {
             kind: Some("film"),
             title: Some(title),
-            year: Some(year),
+            year: Some(*year),
             ..Facts::default()
         },
         Recognized::Episode {
@@ -270,11 +269,11 @@ fn recognized<S: Serializer>(path: &Path, out: S) -> Result<S::Ok, S::Error> {
         } => Facts {
             kind: Some("episode"),
             series: Some(series),
-            title,
-            year,
-            season: Some(season),
-            episode: Some(first),
-            last_episode: (last != first).then_some(last),
+            title: title.as_deref(),
+            year: *year,
+            season: Some(*season),
+            episode: Some(*first),
+            last_episode: (last != first).then_some(*last),
         },
         Recognized::Unknown => Facts::default(),
     };

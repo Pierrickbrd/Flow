@@ -14,5 +14,6 @@ pub mod serve;
 pub mod store;
 pub mod tmdb;
 mod token_rule;
+pub mod view;
 
 pub const VERSION: &str = env!("FLOW_VERSION");

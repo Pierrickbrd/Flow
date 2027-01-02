@@ -38,6 +38,9 @@ class Conformance(unittest.TestCase):
         answers = {"/health": {"status": "ok", "version": "0.1.0"},
                    "/videos": {"videos": videos, "skipped": []},
                    "/works": {"works": list(works)},
+                   "/works?q=o": {"works": [], "files": []},
+                   "/home": {"featured": [], "resume": [], "recent": []},
+                   "/works/filters": {"genres": ["Drame"], "years": [2001]},
                    **dict(more)}
 
         def answer(url, **_):
@@ -50,24 +53,69 @@ class Conformance(unittest.TestCase):
         return printed.getvalue()
 
     def test_a_server_without_media_may_list_nothing(self):
-        self.assertIn("3 route(s)", self.driven([], {}))
+        self.assertIn("6 route(s)", self.driven([], {}))
 
     def test_a_server_given_media_must_list_something(self):
         media = {"FLOW_MEDIA": "/srv/films"}
         with self.assertRaisesRegex(SystemExit, "lists nothing"):
             self.driven([], media)
         video = {"id": "0123456789abcdef", "name": "A film", "folder": "", "size": 0}
-        self.assertIn("3 route(s)", self.driven([video], media))
+        self.assertIn("6 route(s)", self.driven([video], media))
 
-    def test_the_first_work_listed_is_asked_for_whole(self):
-        summary = {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
-                   "originalLanguage": "", "year": None, "poster": None}
-        whole = {**summary, "overview": "", "genres": [], "cast": [], "backdrop": None,
-                 "logo": None, "imdbId": None, "seasons": []}
-        more = {"/works/movie-7": whole}
-        self.assertIn("4 route(s)", self.driven([], {}, [summary], more))
+    def test_the_first_film_and_the_first_series_listed_are_asked_for_whole(self):
+        common = {"id": "movie-7", "category": "films", "title": "Low Tide", "originalTitle": "",
+                  "originalLanguage": "", "year": None, "poster": None, "genres": [], "runtime": 97}
+        summary = {**common, "added": 1000, "seen": False}
+        whole = {**common, "overview": "", "cast": [], "backdrop": None,
+                 "logo": None, "imdbId": None, "seasons": [], "rating": 7.8, "endYear": None,
+                 "creators": ["Ana"], "certification": None, "resume": None}
+        state = {"video": "0123456789abcdef", "progress": {"position": 60, "duration": 600}, "seen": False}
+        episode = {"number": 1, "title": "", "overview": "", "still": None, "runtime": None,
+                   "airDate": None, **state}
+        resume = {"video": state["video"], "season": 1, "episode": 1, "position": 60}
+        series = {**whole, "id": "tv-9", "resume": resume,
+                  "seasons": [{"number": 1, "title": "", "episodes": [episode]}]}
+        listed = [summary, {**summary, "id": "movie-8"}, {**summary, "id": "tv-9", "episodes": 2, "seenEpisodes": 1}]
+        more = {"/works/movie-7": {**whole, **state}, "/works/tv-9": series}
+        self.assertIn("8 route(s)", self.driven([], {}, listed, more))
+        for others, valid in ((["fedcba9876543210"], True), (["extra.mkv"], False), ([], False)):
+            films = {**more, "/works/movie-7": {**whole, **state, "otherVideos": others}}
+            with contextlib.nullcontext() if valid else self.assertRaises(conformance.jsonschema.ValidationError):
+                self.driven([], {}, listed, films)
+        with self.assertRaisesRegex(Exception, "dependency"):
+            self.driven([], {}, [{**summary, "episodes": 2}], more)
+        del episode["seen"]
+        with self.assertRaisesRegex(Exception, "required"):
+            self.driven([], {}, listed, more)
         with self.assertRaisesRegex(Exception, "required"):
             self.driven([], {}, [summary], {"/works/movie-7": summary})
+
+    def test_a_search_must_say_which_files_it_finds(self):
+        file = {"video": "0123456789abcdef", "title": "holiday", "folder": ""}
+        found = {"works": [], "files": [file]}
+        self.assertIn("✓ GET /works?q=o", self.driven([], {}, more={"/works?q=o": found}))
+        with self.assertRaisesRegex(SystemExit, "without a work"):
+            self.driven([], {}, more={"/works?q=o": {"works": []}})
+        del file["folder"]
+        for wrong in (file, {**file, "folder": "", "video": 1}):
+            with self.assertRaises(conformance.jsonschema.ValidationError):
+                self.driven([], {}, more={"/works?q=o": {"works": [], "files": [wrong]}})
+
+    def test_the_rows_of_the_home_page_are_checked(self):
+        resume = {"video": "0123456789abcdef", "season": None, "episode": None, "position": 60}
+        alone = {**resume, "workId": None, "category": None, "title": "holiday", "folder": "trips",
+                 "episodeTitle": None, "image": None, "duration": 600}
+        episode = {**alone, "workId": "tv-9", "category": "series", "folder": None, "season": 1,
+                   "episode": 2, "episodeTitle": "The well", "image": "a.jpg"}
+        featured = {"id": "movie-7", "category": "films", "title": "Low Tide", "year": None,
+                    "overview": "", "backdrop": "a.jpg", "logo": None, "resume": resume}
+        home = {"featured": [featured], "resume": [episode, alone], "recent": []}
+        self.assertIn("6 route(s)", self.driven([], {}, more={"/home": home}))
+        for wrong in ({"resume": [{**alone, "workId": "holiday"}]}, {"resume": [resume]},
+                      {"resume": [{**alone, "folder": 1}]},
+                      {"featured": [{**featured, "backdrop": None}]}, {"featured": [featured] * 6}):
+            with self.assertRaises(conformance.jsonschema.ValidationError):
+                self.driven([], {}, more={"/home": {**home, **wrong}})
 
     def test_a_work_identifier_of_another_shape_is_not_asked(self):
         self.assertEqual(conformance.work_path("tv-009"), "/works/tv-9")

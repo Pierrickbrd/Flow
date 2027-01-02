@@ -70,23 +70,33 @@ impl Name {
 
 /// What a path is searched under.
 pub fn name_of(path: &Path) -> Option<Name> {
-    let (kind, title, year) = match names::recognize(path) {
-        Recognized::Film { title, year } => (Kind::Movie, title, Some(year)),
-        Recognized::Episode { series, year, .. } => (Kind::Show, series, year),
+    name_as(path, &names::recognize(path))
+}
+
+/// The same for a path already recognised, as `what`.
+pub fn name_as(path: &Path, what: &Recognized) -> Option<Name> {
+    let (kind, title, year) = match what {
+        Recognized::Film { title, year } => (Kind::Movie, title, Some(*year)),
+        Recognized::Episode { series, year, .. } => (Kind::Show, series, *year),
         Recognized::Unknown => return None,
     };
     Some(Name {
         kind,
-        title,
+        title: title.clone(),
         year,
         tmdb: names::tmdb_id(path),
     })
 }
 
-/// The name of each path, in the same order. An episode without an identifier takes the one
-/// its series has elsewhere, unless there are several: otherwise one series would be two.
+/// The name of each path, in the same order, as `tagged` gives them.
 pub fn names_of<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<Option<Name>> {
-    let mut names: Vec<_> = paths.into_iter().map(name_of).collect();
+    tagged(paths.into_iter().map(name_of))
+}
+
+/// An episode without an identifier takes the one its series has elsewhere, unless there are
+/// several: otherwise one series would be two.
+fn tagged(names: impl IntoIterator<Item = Option<Name>>) -> Vec<Option<Name>> {
+    let mut names: Vec<_> = names.into_iter().collect();
     let mut numbered: BTreeMap<(String, Option<u32>), BTreeSet<u64>> = BTreeMap::new();
     for name in names.iter().flatten() {
         if let (Kind::Show, Some(id)) = (name.kind, name.tmdb) {
@@ -106,17 +116,19 @@ pub fn names_of<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<Option<Nam
     names
 }
 
-/// `names_of`, where a title that is one work alone takes the correction made by hand on it,
-/// whatever identifier a file holds: a file renamed with or without its tag keeps it.
+/// The `name_of` each path, given as `names_of` does; but a title that is one work alone takes
+/// the correction made by hand on it, whatever identifier a file holds: a file renamed with or
+/// without its tag keeps it.
 /// Not so once another file has held the title: `corrected` then leaves it out.
-pub fn settled_names<'a>(
-    paths: impl IntoIterator<Item = &'a Path>,
+pub fn settled_names(
+    names: impl IntoIterator<Item = Option<Name>>,
     corrected: &BTreeSet<Name>,
 ) -> Vec<Option<Name>> {
-    let mut names = names_of(paths);
-    let all: BTreeSet<Name> = names.iter().flatten().cloned().collect();
+    let mut names = tagged(names);
+    let concerned = |name: &&Name| corrected.contains(&name.untagged());
+    let concerned: BTreeSet<Name> = (names.iter().flatten().filter(concerned).cloned()).collect();
     for name in names.iter_mut().flatten() {
-        if name.tmdb.is_some() && corrected.contains(&name.untagged()) && name.is_alone(&all) {
+        if name.tmdb.is_some() && concerned.contains(name) && name.is_alone(&concerned) {
             name.tmdb = None;
         }
     }
@@ -158,12 +170,14 @@ pub fn parse_work(work: &str) -> Option<(Kind, u64)> {
 }
 
 /// One result of a search.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Candidate {
     pub id: u64,
     pub title: String,
     pub original_title: String,
     pub year: Option<u32>,
+    pub overview: String,
+    pub poster: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

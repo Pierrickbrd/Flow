@@ -6,9 +6,10 @@
 Every path of the contract that takes a GET needing no parameter is asked, and its answer
 validated against the schema given for 200. It says how many it drove, and refuses to drive
 none: a check that reads nothing would pass everything. Likewise, told by FLOW_MEDIA that the
-server has videos, it refuses an empty list: no item of it would be checked. The first work
-listed is asked for whole: the only route with a parameter that is driven. Only a server on
-this machine is asked: http://127.0.0.1:<port>, localhost or [::1].
+server has videos, it refuses an empty list: no item of it would be checked. The first film
+and the first series listed are asked for whole, and a letter is sought among the works: no
+other route is driven with a parameter. Only a server on this machine is asked:
+http://127.0.0.1:<port>, localhost or [::1].
 """
 
 import json
@@ -22,6 +23,7 @@ import jsonschema
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+SOUGHT = "/works?q=o"
 
 
 def checks(contract):
@@ -56,6 +58,14 @@ def work_path(identifier):
     raise SystemExit(f"GET /works gives {identifier!r}, which names no work")
 
 
+def firsts(works):
+    """The paths of the first film and of the first series: each has what the other lacks."""
+    kinds = {}
+    for path in (work_path(work["id"]) for work in works):
+        kinds.setdefault(path.partition("-")[0], path)
+    return kinds.values()
+
+
 def asked(address, path, schema):
     with urllib.request.urlopen(address + path, timeout=10) as response:
         answer = json.load(response)
@@ -81,10 +91,13 @@ def main(argv):
         if path == "/videos" and os.environ.get("FLOW_MEDIA") and not answer["videos"]:
             raise SystemExit("GET /videos lists nothing, while FLOW_MEDIA names a folder of videos")
         driven += 1
-        if path == "/works" and answer["works"]:
-            first = work_path(answer["works"][0]["id"])
-            asked(address, first, answered(contract, "/works/{id}"))
+        if path == "/works":
+            if "files" not in asked(address, SOUGHT, schema):
+                raise SystemExit(f"GET {SOUGHT} says nothing of the files without a work")
             driven += 1
+            for work in firsts(answer["works"]):
+                asked(address, work, answered(contract, "/works/{id}"))
+                driven += 1
     if not driven:
         raise SystemExit("no route driven: this check is broken, not the server")
     print(f"{driven} route(s) answer as the contract says")

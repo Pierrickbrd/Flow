@@ -42,7 +42,7 @@ tests/opens.sh build/flow-desktop           # linking is not opening
 # the tools, from the repository root
 python3 -m unittest discover -s tools -p 'test_*.py'
 python3 tools/conformance.py http://127.0.0.1:8482   # every answer against the contract (needs tools/requirements.txt)
-# give it the same FLOW_MEDIA as the server: it then refuses an empty list; /works/{id} is asked when a work is listed
+# give it the same FLOW_MEDIA as the server: it then refuses an empty list; /works/{id} is asked when a work is listed, and /works?q=o always
 tools/play_report.py <folder of videos>              # what the system's libmpv, not the shipped one, makes of each
 ```
 

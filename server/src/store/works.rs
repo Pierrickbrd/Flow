@@ -1,11 +1,13 @@
 //! What TMDB was found to say: which work each name is, and what is kept of it.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::PathBuf,
+    sync::Arc,
 };
 
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 
 use super::{Store, StoreError, path};
 use crate::{
@@ -56,12 +58,83 @@ fn name_in(row: &Row) -> rusqlite::Result<Option<Name>> {
     }))
 }
 
+/// Raised when a field is added to `Document`: what was kept without it is asked of TMDB again.
+const VERSION: u32 = 1;
+
+/// The column `document`.
+#[derive(Serialize)]
+struct Kept<'a> {
+    version: u32,
+    #[serde(flatten)]
+    document: &'a Document,
+}
+
+/// What `Kept` adds to the document. Read apart: to read a flattened field holds the whole in
+/// memory first.
+#[derive(Deserialize)]
+struct Written {
+    /// That of the server that wrote it, 0 before there was one.
+    #[serde(default)]
+    version: u32,
+}
+
 /// A work as it is kept.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Stored {
     pub category: Category,
-    pub document: Document,
+    /// Shared: a grid reads thousands, each parsed once.
+    pub document: Arc<Document>,
     pub fetched_at: i64,
+    current: bool,
+}
+
+impl Stored {
+    /// False for what an older server kept, which lacks what this one reads.
+    pub fn is_current(&self) -> bool {
+        self.current
+    }
+
+    /// None for what cannot be read back.
+    fn read(category: &str, text: &str, fetched_at: i64) -> Option<Self> {
+        let written: Result<Written, _> = serde_json::from_str(text);
+        Some(Self {
+            category: Category::parse(category)?,
+            document: Arc::new(serde_json::from_str(text).ok()?),
+            fetched_at,
+            current: written.is_ok_and(|its| its.version >= VERSION),
+        })
+    }
+}
+
+/// The works already read, for a grid asks for all of them each time. Forgotten one by one as
+/// they are written here, and all when another connection writes. Locked after the database,
+/// never before.
+#[derive(Default)]
+pub(super) struct Cache {
+    /// The `data_version` of the database when they were read.
+    seen: i64,
+    /// Raised by each forgetting: what was read before it is not put back.
+    generation: u64,
+    works: HashMap<String, Stored>,
+}
+
+impl Cache {
+    fn forget_all(&mut self) {
+        self.generation += 1;
+        self.works.clear();
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.generation += 1;
+        self.works.remove(id);
+    }
+
+    /// Keeps what was read at this `generation`, unless something was forgotten since.
+    fn put(&mut self, generation: u64, id: &str, read: &Stored) {
+        if self.generation == generation {
+            self.works.insert(id.to_owned(), read.clone());
+        }
+    }
 }
 
 /// 0 for a year or an identifier there is not: a key cannot hold nothing.
@@ -255,34 +328,49 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// The work and the category of the video at each of these paths, in their order.
-    pub fn works_of<'a>(
+    /// The work and the category of each video, in their order, by the `name_of` its path.
+    pub fn works_of(
         &self,
-        paths: impl IntoIterator<Item = &'a Path>,
+        names: impl IntoIterator<Item = Option<Name>>,
     ) -> Result<Vec<Option<(String, Category)>>, StoreError> {
         let classified = self.classified()?;
-        let names = settled_names(paths, &self.corrected()?);
+        let names = settled_names(names, &self.corrected()?);
         let work = |name: Option<Name>| classified.get(&name?).cloned();
         Ok(names.into_iter().map(work).collect())
     }
 
     /// None also for what cannot be read back.
     pub fn work(&self, id: &str) -> Result<Option<Stored>, StoreError> {
-        let found: Option<(String, String, i64)> = self
-            .database()
-            .query_row(
-                "SELECT category, document, fetched_at FROM works WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        Ok(found.and_then(|(category, document, fetched_at)| {
-            Some(Stored {
-                category: Category::parse(&category)?,
-                document: serde_json::from_str(&document).ok()?,
-                fetched_at,
-            })
-        }))
+        // The database is free again before the document, which may be long, is read.
+        let (found, generation) = {
+            let database = self.database();
+            let mut version = database.prepare_cached("PRAGMA data_version")?;
+            let version: i64 = version.query_row((), |row| row.get(0))?;
+            let mut cache = self.cache();
+            if cache.seen != version {
+                cache.seen = version;
+                cache.forget_all();
+            }
+            if let Some(kept) = cache.works.get(id) {
+                return Ok(Some(kept.clone()));
+            }
+            let mut query = database
+                .prepare_cached("SELECT category, document, fetched_at FROM works WHERE id = ?1")?;
+            let row = query.query_row([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get(2)?,
+                ))
+            });
+            (row.optional()?, cache.generation)
+        };
+        let read = found
+            .and_then(|(category, text, fetched_at)| Stored::read(&category, &text, fetched_at));
+        if let Some(kept) = &read {
+            self.cache().put(generation, id, kept);
+        }
+        Ok(read)
     }
 
     pub fn save_work(
@@ -292,18 +380,44 @@ impl Store {
         document: &Document,
         now: i64,
     ) -> Result<(), StoreError> {
-        let document = serde_json::to_string(document)?;
-        self.database().execute(
+        let version = VERSION;
+        let document = serde_json::to_string(&Kept { version, document })?;
+        let database = self.database();
+        database.execute(
             "INSERT OR REPLACE INTO works VALUES (?1, ?2, ?3, ?4)",
             (id, category.as_str(), document, now),
         )?;
+        self.cache().forget(id);
         Ok(())
     }
 
     /// The matches stay: they hold the corrections made by hand.
     pub fn drop_works_before(&self, time: i64) -> Result<(), StoreError> {
-        self.database()
-            .execute("DELETE FROM works WHERE fetched_at < ?1", [time])?;
+        let database = self.database();
+        // Asked at each pass, which mostly drops nothing.
+        if database.execute("DELETE FROM works WHERE fetched_at < ?1", [time])? > 0 {
+            self.cache().forget_all();
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Here and not in tests/: only from inside can a write fall between a reading and its keeping.
+    #[test]
+    fn what_was_read_before_a_write_is_not_kept() {
+        let read = Stored::read("films", "{}", 0).unwrap();
+        let mut cache = Cache::default();
+        let before = cache.generation;
+        cache.forget("movie-7");
+
+        cache.put(before, "movie-7", &read);
+        assert!(cache.works.is_empty());
+
+        cache.put(cache.generation, "movie-7", &read);
+        assert!(cache.works.contains_key("movie-7"));
     }
 }

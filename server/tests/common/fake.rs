@@ -12,9 +12,12 @@ use std::{
 use flow_server::tmdb::Base;
 use serde_json::{Value, json};
 
+/// The status and the body.
+type Answer = (String, Vec<u8>);
+
 #[derive(Clone, Default)]
 pub struct Fake {
-    answers: Arc<Mutex<HashMap<String, (String, String)>>>,
+    answers: Arc<Mutex<HashMap<String, Answer>>>,
     asked: Arc<Mutex<Vec<String>>>,
     heads: Arc<Mutex<Vec<String>>>,
 }
@@ -48,9 +51,10 @@ impl Fake {
                 }
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
+                let _ = stream.write_all(&body);
             }
         });
         let base = Base {
@@ -60,23 +64,23 @@ impl Fake {
         (fake, base)
     }
 
-    pub fn answer(&self, asked: &str) -> (String, String) {
+    pub fn answer(&self, asked: &str) -> Answer {
         let known = self.answers.lock().unwrap().get(asked).cloned();
         known.unwrap_or_else(|| {
             if asked.starts_with("search/") {
-                ("200 OK".into(), json!({"results": []}).to_string())
+                ("200 OK".into(), json!({"results": []}).to_string().into())
             } else {
-                ("404 Not Found".into(), String::new())
+                ("404 Not Found".into(), Vec::new())
             }
         })
     }
 
     pub fn says(&self, asked: &str, body: Value) {
-        self.raw(asked, "200 OK", &body.to_string());
+        self.raw(asked, "200 OK", body.to_string());
     }
 
-    pub fn raw(&self, asked: &str, status: &str, body: &str) {
-        let answer = (status.to_owned(), body.to_owned());
+    pub fn raw(&self, asked: &str, status: &str, body: impl AsRef<[u8]>) {
+        let answer = (status.to_owned(), body.as_ref().to_vec());
         self.answers.lock().unwrap().insert(asked.into(), answer);
     }
 

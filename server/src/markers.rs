@@ -1,10 +1,9 @@
 //! When a video counts as seen: the rules, apart from what is asked and kept.
 
-use std::path::Path;
-
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::names::{Recognized, recognize};
+use crate::names::Recognized;
 
 /// Past this share of its duration a video without a marker is seen.
 const SEEN_PAST: f64 = 0.9;
@@ -21,6 +20,30 @@ pub fn seen_past(duration: f64, credits: Option<f64>) -> f64 {
         .unwrap_or(duration * SEEN_PAST)
 }
 
+/// In seconds.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Progress {
+    pub position: f64,
+    pub duration: f64,
+    /// How long ago the position was read, when it could not be told at once. Not given back.
+    #[serde(default, skip_serializing)]
+    pub age: u64,
+}
+
+impl Progress {
+    /// A position within a duration that is one.
+    pub fn is_possible(self) -> bool {
+        self.duration.is_finite()
+            && self.duration > 0.0
+            && (0.0..=self.duration).contains(&self.position)
+    }
+
+    /// `credits` is where the end credits start, when known.
+    pub fn is_seen(self, credits: Option<f64>) -> bool {
+        self.position > seen_past(self.duration, credits)
+    }
+}
+
 /// Whether what was fetched then is to be asked again. A date ahead of the clock by more than
 /// a day says nothing of its age.
 pub fn is_due(fetched_at: i64, now: i64) -> bool {
@@ -35,16 +58,17 @@ pub struct Key {
     pub episode: u32,
 }
 
-/// None for a file of several episodes, whose credits are those of its last one only.
-pub fn key_of(path: &Path, work: &str) -> Option<Key> {
-    let (season, episode) = match recognize(path) {
+/// `what` is what the file was recognised as. None for a file of several episodes, whose credits are
+/// those of its last one only.
+pub fn key_of(what: &Recognized, work: &str) -> Option<Key> {
+    let (season, episode) = match what {
         Recognized::Film { .. } => (0, 0),
         Recognized::Episode {
             season,
             first,
             last,
             ..
-        } if first == last => (season, first),
+        } if first == last => (*season, *first),
         _ => return None,
     };
     Some(Key {

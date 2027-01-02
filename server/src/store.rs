@@ -22,12 +22,12 @@ use std::{
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, config::DbConfig,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::{
     library::{Listing, Video},
-    markers::seen_past,
+    markers::Progress,
     names::{Recognized, recognize},
+    view::{File, Left},
 };
 
 /// Of the tables, in `PRAGMA user_version`: 0 is a database just made.
@@ -63,25 +63,6 @@ pub fn is_permanent(error: &StoreError) -> bool {
             code,
             Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
         )
-}
-
-/// In seconds.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Progress {
-    pub position: f64,
-    pub duration: f64,
-    /// How long ago the position was read, when it could not be told at once. Not given back.
-    #[serde(default, skip_serializing)]
-    pub age: u64,
-}
-
-impl Progress {
-    /// A position within a duration that is one.
-    pub fn is_possible(self) -> bool {
-        self.duration.is_finite()
-            && self.duration > 0.0
-            && (0.0..=self.duration).contains(&self.position)
-    }
 }
 
 /// The schema version of a database, unless a newer Flow made it.
@@ -135,6 +116,21 @@ fn rows(database: &Connection) -> rusqlite::Result<Vec<Row>> {
 /// Kept as bytes: a name may not be UTF-8.
 fn path(bytes: Vec<u8>) -> PathBuf {
     OsString::from_vec(bytes).into()
+}
+
+/// Of a row of `files`, whose last columns are null for a video without a position.
+fn left(row: &rusqlite::Row) -> rusqlite::Result<Option<Left>> {
+    let Some(updated_at) = row.get(3)? else {
+        return Ok(None);
+    };
+    Ok(Some(Left {
+        progress: Progress {
+            position: row.get(4)?,
+            duration: row.get(5)?,
+            age: 0,
+        },
+        updated_at,
+    }))
 }
 
 /// The film or the episodes a file holds.
@@ -310,6 +306,9 @@ fn note(database: &Connection, video: &Video) -> rusqlite::Result<()> {
 
 pub struct Store {
     database: Mutex<Connection>,
+    cache: Mutex<works::Cache>,
+    /// What each path was recognised as: a pure reading of it, never to be done twice.
+    recognized: Mutex<HashMap<PathBuf, Recognized>>,
 }
 
 impl Store {
@@ -369,6 +368,8 @@ impl Store {
         database.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         Ok(Self {
             database: Mutex::new(database),
+            cache: Mutex::default(),
+            recognized: Mutex::default(),
         })
     }
 
@@ -403,7 +404,7 @@ impl Store {
         Ok(())
     }
 
-    /// What can be taken up again: past [`seen_past`] a video is seen, and its row stays.
+    /// What can be taken up again: past [`crate::markers::seen_past`] a video is seen, and its row stays.
     /// `credits` is where the end credits start, by video, when known.
     pub fn all(
         &self,
@@ -421,10 +422,43 @@ impl Store {
             Ok((row.get::<_, String>(0)?, progress))
         })?;
         let mut kept: HashMap<String, Progress> = rows.collect::<Result<_, _>>()?;
-        kept.retain(|id, progress| {
-            progress.position <= seen_past(progress.duration, credits.get(id).copied())
-        });
+        kept.retain(|id, progress| !progress.is_seen(credits.get(id).copied()));
         Ok(kept)
+    }
+
+    /// The videos that are there, each with where it was left, seen or not.
+    pub fn files(&self) -> Result<Vec<File>, StoreError> {
+        // The database is free again before the names are read, which takes longer.
+        let rows: Vec<(String, PathBuf, i64, Option<Left>)> = {
+            let database = self.database();
+            let mut query = database.prepare(
+                "SELECT id, path, modified, updated_at, position, duration
+                 FROM videos LEFT JOIN progress ON video_id = id AND profile_id = ?1
+                 WHERE present = 1",
+            )?;
+            let rows = query.query_map([PROFILE], |row| {
+                Ok((row.get(0)?, path(row.get(1)?), row.get(2)?, left(row)?))
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let mut recognized = (self.recognized.lock()).unwrap_or_else(PoisonError::into_inner);
+        // Only the paths still there are kept.
+        let mut there = HashMap::with_capacity(rows.len());
+        let files = rows.into_iter().map(|(id, path, modified, left)| {
+            let what = recognized.remove(&path);
+            let what = what.unwrap_or_else(|| recognize(&path));
+            there.insert(path.clone(), what.clone());
+            File {
+                id,
+                what,
+                path,
+                modified,
+                left,
+            }
+        });
+        let files = files.collect();
+        *recognized = there;
+        Ok(files)
     }
 
     /// Takes note of what a whole reading of the media folder found. What is not there any more
@@ -509,6 +543,10 @@ impl Store {
     pub fn checkpoint(&self) -> rusqlite::Result<()> {
         self.database()
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+
+    fn cache(&self) -> MutexGuard<'_, works::Cache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Each use is one statement or one transaction: a panic elsewhere leaves nothing half done.

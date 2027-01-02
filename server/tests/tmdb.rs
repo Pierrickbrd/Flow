@@ -93,16 +93,20 @@ fn each_question_is_asked_where_tmdb_answers_it() {
     tmdb.show(12).unwrap();
     tmdb.season(12, 3).unwrap();
 
-    let details = "language=fr-FR&append_to_response=credits%2Cexternal_ids%2Cimages\
-                   &include_image_language=fr%2Cen%2Cnull";
+    let details = |ratings: &str| {
+        format!(
+            "language=fr-FR&append_to_response=credits%2Cexternal_ids%2Cimages%2C{ratings}\
+             &include_image_language=fr%2Cen%2Cnull"
+        )
+    };
     for expected in [
         "/3/search/movie?language=fr-FR&query=A%20film%20%26%20more&primary_release_year=2001"
             .to_owned(),
         "/3/search/movie?language=en-US&query=A%20film".to_owned(),
         "/3/search/tv?language=fr-FR&query=A%20show&first_air_date_year=2002".to_owned(),
         "/3/search/tv?language=fr-FR&query=A%20show&page=3".to_owned(),
-        format!("/3/movie/11?{details}"),
-        format!("/3/tv/12?{details}"),
+        format!("/3/movie/11?{}", details("release_dates")),
+        format!("/3/tv/12?{}", details("content_ratings")),
         "/3/tv/12/season/3?language=fr-FR".to_owned(),
     ] {
         let head = requests.recv().unwrap();
