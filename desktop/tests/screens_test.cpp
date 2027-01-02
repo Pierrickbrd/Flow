@@ -99,6 +99,7 @@ QByteArray whole(QJsonObject work, const QJsonObject &more = {})
     work.insert(u"poster"_s, {});
     work.insert(u"runtime"_s, {});
     work.insert(u"seasons"_s, QJsonArray());
+    work.insert(u"openSeason"_s, work[u"resume"_s][u"season"_s]);
     for (auto it = more.begin(); it != more.end(); ++it)
         work.insert(it.key(), it.value());
     return QJsonDocument(work).toJson();
@@ -113,9 +114,11 @@ QJsonObject episode(int number, const QString &title, const QJsonValue &video,
             {u"video"_s, video}, {u"progress"_s, progress}, {u"seen"_s, seen}};
 }
 
-QJsonObject season(int number, const QString &title, const QJsonArray &episodes)
+QJsonObject season(int number, const QString &title, const QJsonArray &episodes, bool onDisk = true,
+                   int seen = 0)
 {
-    return {{u"number"_s, number}, {u"title"_s, title}, {u"episodes"_s, episodes}};
+    return {{u"number"_s, number}, {u"title"_s, title}, {u"onDisk"_s, onDisk},
+            {u"seenEpisodes"_s, seen}, {u"episodes"_s, episodes}};
 }
 
 QJsonObject left(int position, int duration)
@@ -1152,11 +1155,11 @@ private slots:
                                  {u"position"_s, 31}});
         server.others["/home"] = home({}, {}, {}, {series});
         const QJsonArray seasons{
-            season(0, u"Hors-série"_s, {episode(1, u"Le carnet"_s, {})}),
-            season(1, {}, {episode(1, u"L’embarcadère"_s, {})}),
+            season(0, u"Hors-série"_s, {episode(1, u"Le carnet"_s, {})}, false),
+            season(1, {}, {episode(1, u"L’embarcadère"_s, {})}, false),
             season(2, {}, {episode(1, u"<i>La brume</i>"_s, second, {}, true),
                            episode(2, u"La crue"_s, first, left(31, 1651)),
-                           episode(3, {}, second), episode(4, u"Le gué"_s, {})})};
+                           episode(3, {}, second), episode(4, u"Le gué"_s, {})}, true, 1)};
         server.others["/works/tv-1"] = whole(series, {{u"seasons"_s, seasons}});
         const Screens screens;
         QTRY_VERIFY(screens.showing(u"Les Passeurs"_s));
@@ -1436,7 +1439,8 @@ private slots:
         Library server;
         server.others["/home"] = home({}, {}, {added(u"tv-3"_s, u"Écume"_s)});
         server.others["/works/tv-3"] = whole(featured(u"tv-3"_s, u"Écume"_s, {}),
-                                             {{u"seasons"_s, QJsonArray{season(1, {}, {})}}});
+                                             {{u"seasons"_s, QJsonArray{season(1, {}, {}, false)}},
+                                              {u"openSeason"_s, 1}});
         const Screens screens;
         QTRY_VERIFY(screens.showing(u"Écume"_s));
         screens.click(u"2021"_s);
@@ -1491,6 +1495,26 @@ private slots:
                           Qt::NoModifier, Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(screens.window, &wheel);
         QTRY_VERIFY(view->property("contentY").toDouble() > 50);
+    void with_nothing_to_go_on_with_the_season_shown_is_the_servers_choice()
+    {
+        Library server;
+        server.others["/home"] = home({}, {}, {added(u"tv-3"_s, u"Écume"_s)});
+        // What is said of the seasons is the server's too, whatever their episodes are.
+        const QJsonArray seasons{season(1, {}, {episode(1, u"Le quai"_s, first)}, false),
+                                 season(2, {}, {episode(1, u"Le môle"_s, {})}, true, 7)};
+        server.others["/works/tv-3"] =
+            whole(featured(u"tv-3"_s, u"Écume"_s, {}),
+                  {{u"seasons"_s, seasons}, {u"openSeason"_s, 2}});
+        const Screens screens;
+        QTRY_VERIFY(screens.showing(u"Écume"_s));
+        screens.click(u"2021"_s);
+        QTRY_VERIFY(screens.showing(u"1. Le môle"_s));
+        QCOMPARE(screens.showing(u"count"_s)->property("text").toString(),
+                 u"1 épisode · 7 vus"_s);
+        screens.click(u"season"_s);
+        QVERIFY(screens.showing(u"pas téléchargée"_s));
+    }
+
         QTRY_VERIFY(!view->property("moving").toBool());
 
         for (int i = 0; i < 3; ++i)

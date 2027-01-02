@@ -206,6 +206,53 @@ fn each_season_has_the_state_of_its_own_episodes_whatever_their_order() {
 }
 
 #[test]
+fn a_season_counts_what_is_seen_and_says_whether_it_is_on_the_disk() {
+    let files = [
+        left("Salt Road S00E01.mkv", SEEN, 1),
+        left("Salt Road S01E01-E02.mkv", SEEN, 2),
+        left("Salt Road S01E03.mkv", 600.0, 3),
+    ];
+
+    let page = page(
+        "tv-9",
+        series(&[(0, 2), (1, 4), (2, 1)]),
+        &files,
+        &HashMap::new(),
+    );
+
+    let seasons = page["seasons"].as_array().unwrap();
+    let said = |s: &Value| json!([s["number"], s["seenEpisodes"], s["onDisk"]]);
+    let said: Vec<Value> = seasons.iter().map(said).collect();
+    assert_eq!(
+        said,
+        [
+            json!([0, 1, true]),
+            json!([1, 2, true]),
+            json!([2, 0, false])
+        ]
+    );
+}
+
+#[test]
+fn a_series_opens_on_a_season_with_something_to_play() {
+    let opened = |seasons: &[(u32, u32)], files: &[File]| {
+        page("tv-9", series(seasons), files, &HashMap::new())["openSeason"].clone()
+    };
+    let all = [(0, 1), (1, 1), (2, 1)];
+    let (special, second) = (file("Salt Road S00E01.mkv"), file("Salt Road S02E01.mkv"));
+
+    // That of the episode to go on with, whatever else is there.
+    assert_eq!(opened(&all, &[special.clone(), second]), 2);
+    // With nothing to go on with, one that has something; else the first that is not the specials.
+    assert_eq!(opened(&all, &[special]), 0);
+    assert_eq!(opened(&all, &[]), 1);
+    assert_eq!(opened(&[(0, 1)], &[]), 0);
+    assert_eq!(opened(&[], &[]), Value::Null);
+    let film = page("movie-7", Document::default(), &[], &HashMap::new());
+    assert_eq!(film["openSeason"], Value::Null);
+}
+
+#[test]
 fn the_seasons_are_written_once() {
     for (work, document) in [
         ("tv-9", series(&[(1, 2)])),

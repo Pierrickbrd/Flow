@@ -6,7 +6,7 @@ import QtQuick
 WorkPage {
     id: page
 
-    // The season shown, by number: that of the episode to go on with until another is chosen.
+    // The season shown, by number: the one the server opens on until another is chosen.
     property int season: -1
     property bool about: false
 
@@ -24,10 +24,6 @@ WorkPage {
         return (number < 2 ? one : many).arg(number);
     }
 
-    function onDisk(season) {
-        return season.episodes.some(episode => episode.video !== null);
-    }
-
     function change(number) {
         const anew = number !== page.season;
         page.season = number;
@@ -38,10 +34,7 @@ WorkPage {
     facts: there ? Words.list([Words.years(work), Words.rating(work), Words.certification(work), work.creators.length > 0 ? qsTr("Créée par %1").arg(work.creators.join(", ")) : ""]) : ""
     rows: [tabs, seasonMenu, episodes, cast]
     onRead: {
-        if (page.shown)
-            page.change(page.season);
-        else
-            page.change(page.resume?.season ?? (page.seasons.find(season => page.onDisk(season)) ?? page.seasons.find(season => season.number > 0) ?? page.seasons[0])?.number ?? -1);
+        page.change(page.shown ? page.season : page.work.openSeason ?? -1);
     }
 
     component Title: Tab {
@@ -150,7 +143,7 @@ WorkPage {
             lines: Array.from(page.seasons, season => ({
                         name: page.named(season),
                         value: String(season.number),
-                        note: page.onDisk(season) ? page.count(season.episodes.length, qsTr("%1 épisode"), qsTr("%1 épisodes")) : season.number === 0 ? qsTr("pas téléchargés") : qsTr("pas téléchargée")
+                        note: season.onDisk ? page.count(season.episodes.length, qsTr("%1 épisode"), qsTr("%1 épisodes")) : season.number === 0 ? qsTr("pas téléchargés") : qsTr("pas téléchargée")
                     }))
             value: String(page.season)
             onChosen: value => page.change(Number(value))
@@ -170,12 +163,11 @@ WorkPage {
             text: {
                 if (!page.shown)
                     return "";
-                const all = page.shown.episodes;
-                const seen = all.filter(episode => episode.seen).length;
+                const seen = page.shown.seenEpisodes;
                 return [
-                    page.count(all.length, qsTr("%1 épisode"), qsTr("%1 épisodes")),
+                    page.count(page.shown.episodes.length, qsTr("%1 épisode"), qsTr("%1 épisodes")),
                     seen === 0 ? "" : page.count(seen, qsTr("%1 vu"), qsTr("%1 vus")),
-                    page.onDisk(page.shown) ? "" : qsTr("aucun téléchargé")
+                    page.shown.onDisk ? "" : qsTr("aucun téléchargé")
                 ].filter(said => said !== "").join(" · ");
             }
             textFormat: Text.PlainText

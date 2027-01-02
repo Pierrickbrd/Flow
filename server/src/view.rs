@@ -249,13 +249,30 @@ pub struct Page {
     #[serde(flatten)]
     film: Option<State>,
     resume: Option<Resume>,
+    /// The season to show first, by number: None for a film, or without any season.
+    #[serde(rename = "openSeason")]
+    open_season: Option<u32>,
 }
 
 #[derive(Debug, Default, Serialize)]
 struct Season {
     number: u32,
     title: String,
+    /// Whether one of its episodes, at least, is.
+    #[serde(rename = "onDisk")]
+    on_disk: bool,
+    #[serde(rename = "seenEpisodes")]
+    seen_episodes: usize,
     episodes: Vec<Episode>,
+}
+
+/// That of the episode to go on with; else the first with something to play; else the first
+/// that is not the specials.
+fn open_season(seasons: &BTreeMap<u32, Season>, resume: Option<&Resume>) -> Option<u32> {
+    (resume.and_then(|resume| resume.season))
+        .or_else(|| (seasons.values().find(|season| season.on_disk)).map(|season| season.number))
+        .or_else(|| seasons.keys().copied().find(|&number| number > 0))
+        .or_else(|| seasons.keys().next().copied())
 }
 
 #[derive(Debug, Serialize)]
@@ -298,8 +315,10 @@ pub fn page(
             number,
             ..document::Episode::default()
         });
-        let episodes = &mut seasons.entry(season).or_default().episodes;
-        episodes.push(Episode { episode, state });
+        let season = seasons.entry(season).or_default();
+        season.on_disk |= state.video.is_some();
+        season.seen_episodes += usize::from(state.seen);
+        season.episodes.push(Episode { episode, state });
     }
     for (number, season) in &mut seasons {
         season.number = *number;
@@ -308,6 +327,7 @@ pub fn page(
         id,
         category: category.as_str(),
         document,
+        open_season: open_season(&seasons, resume.as_ref()),
         seasons: seasons.into_values().collect(),
         film,
         resume,

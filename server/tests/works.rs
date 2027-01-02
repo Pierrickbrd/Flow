@@ -323,7 +323,8 @@ async fn a_work_is_given_whole() {
         json!({"id": "tv-9", "category": "animes", "title": "Salt Road", "originalTitle": "塩の道",
                "originalLanguage": "ja", "year": 2002, "overview": "", "genres": [], "cast": [],
                "poster": "salt.jpg", "backdrop": null, "logo": null, "imdbId": null,
-               "seasons": [{"number": 1, "title": "", "episodes": [
+               "openSeason": 1,
+               "seasons": [{"number": 1, "title": "", "onDisk": true, "seenEpisodes": 0, "episodes": [
                    {"number": 1, "title": "", "overview": "", "still": null, "runtime": null,
                     "airDate": null, "video": video, "progress": null, "seen": false}]}],
                "rating": null, "runtime": null, "endYear": null, "creators": [],

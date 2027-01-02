@@ -915,7 +915,7 @@ components:
       type: object
       required: [id, category, title, originalTitle, originalLanguage, year, overview, genres,
                  cast, poster, backdrop, logo, imdbId, seasons, rating, runtime, endYear,
-                 creators, certification, resume]
+                 creators, certification, resume, openSeason]
       additionalProperties: false
       properties:
         id:
@@ -1008,6 +1008,13 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Resume"
             - type: "null"
+        openSeason:
+          description: >
+            The number of the season to show first: that of `resume`, else the first with an
+            episode on the disk, else the first that is not the specials. Null for a film, or
+            without any season
+          type: [integer, "null"]
+          minimum: 0
     Resume:
       type: object
       required: [video, season, episode, position]
@@ -1052,7 +1059,7 @@ components:
       type: boolean
     Season:
       type: object
-      required: [number, title, episodes]
+      required: [number, title, onDisk, seenEpisodes, episodes]
       additionalProperties: false
       properties:
         number:
@@ -1061,6 +1068,13 @@ components:
           minimum: 0
         title:
           type: string
+        onDisk:
+          description: Whether at least one of its episodes is
+          type: boolean
+        seenEpisodes:
+          description: How many of its episodes are `seen`
+          type: integer
+          minimum: 0
         episodes:
           description: >
             By number: those TMDB lists and those on the disk. One it does not list has only its
