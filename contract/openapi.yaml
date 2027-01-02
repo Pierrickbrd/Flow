@@ -473,7 +473,8 @@ paths:
         185. One that is not there yet, or no longer, is fetched after this answers 404.
         The posters of the last searches, the 200 last given, are relayed from TMDB when they
         are not there: whole, 185 pixels wide, with `Cache-Control: no-store`, and not kept.
-        Never that of a work that has videos, which is answered 404 until it is there.
+        Never the poster of a work that a name in the library leads to, its videos there or not:
+        that one is answered 404 until it is there.
       operationId: image
       parameters:
         - name: name
