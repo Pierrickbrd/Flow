@@ -169,9 +169,9 @@ fn by_season<'a>(files: &[&'a File]) -> HashMap<u32, Vec<(u32, u32, &'a File)>> 
     seasons
 }
 
-/// The card to go on with: the last played of those not seen to their end, else the one after
-/// the last seen, else the first. It has a `progress` in the first case only. A special is
-/// taken up again, but never proposed.
+/// The card to go on with, by what was played last: left part way, it is taken up; seen to its
+/// end, the one after it follows. With neither, the first. A special is taken up again, but
+/// never proposed, and watching one says nothing of what follows.
 pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
     let there = || cards.iter().filter(|card| card.state.video.is_some());
     let regular = || there().filter(|card| !card.is_special());
@@ -182,6 +182,7 @@ pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
     let last_seen = regular()
         .filter(|card| card.state.seen)
         .max_by_key(|card| (card.state.updated_at, card.place));
+    let seen_at = last_seen.and_then(|card| card.state.updated_at);
     let next = || {
         let after = last_seen?.place;
         regular()
@@ -189,7 +190,10 @@ pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
             .min_by_key(|card| card.place)
     };
     started
+        // Left before a later one was watched to its end: it waits.
+        .filter(|card| card.state.updated_at >= seen_at)
         .or_else(next)
+        .or(started)
         .or_else(|| regular().min_by_key(|card| card.place))
 }
 

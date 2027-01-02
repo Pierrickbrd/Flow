@@ -381,12 +381,26 @@ fn a_file_that_claims_countless_episodes_makes_up_a_hundred_at_most() {
 fn the_last_position_that_can_be_taken_up_comes_first() {
     let files = [
         left("Salt Road S01E01.mkv", 700.0, 1),
-        left("Salt Road S02E02.mkv", 600.0, 2),
-        left("Salt Road S02E01.mkv", SEEN, 3),
+        left("Salt Road S02E02.mkv", 600.0, 3),
+        left("Salt Road S02E01.mkv", SEEN, 2),
         file("Salt Road S02E03.mkv"),
     ];
 
     assert_eq!(resumed(&files), at("Salt Road S02E02.mkv", 2, 2, 600.0));
+}
+
+#[test]
+fn an_episode_left_before_a_later_one_was_watched_waits() {
+    let mut files = vec![
+        left("Salt Road S01E03.mkv", 700.0, 1),
+        left("Salt Road S03E05.mkv", SEEN, 2),
+        file("Salt Road S03E06.mkv"),
+    ];
+    assert_eq!(resumed(&files), at("Salt Road S03E06.mkv", 3, 6, 0.0));
+
+    // Nothing after the last watched: what was left is all there is to go on with.
+    files.pop();
+    assert_eq!(resumed(&files), at("Salt Road S01E03.mkv", 1, 3, 700.0));
 }
 
 #[test]

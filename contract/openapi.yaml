@@ -695,8 +695,9 @@ components:
             $ref: "#/components/schemas/Featured"
         resume:
           description: >
-            What was started and is not seen, the last played first: one video for each work,
-            and, unless a category is asked, the videos that belong to no work or to one that
+            What is left part way, the last played first: one video for each work, none when what
+            was played last is seen to its end and an episode follows; and, unless a category
+            is asked, the videos that belong to no work or to one that
             cannot be read back, each on its own
           type: array
           maxItems: 20
@@ -967,9 +968,10 @@ components:
           $ref: "#/components/schemas/Seen"
         resume:
           description: >
-            What to go on with: the last played of those not seen to their end, else the episode
-            on the disk after the last one seen, else the first. Specials are only ever taken up
-            again: null when nothing else is on the disk and none of them is left part way
+            What to go on with, by what was played last: left part way, it is taken up; seen to
+            its end, the episode on the disk after it follows. With neither, the first. Specials
+            are only ever taken up again: null when nothing else is on the disk and none of them
+            is left part way
           oneOf:
             - $ref: "#/components/schemas/Resume"
             - type: "null"
