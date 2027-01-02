@@ -525,7 +525,7 @@ fn titles(row: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn the_home_page_has_its_three_rows_of_everything_or_of_a_category() {
+async fn the_home_page_has_its_rows_of_everything_or_of_a_category() {
     let setup = two_works().await;
     setup.kept(
         "movie-7",
@@ -554,6 +554,7 @@ async fn the_home_page_has_its_three_rows_of_everything_or_of_a_category() {
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
         assert_eq!(titles(&body["featured"]), featured, "{uri}");
         assert_eq!(titles(&body["resume"]), resume, "{uri}");
+        assert_eq!(body["next"], json!([]), "{uri}");
         let mut added = titles(&body["recent"]);
         added.sort();
         assert_eq!(added, recent, "{uri}");

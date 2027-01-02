@@ -179,9 +179,7 @@ pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
         .filter(|card| card.state.progress.is_some())
         // A file of several episodes is taken up under the first.
         .max_by_key(|card| (card.state.updated_at, Reverse(card.place)));
-    let last_seen = regular()
-        .filter(|card| card.state.seen)
-        .max_by_key(|card| (card.state.updated_at, card.place));
+    let last_seen = last_seen(cards);
     let seen_at = last_seen.and_then(|card| card.state.updated_at);
     let next = || {
         let after = last_seen?.place;
@@ -196,6 +194,22 @@ pub fn to_take_up(cards: &[Card]) -> Option<&Card> {
         .or(started)
         .or_else(next)
         .or_else(|| regular().min_by_key(|card| card.place))
+}
+
+/// The episode seen to its end last: what follows is reckoned from it. Never a special.
+fn last_seen(cards: &[Card]) -> Option<&Card> {
+    (cards.iter())
+        .filter(|card| card.state.video.is_some() && !card.is_special() && card.state.seen)
+        .max_by_key(|card| (card.state.updated_at, card.place))
+}
+
+/// The card to go on with when it is the episode that follows one watched, none being left
+/// part way, with when that one was. Never of a film.
+pub fn to_follow(cards: &[Card]) -> Option<(&Card, Option<i64>)> {
+    let card = to_take_up(cards)?;
+    let last = last_seen(cards)?;
+    let new = !card.state.seen && card.state.progress.is_none();
+    (new && card.place > last.place).then_some((card, last.state.updated_at))
 }
 
 /// What the button of a title page plays.

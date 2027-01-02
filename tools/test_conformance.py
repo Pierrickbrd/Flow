@@ -39,7 +39,7 @@ class Conformance(unittest.TestCase):
                    "/videos": {"videos": videos, "skipped": []},
                    "/works": {"works": list(works)},
                    "/works?q=o": {"works": [], "files": []},
-                   "/home": {"featured": [], "resume": [], "recent": []},
+                   "/home": {"featured": [], "resume": [], "next": [], "recent": []},
                    "/works/filters": {"genres": ["Drame"], "years": [2001]},
                    **dict(more)}
 
@@ -104,15 +104,19 @@ class Conformance(unittest.TestCase):
     def test_the_rows_of_the_home_page_are_checked(self):
         resume = {"video": "0123456789abcdef", "season": None, "episode": None, "position": 60}
         alone = {**resume, "workId": None, "category": None, "title": "holiday", "folder": "trips",
-                 "episodeTitle": None, "image": None, "duration": 600}
+                 "episodeTitle": None, "image": None, "duration": 600, "year": None}
         episode = {**alone, "workId": "tv-9", "category": "series", "folder": None, "season": 1,
                    "episode": 2, "episodeTitle": "The well", "image": "a.jpg"}
         featured = {"id": "movie-7", "category": "films", "title": "Low Tide", "year": None,
-                    "overview": "", "backdrop": "a.jpg", "logo": None, "resume": resume}
-        home = {"featured": [featured], "resume": [episode, alone], "recent": []}
+                    "rating": None, "genres": [], "certification": None, "seasons": None,
+                    "endYear": None, "overview": "", "backdrop": "a.jpg", "logo": None, "resume": resume}
+        following = {**episode, "position": 0, "duration": 0}
+        home = {"featured": [featured], "resume": [episode, alone], "next": [following],
+                "recent": []}
         self.assertIn("6 route(s)", self.driven([], {}, more={"/home": home}))
         for wrong in ({"resume": [{**alone, "workId": "holiday"}]}, {"resume": [resume]},
                       {"resume": [{**alone, "folder": 1}]},
+                      {"next": [resume]}, {"next": [following] * 21},
                       {"featured": [{**featured, "backdrop": None}]}, {"featured": [featured] * 6}):
             with self.assertRaises(conformance.jsonschema.ValidationError):
                 self.driven([], {}, more={"/home": {**home, **wrong}})

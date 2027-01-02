@@ -263,9 +263,9 @@ jobs:
           python3 tools/conformance.py http://127.0.0.1:8482 | tee conformance.txt
           grep -F 'GET /works/movie-7' conformance.txt
           grep -F 'GET /works/tv-9' conformance.txt
-          # An empty row would have been checked for nothing.
+          # An empty row would have been checked for nothing; that of `next` has its own tests.
           curl -fsS http://127.0.0.1:8482/home | python3 -c \
-            'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"featured": 1, "resume": 3, "recent": 2}'
+            'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"featured": 1, "resume": 3, "next": 0, "recent": 2}'
           # conformance.py seeks an o: the show has one, and so has the video without a work.
           curl -fsS 'http://127.0.0.1:8482/works?q=o' | python3 -c \
             'import json, sys; assert {k: len(v) for k, v in json.load(sys.stdin).items()} == {"works": 1, "files": 1}'

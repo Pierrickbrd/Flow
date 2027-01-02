@@ -329,7 +329,7 @@ paths:
     get:
       summary: The home page, or that of a category
       description: >
-        What `/works` lists, in three rows, each empty when there is nothing for it. The disk is
+        What `/works` lists, in four rows, each empty when there is nothing for it. The disk is
         not read.
       operationId: home
       parameters:
@@ -682,7 +682,7 @@ components:
       pattern: "^(movie|tv)-[0-9]+$"
     Home:
       type: object
-      required: [featured, resume, recent]
+      required: [featured, resume, next, recent]
       additionalProperties: false
       properties:
         featured:
@@ -703,6 +703,16 @@ components:
           maxItems: 20
           items:
             $ref: "#/components/schemas/Started"
+        next:
+          description: >
+            "À suivre": the episode that follows the one seen to its end last, of each series
+            with nothing left part way, the last watched first. Never a film, a series never
+            watched or one with nothing left to see after it; no work is also in `resume`.
+            `position` is 0
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Started"
         recent:
           description: The works added last, the newest first, then by title
           type: array
@@ -711,7 +721,8 @@ components:
             $ref: "#/components/schemas/WorkSummary"
     Featured:
       type: object
-      required: [id, category, title, year, overview, backdrop, logo, resume]
+      required: [id, category, title, year, rating, genres, certification, seasons, endYear,
+                 overview, backdrop, logo, resume]
       additionalProperties: false
       properties:
         id:
@@ -722,6 +733,24 @@ components:
         title:
           type: string
         year:
+          type: [integer, "null"]
+        rating:
+          description: Out of ten
+          type: [number, "null"]
+        genres:
+          type: array
+          items:
+            type: string
+        certification:
+          description: As France rates it
+          type: [string, "null"]
+        seasons:
+          description: >
+            How many seasons have something on the disk, the specials apart. Null for a film
+          type: [integer, "null"]
+          minimum: 0
+        endYear:
+          description: Of a series that is over
           type: [integer, "null"]
         overview:
           description: In French, empty when there is none
@@ -738,7 +767,7 @@ components:
             - type: "null"
     Started:
       type: object
-      required: [video, workId, category, title, folder, season, episode, episodeTitle, image,
+      required: [video, workId, category, title, year, folder, season, episode, episodeTitle, image,
                  position, duration]
       additionalProperties: false
       properties:
@@ -756,6 +785,9 @@ components:
         title:
           description: Of the film or of the series, else the file name without its extension
           type: string
+        year:
+          description: Of the work; null without one
+          type: [integer, "null"]
         folder:
           description: Null for a video of a work
           oneOf:
@@ -779,8 +811,9 @@ components:
           type: number
           minimum: 0
         duration:
+          description: In `next`, that TMDB gives the episode, 0 when unknown
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
     Works:
       type: object
       required: [works]
